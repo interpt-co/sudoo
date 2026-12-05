@@ -986,7 +986,7 @@ def build_v4_snapshot(
                 ("odoo_version", version),
                 ("edition", "community" if community_only else "full"),
                 ("source_root", "community" if community_only else str(version_root)),
-                ("built_at", dt.datetime.now(dt.UTC).isoformat()),
+                ("built_at", dt.datetime.now(dt.timezone.utc).isoformat()),
             ],
         )
         cur.executemany(
