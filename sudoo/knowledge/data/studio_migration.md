@@ -39,7 +39,7 @@ Studio fields often use `related='partner_id.country_id.code'`. If any segment o
 ### 3. Broken Compute References (High)
 Studio server actions use Python code that references fields and methods:
 ```python
-record.write({'state': 'done'})
+record.write({"state": "done"})
 record.action_confirm()
 ```
 If `action_confirm()` is renamed or its signature changes, this breaks.
@@ -47,7 +47,7 @@ If `action_confirm()` is renamed or its signature changes, this breaks.
 ### 4. Broken Domain Expressions (Medium)
 Domains in window actions, record rules, and filters reference field names:
 ```python
-[('state', '=', 'draft'), ('partner_id.country_id', '=', ref('base.us'))]
+[("state", "=", "draft"), ("partner_id.country_id", "=", ref("base.us"))]
 ```
 If `state` selection keys change or fields are renamed, the domain becomes invalid.
 

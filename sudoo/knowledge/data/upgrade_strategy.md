@@ -254,6 +254,7 @@ from odoo import api, SUPERUSER_ID
 
 _logger = logging.getLogger(__name__)
 
+
 def migrate(cr, version):
     env = api.Environment(cr, SUPERUSER_ID, {})  # Only in post/end scripts
 
@@ -281,14 +282,19 @@ Use `util.edit_view` with declarative operations for view edits:
 ```python
 from odoo.upgrade import util
 
+
 def migrate(cr, version):
-    util.edit_view(cr, "module.view_xml_id", [
-        util.RemoveElements('//field[@name="removed_field"]'),
-        util.UpdateAttributes(
-            '//field[@name="old_field"]',
-            {'name': 'new_field'},
-        ),
-    ])
+    util.edit_view(
+        cr,
+        "module.view_xml_id",
+        [
+            util.RemoveElements('//field[@name="removed_field"]'),
+            util.UpdateAttributes(
+                '//field[@name="old_field"]',
+                {"name": "new_field"},
+            ),
+        ],
+    )
 ```
 
 **CRITICAL**: Always use `util.edit_view` for view modifications. Never raw SQL on `ir_ui_view.arch_db`. This function handles:

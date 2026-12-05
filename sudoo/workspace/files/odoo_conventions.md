@@ -254,17 +254,17 @@ class SaleOrder(models.Model):
     # ══════════════════════════════════════════════════════════════════
     # SECTION 1: Private/ORM attributes (always first)
     # ══════════════════════════════════════════════════════════════════
-    _name = "sale.order"               # technical model name, dot-separated
+    _name = "sale.order"  # technical model name, dot-separated
     _inherit = ["mail.thread", "mail.activity.mixin"]  # list or string
-    _description = "Sales Order"       # human-readable, used in logs and UI
+    _description = "Sales Order"  # human-readable, used in logs and UI
     _order = "date_order desc, id desc"  # default sort order
-    _rec_name = "name"                 # field used as display name
-    _check_company_auto = True         # auto-check company consistency (multi-company)
+    _rec_name = "name"  # field used as display name
+    _check_company_auto = True  # auto-check company consistency (multi-company)
 
     _sql_constraints = [
         (
-            "name_uniq",                          # constraint name
-            "unique(name, company_id)",            # SQL expression
+            "name_uniq",  # constraint name
+            "unique(name, company_id)",  # SQL expression
             "Order reference must be unique per company!",  # error message
         ),
     ]
@@ -274,9 +274,7 @@ class SaleOrder(models.Model):
     # ══════════════════════════════════════════════════════════════════
     @api.model
     def _default_warehouse_id(self):
-        return self.env["stock.warehouse"].search(
-            [("company_id", "=", self.env.company.id)], limit=1
-        )
+        return self.env["stock.warehouse"].search([("company_id", "=", self.env.company.id)], limit=1)
 
     # ══════════════════════════════════════════════════════════════════
     # SECTION 3: Field declarations
@@ -344,7 +342,7 @@ class SaleOrder(models.Model):
     )
     tag_ids = fields.Many2many(
         comodel_name="crm.tag",
-        relation="sale_order_tag_rel",       # explicit join table name
+        relation="sale_order_tag_rel",  # explicit join table name
         column1="order_id",
         column2="tag_id",
         string="Tags",
@@ -511,6 +509,7 @@ def create(self, vals_list):
     # post-create logic using records
     return records
 
+
 # Call super() LAST when you need to modify vals before creation:
 @api.model_create_multi
 def create(self, vals_list):
@@ -518,12 +517,14 @@ def create(self, vals_list):
         vals["name"] = self.env["ir.sequence"].next_by_code("sale.order")
     return super().create(vals_list)
 
+
 # write() and unlink() — call super() in the position that makes logical sense:
 def write(self, vals):
     # pre-write checks here
     result = super().write(vals)
     # post-write actions here
     return result
+
 
 def unlink(self):
     # pre-delete checks (e.g., "cannot delete if confirmed")
@@ -571,13 +572,13 @@ from odoo import Command
 # In create() or write() vals:
 vals = {
     "line_ids": [
-        Command.create({"product_id": 1, "quantity": 5}),    # (0, 0, values)
-        Command.update(line_id, {"quantity": 10}),            # (1, id, values)
-        Command.delete(line_id),                               # (2, id)
-        Command.unlink(line_id),                               # (3, id)
-        Command.link(existing_id),                             # (4, id)
-        Command.clear(),                                       # (5,)
-        Command.set([id1, id2, id3]),                          # (6, 0, [ids])
+        Command.create({"product_id": 1, "quantity": 5}),  # (0, 0, values)
+        Command.update(line_id, {"quantity": 10}),  # (1, id, values)
+        Command.delete(line_id),  # (2, id)
+        Command.unlink(line_id),  # (3, id)
+        Command.link(existing_id),  # (4, id)
+        Command.clear(),  # (5,)
+        Command.set([id1, id2, id3]),  # (6, 0, [ids])
     ],
 }
 ```
@@ -613,6 +614,7 @@ from odoo.exceptions import UserError, ValidationError
 # In a button action or business logic:
 if not self.line_ids:
     raise UserError(_("Cannot confirm an order with no lines."))
+
 
 # In a constraint method:
 @api.constrains("quantity")
@@ -664,9 +666,10 @@ priority = fields.Selection(selection=PRIORITY_SELECTION, default="0")
 ```python
 amount_total = fields.Monetary(
     compute="_compute_amount_total",
-    store=True,                      # saved to DB, recomputed on dependency change
+    store=True,  # saved to DB, recomputed on dependency change
     currency_field="currency_id",
 )
+
 
 @api.depends("line_ids.price_subtotal", "line_ids.tax_amount")
 def _compute_amount_total(self):
@@ -1150,6 +1153,7 @@ class SaleOrderCustomA(models.Model):
     _inherit = "sale.order"
     custom_field_a = fields.Char(string="Custom A")
 
+
 class SaleOrderCustomB(models.Model):
     _inherit = "sale.order"
     custom_field_b = fields.Boolean(string="Custom B")
@@ -1206,8 +1210,8 @@ Create a NEW model that copies all fields and methods from an existing model int
 
 ```python
 class PurchaseQuotation(models.Model):
-    _name = "purchase.quotation"          # NEW model name
-    _inherit = "sale.order"                # copies from sale.order
+    _name = "purchase.quotation"  # NEW model name
+    _inherit = "sale.order"  # copies from sale.order
     _description = "Purchase Quotation"
 ```
 
@@ -1223,9 +1227,7 @@ class ProductProduct(models.Model):
     _inherits = {"product.template": "product_tmpl_id"}  # note: _inheritS (with S)
     _description = "Product Variant"
 
-    product_tmpl_id = fields.Many2one(
-        "product.template", required=True, ondelete="cascade"
-    )
+    product_tmpl_id = fields.Many2one("product.template", required=True, ondelete="cascade")
     barcode = fields.Char(string="Barcode")  # field specific to this model
 ```
 
@@ -1282,22 +1284,25 @@ from odoo.exceptions import UserError, ValidationError
 
 @tagged("post_install", "-at_install")
 class TestSaleOrder(TransactionCase):
-
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
         # Create test data once for all tests in this class
         cls.partner = cls.env["res.partner"].create({"name": "Test Partner"})
-        cls.product = cls.env["product.product"].create({
-            "name": "Test Product",
-            "list_price": 100.0,
-        })
+        cls.product = cls.env["product.product"].create(
+            {
+                "name": "Test Product",
+                "list_price": 100.0,
+            }
+        )
 
     def test_create_sale_order(self):
         """Test that a sale order is created in draft state."""
-        order = self.env["sale.order"].create({
-            "partner_id": self.partner.id,
-        })
+        order = self.env["sale.order"].create(
+            {
+                "partner_id": self.partner.id,
+            }
+        )
         self.assertEqual(order.state, "draft")
 
     def test_confirm_empty_order_raises(self):
@@ -1309,11 +1314,13 @@ class TestSaleOrder(TransactionCase):
     def test_negative_quantity_raises(self):
         """Test that a negative quantity triggers a ValidationError."""
         with self.assertRaises(ValidationError):
-            self.env["sale.order.line"].create({
-                "order_id": self.order.id,
-                "product_id": self.product.id,
-                "quantity": -5,
-            })
+            self.env["sale.order.line"].create(
+                {
+                    "order_id": self.order.id,
+                    "product_id": self.product.id,
+                    "quantity": -5,
+                }
+            )
 ```
 
 ### 7.3 Test Base Classes
@@ -1330,6 +1337,7 @@ Use the `Form` helper to simulate how users interact with forms (triggers onchan
 
 ```python
 from odoo.tests.common import Form
+
 
 def test_onchange_partner(self):
     order_form = Form(self.env["sale.order"])
@@ -1359,7 +1367,7 @@ Use `@tagged()` to control when tests run:
 # WRONG: executes one SQL query per record
 for order in orders:
     partner_name = order.partner_id.name  # each access may trigger a query
-    for line in order.line_ids:           # another query per order
+    for line in order.line_ids:  # another query per order
         total += line.price_subtotal
 ```
 
@@ -1544,9 +1552,7 @@ class SaleMakeInvoice(models.TransientModel):
 
     def action_create_invoice(self):
         self.ensure_one()
-        invoice = self.env["account.move"].create(
-            self.order_id._prepare_invoice_values()
-        )
+        invoice = self.env["account.move"].create(self.order_id._prepare_invoice_values())
         return {
             "type": "ir.actions.act_window",
             "res_model": "account.move",
@@ -1606,10 +1612,12 @@ Python method:
 ```python
 @api.model
 def _cron_send_payment_reminders(self):
-    overdue_orders = self.search([
-        ("state", "=", "sale"),
-        ("date_due", "<", fields.Date.today()),
-    ])
+    overdue_orders = self.search(
+        [
+            ("state", "=", "sale"),
+            ("date_due", "<", fields.Date.today()),
+        ]
+    )
     for order in overdue_orders:
         order._send_payment_reminder()
 ```
@@ -2117,7 +2125,9 @@ class ProductTemplate(models.Model):
     def _name_search(self, name, domain=None, operator="ilike", limit=None, order=None):
         domain = domain or []
         if name and operator == "ilike":
-            domain = ["|", "|",
+            domain = [
+                "|",
+                "|",
                 ("name", operator, name),
                 ("default_code", operator, name),
                 ("product_code", operator, name),
@@ -2214,9 +2224,7 @@ def migrate(cr, version):
         )
         # Rename the database column
         table = model.replace(".", "_")
-        cr.execute(
-            "ALTER TABLE %s RENAME COLUMN %s TO %s" % (table, old_name, new_name)
-        )
+        cr.execute("ALTER TABLE %s RENAME COLUMN %s TO %s" % (table, old_name, new_name))
 ```
 
 **Post-migrate (after ORM updates):**
@@ -2272,7 +2280,7 @@ def migrate(cr, version):
     orders = env["sale.order"].search([("state", "=", "sale")])
     batch_size = 1000
     for i in range(0, len(orders), batch_size):
-        batch = orders[i:i + batch_size]
+        batch = orders[i : i + batch_size]
         batch._compute_amount_total()
         env.cr.commit()
 ```

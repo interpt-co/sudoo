@@ -31,6 +31,7 @@ Odoo provides `UpgradeCase` for writing upgrade-specific tests:
 ```python
 from odoo.upgrade.testing import UpgradeCase
 
+
 class TestSaleUpgrade(UpgradeCase):
     def prepare(self, cr):
         """Set up test data BEFORE upgrade (runs on source version)."""
@@ -39,7 +40,7 @@ class TestSaleUpgrade(UpgradeCase):
     def check(self, cr):
         """Verify data AFTER upgrade (runs on target version)."""
         cr.execute("SELECT state FROM sale_order WHERE ...")
-        assert cr.fetchone()[0] == 'expected_value'
+        assert cr.fetchone()[0] == "expected_value"
 ```
 
 - `prepare()`: Runs on the SOURCE version database, sets up known test data

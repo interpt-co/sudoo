@@ -57,7 +57,7 @@ echo $SAAS
      - Use `restart_odoo` to start the Odoo server.
      - The database was already initialized with `base` by the workspace setup. Verify by using the `repl` tool:
        ```python
-       print(env['ir.module.module'].search([('name', '=', 'base'), ('state', '=', 'installed')]).mapped('name'))
+       print(env["ir.module.module"].search([("name", "=", "base"), ("state", "=", "installed")]).mapped("name"))
        ```
      - If `base` is not installed, something went wrong with workspace initialization. Use `db_create` to create a fresh database.
 
@@ -370,7 +370,7 @@ You may use the `repl` tool or direct SQL to **temporarily test** a hypothesis o
 
 ```python
 # OK: Quick read to check data
-env['sale.order'].search([('state', '=', 'draft')]).mapped('name')
+env["sale.order"].search([("state", "=", "draft")]).mapped("name")
 
 # OK: Temporary fix to test a theory (MUST revert immediately)
 env.cr.execute("UPDATE sale_order SET state = 'sale' WHERE id = 42")
@@ -622,6 +622,7 @@ def migrate(cr, version):
 - ORM is available:
   ```python
   from odoo import api, SUPERUSER_ID
+
   env = api.Environment(cr, SUPERUSER_ID, {})
   ```
 - Use for: record creation, recomputation, data migration using ORM, view updates.
@@ -639,7 +640,9 @@ Scripts MUST be safe to run multiple times:
 ```python
 def migrate(cr, version):
     # Good: check before acting
-    cr.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'my_table' AND column_name = 'old_column'")
+    cr.execute(
+        "SELECT column_name FROM information_schema.columns WHERE table_name = 'my_table' AND column_name = 'old_column'"
+    )
     if not cr.fetchone():
         return
     cr.execute("ALTER TABLE my_table RENAME COLUMN old_column TO new_column")
@@ -654,7 +657,8 @@ cr.execute("ALTER TABLE sale_order RENAME COLUMN old_field TO new_field")
 
 # If upgrade-util is available, prefer:
 from odoo.upgrade import util
-util.rename_field(cr, 'sale.order', 'old_field', 'new_field')
+
+util.rename_field(cr, "sale.order", "old_field", "new_field")
 # Handles: column rename, inheriting models, views, domains, filters, translations
 ```
 
@@ -663,11 +667,12 @@ util.rename_field(cr, 'sale.order', 'old_field', 'new_field')
 # In post-migrate (ORM available):
 from odoo import api, SUPERUSER_ID
 
+
 def migrate(cr, version):
     env = api.Environment(cr, SUPERUSER_ID, {})
-    orders = env['sale.order'].search([('new_field', '=', False)])
+    orders = env["sale.order"].search([("new_field", "=", False)])
     for order in orders:
-        order.new_field = order.partner_id.name or 'Unknown'
+        order.new_field = order.partner_id.name or "Unknown"
 ```
 
 For large tables, prefer SQL:

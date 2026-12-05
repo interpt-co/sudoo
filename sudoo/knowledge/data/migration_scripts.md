@@ -61,9 +61,9 @@ Scripts MUST be reentrant (safe to run multiple times):
 ```python
 def migrate(cr, version):
     # Good: Check before acting
-    if not column_exists(cr, 'my_table', 'old_column'):
+    if not column_exists(cr, "my_table", "old_column"):
         return
-    rename_field(cr, 'my.model', 'old_field', 'new_field')
+    rename_field(cr, "my.model", "old_field", "new_field")
 ```
 
 ### Import Pattern
@@ -87,47 +87,55 @@ except ImportError:
 cr.execute("ALTER TABLE my_table RENAME COLUMN old_name TO new_name")
 
 # DO this:
-util.rename_field(cr, 'my.model', 'old_field', 'new_field')
+util.rename_field(cr, "my.model", "old_field", "new_field")
 # Handles: column rename, inheriting models, views, domains, filters, translations
 ```
 
 ### Remove a Field
 ```python
-util.remove_field(cr, 'my.model', 'field_name')
+util.remove_field(cr, "my.model", "field_name")
 ```
 
 ### Rename a Model
 ```python
-util.rename_model(cr, 'old.model', 'new.model')
+util.rename_model(cr, "old.model", "new.model")
 ```
 
 ### Edit a View
 ```python
 from odoo.upgrade import util
 
-util.edit_view(cr, 'my_module.view_xmlid', [
-    util.RemoveElements('//field[@name="old_field"]'),
-    util.RenameElements({'old_field': 'new_field'}),
-    util.AddElements(
-        xpath="//field[@name='name']",
-        position="after",
-        elements='<field name="new_field"/>',
-    ),
-])
+util.edit_view(
+    cr,
+    "my_module.view_xmlid",
+    [
+        util.RemoveElements('//field[@name="old_field"]'),
+        util.RenameElements({"old_field": "new_field"}),
+        util.AddElements(
+            xpath="//field[@name='name']",
+            position="after",
+            elements='<field name="new_field"/>',
+        ),
+    ],
+)
 ```
 
 ### Adapt Domains
 ```python
 # Fix all domains referencing renamed fields
-util.adapt_domains(cr, 'my.model', [
-    ('old_field', 'new_field'),
-])
+util.adapt_domains(
+    cr,
+    "my.model",
+    [
+        ("old_field", "new_field"),
+    ],
+)
 ```
 
 ### Recompute Stored Fields
 ```python
 # In post-migrate (ORM available):
-util.recompute_fields(cr, 'my.model', ['computed_field_1', 'computed_field_2'])
+util.recompute_fields(cr, "my.model", ["computed_field_1", "computed_field_2"])
 ```
 
 ## Parallelization
@@ -135,7 +143,7 @@ util.recompute_fields(cr, 'my.model', ['computed_field_1', 'computed_field_2'])
 For large tables, use parallel execution:
 ```python
 # Execute in parallel across table chunks
-util.parallel_execute(cr, 'large_table', 'UPDATE large_table SET col = %s WHERE id BETWEEN %s AND %s', [value])
+util.parallel_execute(cr, "large_table", "UPDATE large_table SET col = %s WHERE id BETWEEN %s AND %s", [value])
 
 # Or explode a single query into parallel chunks
 util.explode_execute(cr, queries)

@@ -146,63 +146,87 @@ These operations are passed as a list to `util.edit_view(cr, xmlid, operations)`
 ### `util.AddElements(xpath, position, elements)`
 Add XML elements at a specific position relative to the xpath match.
 ```python
-util.edit_view(cr, 'my_module.view_xmlid', [
-    util.AddElements(
-        xpath="//field[@name='partner_id']",
-        position="after",
-        elements='<field name="x_custom_field"/>',
-    ),
-])
+util.edit_view(
+    cr,
+    "my_module.view_xmlid",
+    [
+        util.AddElements(
+            xpath="//field[@name='partner_id']",
+            position="after",
+            elements='<field name="x_custom_field"/>',
+        ),
+    ],
+)
 ```
 
 ### `util.RemoveElements(xpath)`
 Remove elements matching an xpath from the view.
 ```python
-util.edit_view(cr, 'my_module.view_xmlid', [
-    util.RemoveElements('//field[@name="old_field_1"]'),
-    util.RemoveElements('//field[@name="old_field_2"]'),
-])
+util.edit_view(
+    cr,
+    "my_module.view_xmlid",
+    [
+        util.RemoveElements('//field[@name="old_field_1"]'),
+        util.RemoveElements('//field[@name="old_field_2"]'),
+    ],
+)
 ```
 
 ### `util.RenameElements(mapping)`
 Rename element attributes (typically field names) using a `{old: new}` mapping.
 ```python
-util.edit_view(cr, 'my_module.view_xmlid', [
-    util.RenameElements({'old_field': 'new_field'}),
-])
+util.edit_view(
+    cr,
+    "my_module.view_xmlid",
+    [
+        util.RenameElements({"old_field": "new_field"}),
+    ],
+)
 ```
 
 ### `util.UpdateAttributes(xpath, attrs)`
 Update attributes on elements matching an xpath.
 ```python
-util.edit_view(cr, 'my_module.view_xmlid', [
-    util.UpdateAttributes(
-        xpath="//field[@name='state']",
-        attrs={'invisible': '1'},
-    ),
-])
+util.edit_view(
+    cr,
+    "my_module.view_xmlid",
+    [
+        util.UpdateAttributes(
+            xpath="//field[@name='state']",
+            attrs={"invisible": "1"},
+        ),
+    ],
+)
 ```
 
 ### `util.MoveElements(xpath, target_xpath, position='after')`
 Move elements from one location to another within the view.
 ```python
-util.edit_view(cr, 'my_module.view_xmlid', [
-    util.MoveElements(
-        xpath="//field[@name='amount']",
-        target_xpath="//field[@name='total']",
-        position="after",
-    ),
-])
+util.edit_view(
+    cr,
+    "my_module.view_xmlid",
+    [
+        util.MoveElements(
+            xpath="//field[@name='amount']",
+            target_xpath="//field[@name='total']",
+            position="after",
+        ),
+    ],
+)
 ```
 
 ### `util.ReplaceValue(xpath, old_value, new_value)`
 Replace attribute values on elements matching an xpath.
 ```python
-util.edit_view(cr, 'my_module.view_xmlid', [
-    util.ReplaceValue(
-        xpath="//button[@name='action_confirm']",
-        old_value="action_confirm",
-        new_value="action_validate",
-    ),
-])
+util.edit_view(
+    cr,
+    "my_module.view_xmlid",
+    [
+        util.ReplaceValue(
+            xpath="//button[@name='action_confirm']",
+            old_value="action_confirm",
+            new_value="action_validate",
+        ),
+    ],
+)
 ```
