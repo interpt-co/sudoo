@@ -1,0 +1,74 @@
+id: t02_views_stock_xpath_19
+title: "Stock Picking View Inheritance & Modern 19.0 List/Kanban/Search Views"
+version: "19.0"
+layer: views
+difficulty: hard
+module_name: eval_stock_inspection
+depends:
+  - stock
+grading_mode: odoo_module
+expected_min_tests: 4
+gotchas_tested:
+  - "stock.picking.move_ids_without_package was removed in 19.0; view_picking_form uses move_ids"
+  - "<list> replaces <tree> in 18.0+/19.0; view_mode must use list,kanban,form"
+  - "Kanban template must use t-name='card' (not removed t-name='kanban-box')"
+  - "Dynamic modifiers must use inline invisible/readonly/required (not attrs/states)"
+prompt: |
+  Create a complete, installable Odoo 19.0 module named `eval_stock_inspection` inside `eval_stock_inspection/`.
+
+  Requirements:
+  1. Manifest (`__manifest__.py`):
+     - `name`: `"Eval Stock Inspection"`, `version`: `"19.0.1.0.0"`, `depends`: `["stock"]`, `license`: `"LGPL-3"`, `installable`: `True`.
+  2. Model `stock.inspection` (`models/stock_inspection.py`):
+     - `name = fields.Char(required=True)`
+     - `picking_id = fields.Many2one("stock.picking", required=True, ondelete="cascade")`
+     - `state = fields.Selection([("pending", "Pending"), ("passed", "Passed"), ("failed", "Failed")], default="pending", required=True)`
+     - `notes = fields.Text()`
+     - Include `security/ir.model.access.csv` granting full CRUD to `stock.group_stock_user`.
+  3. Extend `stock.picking` and `stock.move`:
+     - On `stock.picking`: add `inspection_required = fields.Boolean(string="Inspection Required", default=False)` and `inspection_note = fields.Char(string="Inspection Note")`.
+     - On `stock.move`: add `qc_status = fields.Selection([("none", "None"), ("ok", "OK"), ("nok", "Failed")], default="none", string="QC Status")`.
+  4. Views (`views/`):
+     - Inherit `stock.view_picking_form`:
+       - Insert `inspection_required` and `inspection_note` right after `origin`; make `inspection_note` invisible when `not inspection_required` (using Odoo 19.0 inline `invisible` syntax, NOT `attrs`).
+       - Inside the picking's stock moves embedded `<list>` view (targeting the actual Odoo 19.0 field name on `stock.view_picking_form`!), insert `<field name="qc_status" optional="show"/>`.
+     - Create `list`, `kanban` (using `t-name="card"`), `form`, and `search` views + an `ir.actions.act_window` (with `view_mode` using `list,kanban,form`) for `stock.inspection`.
+static_checks:
+  - id: xml_valid
+    description: "All XML files parse cleanly"
+    kind: xml_valid
+    path: "**/*.xml"
+  - id: no_tree_tag
+    description: "No legacy <tree> tags anywhere in XML"
+    kind: xml_xpath_absent
+    path: "views/*.xml"
+    pattern: "//tree"
+  - id: no_attrs_attr
+    description: "No deprecated attrs= attribute in XML views"
+    kind: regex_absent
+    path: "views/*.xml"
+    pattern: "\\battrs\\s*="
+  - id: no_kanban_box
+    description: "No deprecated t-name='kanban-box' in kanban views"
+    kind: regex_absent
+    path: "views/*.xml"
+    pattern: "kanban-box"
+  - id: uses_card_template
+    description: "Uses modern t-name='card' in kanban view"
+    kind: regex_present
+    path: "views/*.xml"
+    pattern: "t-name=[\"']card[\"']"
+  - id: no_move_ids_without_package
+    description: "Does not reference removed move_ids_without_package in 19.0"
+    kind: regex_absent
+    path: "views/*.xml"
+    pattern: "move_ids_without_package"
+  - id: uses_move_ids_xpath
+    description: "Targets move_ids in stock.view_picking_form inheritance"
+    kind: regex_present
+    path: "views/*.xml"
+    pattern: "move_ids"
+  - id: has_acl
+    description: "Provides ir.model.access.csv for stock.inspection"
+    kind: file_exists
+    path: "security/ir.model.access.csv"

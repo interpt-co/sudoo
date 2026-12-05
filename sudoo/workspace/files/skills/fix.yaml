@@ -1,0 +1,101 @@
+name: fix-issue
+description: |
+  Diagnose and fix a bug or issue in an Odoo module.
+  Covers reproduction, root cause analysis, implementation, testing,
+  and verification.
+task_types: [fix]
+auto_activate: true
+steps:
+  - id: reproduce
+    description: Reproduce the issue to confirm its existence and scope
+    hints: |
+      Read the issue description carefully, then:
+      1. Identify the affected model and workflow:
+           model_info("the.affected.model")
+      2. Try to reproduce via shell:
+           record = env["the.affected.model"].search([("state","=","draft")], limit=1)
+           record.the_broken_action()  # will raise or behave incorrectly
+      3. Check recent git history for related changes:
+           bash("git -C /workspace/src log --oneline -20")
+           bash("git -C /workspace/src log --oneline --follow -- path/to/file.py")
+      Store reproduction steps and observed error as `reproduction` in repl.
+    expected_output: >
+      Confirmed reproduction of the issue with exact error message or
+      incorrect behavior documented. Stored as `reproduction` in repl.
+    delegatable: false
+
+  - id: diagnose
+    description: Identify the root cause of the issue
+    hints: |
+      Examine the code path that triggers the issue:
+        method_source("the.affected.model", "the_broken_method")
+        read("/workspace/src/my_module/models/my_model.py")
+      Check the inheritance chain:
+        bash("grep -rn 'def the_broken_method' /workspace/src/")
+      Look at field definitions involved:
+        field_info("the.affected.model", "field_name")
+      Check if the issue is in:
+      - A wrong domain/filter
+      - Missing super() call in override
+      - Incorrect field type or constraint
+      - A Python exception (check traceback from reproduction step)
+      - An XML xpath that targets wrong element
+      - A security rule blocking the action
+      Store root cause analysis as `diagnosis` in repl.
+    expected_output: >
+      Root cause identified with exact file, line, and explanation.
+      Alternative hypotheses considered and ruled out. Stored as `diagnosis`.
+    delegatable: true
+
+  - id: implement-fix
+    description: Implement the fix for the identified root cause
+    hints: |
+      Apply the minimal fix that addresses the root cause:
+      - For Python: use `edit` tool with precise old_string/new_string
+      - For XML: fix the xpath target or element content
+      - For security: adjust domain in record rule or access CSV
+      Keep the fix minimal — don't refactor unrelated code.
+      After editing, verify syntax:
+        bash("python3 -m py_compile /workspace/src/my_module/models/my_model.py")
+        bash("python3 -c 'import lxml.etree; lxml.etree.parse(\"/workspace/src/my_module/views/broken.xml\")'")
+      Store the changes as `fix_applied` in repl (list of files changed).
+    expected_output: >
+      Minimal fix applied with no syntax errors. Files changed documented
+      in `fix_applied`.
+    delegatable: true
+
+  - id: test-fix
+    description: Verify the fix resolves the issue and does not introduce regressions
+    hints: |
+      Run the same reproduction steps from step 1, but now they should succeed:
+        record = env["the.affected.model"].search([("state","=","draft")], limit=1)
+        env.cache.invalidate()  # clear cache to pick up code changes
+        record.the_broken_action()  # should no longer raise
+      Run existing module tests:
+        bash("cd /workspace && odoo-bin -d test_db --test-enable -i my_module --stop-after-init 2>&1 | tail -50")
+      Check related functionality still works (regression check):
+        # Run through the workflow manually in repl
+      Store test results as `test_results` in repl.
+    expected_output: >
+      Issue no longer reproducible. Existing tests pass. No regressions found.
+      Stored as `test_results`.
+    delegatable: false
+
+  - id: verify
+    description: Final review and commit the fix
+    hints: |
+      Review the complete diff:
+        bash("git -C /workspace/src diff")
+      Ensure:
+      - Fix is minimal and targeted
+      - No debug code left behind
+      - No unrelated changes included
+      - Commit message clearly describes what was fixed and why
+      Create a commit:
+        bash("git -C /workspace/src add -p")
+        bash("git -C /workspace/src commit -m 'fix(my_module): describe what was fixed'")
+      Then call signal_completion with a summary of the fix.
+    expected_output: >
+      Clean git commit with the fix. signal_completion called with a
+      brief description of the root cause and fix applied.
+    delegatable: false

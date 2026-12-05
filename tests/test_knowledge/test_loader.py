@@ -1,0 +1,122 @@
+"""Tests for knowledge base loader."""
+
+import yaml
+
+from sudoo.knowledge.loader import KnowledgeLoader, VersionChanges, _parse_yaml
+
+
+class TestParseYaml:
+    """Tests for YAML parsing."""
+
+    def test_parse_basic(self):
+        """Test parsing a basic knowledge YAML."""
+        data = {
+            "version": {"from": "17.0", "to": "18.0"},
+            "field_renames": [{"model": "sale.order", "old": "tax_id", "new": "tax_ids", "note": "renamed"}],
+            "field_removals": [{"model": "sale.order", "field": "old_field", "note": "removed"}],
+            "model_renames": [{"old": "old.model", "new": "new.model"}],
+        }
+        changes = _parse_yaml(data)
+        assert changes.from_version == "17.0"
+        assert changes.to_version == "18.0"
+        assert len(changes.field_renames) == 1
+        assert changes.field_renames[0].old == "tax_id"
+        assert len(changes.field_removals) == 1
+        assert len(changes.model_renames) == 1
+
+    def test_parse_empty(self):
+        """Test parsing empty data."""
+        changes = _parse_yaml({})
+        assert changes.from_version == ""
+        assert len(changes.field_renames) == 0
+
+
+class TestVersionChanges:
+    """Tests for VersionChanges."""
+
+    def test_merge(self):
+        """Test merging two VersionChanges."""
+        a = VersionChanges(from_version="16.0", to_version="17.0")
+        a.field_renames.append(type("FieldRename", (), {"model": "m", "old": "a", "new": "b", "note": ""})())
+
+        b = VersionChanges(from_version="17.0", to_version="18.0")
+        b.field_renames.append(type("FieldRename", (), {"model": "m2", "old": "c", "new": "d", "note": ""})())
+
+        a.merge(b)
+        assert len(a.field_renames) == 2
+
+
+def test_parse_gotchas():
+    from sudoo.knowledge.loader import _parse_yaml
+
+    data = {
+        "version": {"from": "17.0", "to": "18.0"},
+        "gotchas": [
+            {
+                "severity": "critical",
+                "area": "sale",
+                "description": "payment_term_id removed from sale.order",
+                "migration": "Redirect to invoice payment term",
+                "models": ["sale.order"],
+                "since": "18.0",
+            },
+        ],
+    }
+    changes = _parse_yaml(data)
+    assert len(changes.gotchas) == 1
+    assert changes.gotchas[0].severity == "critical"
+    assert changes.gotchas[0].area == "sale"
+    assert changes.gotchas[0].models == ["sale.order"]
+
+
+def test_gotchas_merge():
+    from sudoo.knowledge.loader import Gotcha, VersionChanges
+
+    a = VersionChanges(gotchas=[Gotcha(severity="critical", area="sale", description="x", migration="y")])
+    b = VersionChanges(gotchas=[Gotcha(severity="warning", area="stock", description="z", migration="w")])
+    a.merge(b)
+    assert len(a.gotchas) == 2
+
+
+class TestKnowledgeLoader:
+    """Tests for KnowledgeLoader."""
+
+    def test_list_transitions(self):
+        """Test listing bundled transitions."""
+        loader = KnowledgeLoader()
+        transitions = loader.list_transitions()
+        assert len(transitions) >= 2  # At least 16->17, 17->18
+        assert ("16.0", "17.0") in transitions
+        assert ("17.0", "18.0") in transitions
+
+    def test_load_single_step(self):
+        """Test loading a single version step."""
+        loader = KnowledgeLoader()
+        changes = loader.load("17.0", "18.0")
+        assert changes.from_version == "17.0"
+        assert changes.to_version == "18.0"
+        assert len(changes.field_renames) > 0
+
+    def test_load_multi_step(self):
+        """Test loading across multiple version steps."""
+        loader = KnowledgeLoader()
+        changes = loader.load("16.0", "18.0")
+        assert changes.from_version == "16.0"
+        assert changes.to_version == "18.0"
+        # Should have changes from both 16->17 and 17->18
+
+    def test_import_file(self, tmp_path):
+        """Test importing a custom knowledge file."""
+        # Create a custom YAML file
+        data = {
+            "version": {"from": "15.0", "to": "16.0"},
+            "field_renames": [{"model": "test.model", "old": "old_f", "new": "new_f"}],
+        }
+        custom_file = tmp_path / "15.0_to_16.0.yaml"
+        custom_file.write_text(yaml.dump(data))
+
+        loader = KnowledgeLoader()
+        loader._user_data_dir = tmp_path / "kb"
+        loader.import_file(custom_file)
+
+        assert (tmp_path / "kb" / "15.0_to_16.0.yaml").exists()

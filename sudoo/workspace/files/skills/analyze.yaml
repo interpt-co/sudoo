@@ -1,0 +1,94 @@
+name: analyze-module
+description: |
+  Deep analysis of an Odoo module's structure, models, views, and dependencies.
+  Produces a comprehensive report of the module's architecture and quality.
+task_types: [analyze]
+auto_activate: true
+steps:
+  - id: parse-structure
+    description: Parse the module manifest, file layout, and top-level structure
+    hints: |
+      Use the `parse_module` MCP tool for a full static parse:
+        parse_module(module_path="/workspace/src/my_module")
+      Also inspect the manifest directly:
+        read("/workspace/src/my_module/__manifest__.py")
+      Collect: module name, version, depends, external_dependencies, data files,
+      demo files, assets bundles, Python file count, XML file count, JS file count.
+      Store as `module_meta` in the repl.
+    expected_output: >
+      Module manifest data, file inventory, and dependency list.
+      Stored as `module_meta` in repl.
+    delegatable: true
+
+  - id: inspect-models
+    description: Analyze all models — fields, methods, inheritance, relationships
+    hints: |
+      Use the `analyze_module` MCP tool to get enriched model data:
+        analyze_module(module_path="/workspace/src/my_module")
+      Then for each model inspect the live registry:
+        model_info("my.module.model")   # live field types, compute chains
+        list_methods("my.module.model") # all callable methods
+      Check for: computed fields without store=True, missing _rec_name, _order issues,
+      SQL constraints, field name conflicts with Odoo base models,
+      override methods that call super() correctly.
+      Store findings as `model_analysis`.
+    expected_output: >
+      Per-model breakdown: field count, method count, inheritance chain,
+      key relationships (Many2one/One2many/Many2many), computed vs stored fields.
+      Stored as `model_analysis` in repl.
+    delegatable: true
+
+  - id: inspect-views
+    description: Analyze views for correctness, inheritance targets, and quality
+    hints: |
+      Use resolve_view to see computed final views:
+        resolve_view(xml_id="my_module.view_my_model_form")
+      Check all view XML files:
+        glob(pattern="views/**/*.xml", path="/workspace/src/my_module")
+      Look for: inherited views that override wrong xpath targets,
+      missing access rules for views, deprecated view types (tree vs list),
+      invisible/readonly conditions that reference non-existent fields,
+      hardcoded IDs instead of XML ID references.
+      Use get_model MCP tool to cross-check field existence in views:
+        get_model(model="my.module.model", version="17.0")
+    expected_output: >
+      View inventory with inheritance graph, any broken xpath targets,
+      and deprecated elements flagged. Stored as `view_analysis`.
+    delegatable: true
+
+  - id: check-dependencies
+    description: Verify module dependencies and detect circular/missing deps
+    hints: |
+      From the manifest depends list, check each declared dependency:
+        installed_modules()  # verify deps are installed in the DB
+      Check that all models referenced in fields are in the dep graph:
+        sql("SELECT name FROM ir_module_module WHERE state='installed' ORDER BY name")
+      Look for: depends that should be in auto_install instead,
+      missing external_dependencies (Python packages used but not declared),
+      depends on modules that are only OCA/third-party without clear documentation.
+      Check security rules reference correct model names:
+        read("/workspace/src/my_module/security/ir.model.access.csv")
+    expected_output: >
+      Complete dependency verification result: missing deps, unnecessary deps,
+      external Python package requirements. Stored as `dependency_analysis`.
+    delegatable: true
+
+  - id: report
+    description: Compile all findings into a structured analysis report
+    hints: |
+      Aggregate all variables from previous steps:
+        module_meta, model_analysis, view_analysis, dependency_analysis
+      Write the report to /workspace/analysis_report.md:
+        write("/workspace/analysis_report.md", report_content)
+      Report structure:
+      ## Module: {name} v{version}
+      ### Summary (models, views, deps, estimated complexity)
+      ### Models (per-model breakdown)
+      ### Views (view inventory + issues)
+      ### Dependencies (verified + issues)
+      ### Recommendations (prioritized list of improvements)
+      Then call signal_completion with a summary.
+    expected_output: >
+      Written report at /workspace/analysis_report.md and a summary broadcast
+      via signal_completion.
+    delegatable: false

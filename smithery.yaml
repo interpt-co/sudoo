@@ -1,0 +1,28 @@
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties:
+      sudoCacheDir:
+        type: string
+        title: Snapshot Cache Directory
+        description: Optional directory for cached SQLite v4 Odoo snapshots (defaults to ~/.cache/sudoo/snapshots_v4).
+      odooSourcePath:
+        type: string
+        title: Local Odoo Source Path
+        description: Optional path to local Odoo source checkouts for odoo_read_source and Enterprise snapshots.
+      autoDownload:
+        type: boolean
+        title: Auto-Download Community Snapshots
+        default: true
+        description: Automatically download pre-built Community SQLite v4 snapshots on first use.
+  commandFunction: |-
+    (config) => ({
+      command: "uvx",
+      args: ["--from", "sudoo", "sudoo-mcp"],
+      env: {
+        ...(config.sudoCacheDir ? { SUDOO_CACHE_DIR: config.sudoCacheDir } : {}),
+        ...(config.odooSourcePath ? { ODOO_SOURCE_PATH: config.odooSourcePath } : {}),
+        SUDOO_AUTO_DOWNLOAD: config.autoDownload === false ? "0" : "1",
+      },
+    })

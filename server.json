@@ -1,0 +1,56 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.interpt-co/sudoo",
+  "title": "Sudoo - Odoo Intelligence MCP Server",
+  "description": "Odoo 16.0-20.0 intelligence MCP server for AI coding agents: SQLite v4 snapshots, RelaxNG/XPath validation, OWL/JS, security, routes & migrations.",
+  "repository": {
+    "url": "https://github.com/interpt-co/sudoo",
+    "source": "github"
+  },
+  "version": "1.0.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "sudoo",
+      "version": "1.0.0",
+      "runtimeHint": "uvx",
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "--from"
+        },
+        {
+          "type": "positional",
+          "value": "sudoo"
+        },
+        {
+          "type": "positional",
+          "value": "sudoo-mcp"
+        }
+      ],
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "SUDOO_CACHE_DIR",
+          "description": "Directory for SQLite v4 Odoo snapshots (defaults to ~/.cache/sudoo/snapshots_v4).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "ODOO_SOURCE_PATH",
+          "description": "Optional path to local Odoo source checkouts (e.g. ~/work/src/odoo) for source reading and Enterprise snapshots.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "SUDOO_AUTO_DOWNLOAD",
+          "description": "Automatically download Community v4 snapshots on first use (1 or 0, default 1).",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}

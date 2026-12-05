@@ -1,0 +1,614 @@
+# Analysis Report Schema v1.0
+#
+# This schema defines the structure for structured Odoo project analysis reports.
+# It has two major parts:
+#   - Business Intelligence (sections 1-10): non-technical, CEO-readable
+#   - Technical Analysis (sections 11-17): for developers
+#
+# All fields listed under "required:" must be present. Optional fields are noted.
+
+schema_version: "1.0"
+
+# ---------------------------------------------------------------------------
+# PART 1 — Business Intelligence
+# Plain language. No code references. A CEO must be able to read every field.
+# ---------------------------------------------------------------------------
+
+fields:
+  # ── Header metadata ────────────────────────────────────────────────────────
+
+  schema_version:
+    type: string
+    const: "1.0"
+    description: Always set to "1.0". Identifies the schema version of this report.
+
+  generated_at:
+    type: string
+    format: datetime
+    description: ISO 8601 datetime when the report was generated (e.g. "2025-01-15T14:30:00Z").
+
+  odoo_version:
+    type: string
+    description: Odoo version of the analysed project (e.g. "17.0", "18.0").
+
+  module_count:
+    type: integer
+    description: Total number of custom Odoo modules found in the project.
+
+  model_count:
+    type: integer
+    description: Total number of custom model classes defined across all modules.
+
+  total_loc:
+    type: integer
+    description: Estimated total lines of Python + XML code across all custom modules.
+
+  # ── business_overview ──────────────────────────────────────────────────────
+  # PLAIN LANGUAGE — no field names, no Python, no technical jargon.
+
+  business_overview:
+    type: object
+    description: >
+      High-level, non-technical description of what the business does through
+      this Odoo system. Written for a CEO or investor audience.
+    required:
+      - domain
+      - summary
+      - key_users
+    fields:
+      domain:
+        type: string
+        description: >
+          The primary business domain or industry this system serves.
+          Examples: "retail", "manufacturing", "professional services",
+          "logistics", "construction", "hospitality".
+
+      summary:
+        type: string
+        min_length: 200
+        description: >
+          2-5 paragraphs. CEO-level narrative explaining:
+          - What the business does
+          - Who the users are (in business roles, not technical names)
+          - What problems this Odoo system solves for them
+          - What the main business outcomes are
+          Write in plain English. No code references, no field names,
+          no model names. Imagine explaining this to a non-technical investor.
+
+      key_users:
+        type: list
+        items: string
+        description: >
+          Business roles that use this system daily.
+          Examples: ["Sales managers", "Warehouse staff", "Finance team",
+          "Customer service agents", "Production supervisors"].
+          Use business language, not technical role names.
+
+  # ── business_processes ─────────────────────────────────────────────────────
+
+  business_processes:
+    type: list
+    description: >
+      The major end-to-end business processes managed by this system.
+      Each process should represent a meaningful business flow
+      (e.g., "Order to Cash", "Procure to Pay", "Hire to Retire").
+    items:
+      type: object
+      required:
+        - name
+        - description
+        - trigger
+        - outcome
+        - departments
+        - involved_models
+      fields:
+        name:
+          type: string
+          description: >
+            Short business name for the process.
+            Examples: "Order to Cash", "Purchase to Receive",
+            "Manufacturing Order Lifecycle", "Employee Onboarding".
+
+        description:
+          type: string
+          description: >
+            2-4 sentences describing the process in plain business language.
+            What happens, who is involved, what decisions are made.
+            No code references.
+
+        trigger:
+          type: string
+          description: >
+            What event or action starts this process?
+            Example: "A customer places an order via the website or sales team."
+
+        outcome:
+          type: string
+          description: >
+            What is the end result when the process completes successfully?
+            Example: "Customer receives goods and payment is collected and reconciled."
+
+        departments:
+          type: list
+          items: string
+          description: >
+            Business departments or teams involved in this process.
+            Examples: ["Sales", "Warehouse", "Finance", "Customer Service"].
+
+        involved_models:
+          type: list
+          items: string
+          description: >
+            Odoo model technical names involved in this process.
+            Used internally to link business processes to technical details.
+            Examples: ["sale.order", "stock.picking", "account.move"].
+
+  # ── data_flow_summary ──────────────────────────────────────────────────────
+
+  data_flow_summary:
+    type: list
+    description: >
+      Key data flows between business entities. Describes how information
+      moves through the system in business terms (not database joins).
+    items:
+      type: object
+      required:
+        - from_entity
+        - to_entity
+        - trigger
+        - description
+      fields:
+        from_entity:
+          type: string
+          description: >
+            The source in business terms.
+            Example: "Customer Order", "Purchase Request", "Delivery Note".
+
+        to_entity:
+          type: string
+          description: >
+            The destination in business terms.
+            Example: "Warehouse Pick List", "Supplier Invoice", "Financial Report".
+
+        trigger:
+          type: string
+          description: >
+            What causes this data to flow?
+            Example: "Order is confirmed by the sales manager."
+
+        description:
+          type: string
+          description: >
+            Plain-language description of what data moves and why.
+            Example: "Customer delivery address and ordered items are sent to the
+            warehouse to create a pick-and-pack task."
+
+  # ── key_entities ───────────────────────────────────────────────────────────
+
+  key_entities:
+    type: list
+    description: >
+      The most important business objects (records) in the system.
+      These are the "nouns" of the business — the things the system
+      tracks and manages.
+    items:
+      type: object
+      required:
+        - name
+        - odoo_model
+        - description
+        - relationships
+      fields:
+        name:
+          type: string
+          description: >
+            The business name for this entity.
+            Examples: "Customer Order", "Supplier Invoice", "Inventory Item",
+            "Production Order", "Employee Contract".
+
+        odoo_model:
+          type: string
+          description: >
+            The Odoo technical model name.
+            Examples: "sale.order", "account.move", "product.product",
+            "mrp.production", "hr.contract".
+
+        description:
+          type: string
+          description: >
+            2-3 sentences describing what this entity represents in business terms.
+            What information does it hold? Who creates it? What decisions does it drive?
+
+        relationships:
+          type: list
+          items: string
+          description: >
+            Plain-language descriptions of how this entity relates to others.
+            Examples: ["Belongs to one Customer", "Contains multiple Order Lines",
+            "Generates a Delivery when confirmed", "Creates an Invoice on completion"].
+
+# ---------------------------------------------------------------------------
+# PART 2 — Technical Analysis
+# For developers. Code references, model names, method names are appropriate here.
+# ---------------------------------------------------------------------------
+
+  # ── modules ────────────────────────────────────────────────────────────────
+
+  modules:
+    type: list
+    description: One entry per custom Odoo module found in the project.
+    items:
+      type: object
+      required:
+        - name
+        - purpose
+        - models
+        - views_count
+        - dependencies
+        - loc_estimate
+        - is_extension
+      fields:
+        name:
+          type: string
+          description: Technical module name (matches __manifest__.py name key).
+
+        purpose:
+          type: string
+          description: 1-2 sentences describing what this module adds or changes.
+
+        models:
+          type: list
+          items: string
+          description: Model _name strings defined in this module.
+
+        views_count:
+          type: integer
+          description: Total number of view records defined in this module.
+
+        dependencies:
+          type: list
+          items: string
+          description: List of module technical names this module depends on.
+
+        loc_estimate:
+          type: integer
+          description: Estimated lines of code (Python + XML combined).
+
+        is_extension:
+          type: boolean
+          description: >
+            True if this module primarily extends standard Odoo modules
+            (via _inherit, view inheritance, etc.).
+            False if it defines primarily standalone custom models.
+
+  # ── model_details ──────────────────────────────────────────────────────────
+
+  model_details:
+    type: list
+    description: Detailed breakdown of each custom model.
+    items:
+      type: object
+      required:
+        - name
+        - module
+        - description
+        - fields
+        - key_methods
+        - inherits
+      fields:
+        name:
+          type: string
+          description: Model _name (e.g. "sale.order.line.custom").
+
+        module:
+          type: string
+          description: Technical name of the module that defines this model.
+
+        description:
+          type: string
+          description: What this model represents and its role in the system.
+
+        fields:
+          type: list
+          description: Notable fields defined on this model.
+          items:
+            type: object
+            required:
+              - name
+              - type
+              - description
+            fields:
+              name:
+                type: string
+                description: Field name as in Python source.
+              type:
+                type: string
+                description: Odoo field type (Char, Many2one, Float, etc.).
+              description:
+                type: string
+                description: Brief description of what this field stores.
+
+        key_methods:
+          type: list
+          description: >
+            Important methods defined on this model. Focus on business logic
+            methods, computed field methods, and overridden standard methods.
+          items:
+            type: object
+            required:
+              - name
+              - description
+            fields:
+              name:
+                type: string
+                description: Method name.
+              description:
+                type: string
+                description: What this method does.
+
+        inherits:
+          type: list
+          items: string
+          description: >
+            Models this model inherits from (_inherit list).
+            Empty list if this is a standalone model.
+
+        custom_fields_on_standard:
+          type: list
+          items: string
+          optional: true
+          description: >
+            If inheriting a standard Odoo model, list the custom field names
+            added by this module. Omit if inherits is empty.
+
+  # ── customizations ─────────────────────────────────────────────────────────
+
+  customizations:
+    type: list
+    description: >
+      Significant customizations to standard Odoo behaviour.
+      Focus on overridden methods, extended views, and added fields
+      on standard models. Skip trivial view tweaks.
+    items:
+      type: object
+      required:
+        - type
+        - target
+        - module
+        - description
+      fields:
+        type:
+          type: string
+          enum:
+            - overridden_method    # Python method override via _inherit
+            - extended_view        # XML view extended via inherit_id
+            - custom_field         # New field added to a standard model
+            - custom_report        # New or replaced report template
+            - custom_wizard        # New transient model (wizard)
+          description: Category of customization.
+
+        target:
+          type: string
+          description: >
+            What is being customized.
+            For overridden_method: "model.name.method_name"
+            For extended_view: "module.view_xml_id"
+            For custom_field: "model.name (field_name)"
+            For custom_report: "module.report_xml_id"
+            For custom_wizard: "wizard.model.name"
+
+        module:
+          type: string
+          description: Technical name of the custom module implementing this customization.
+
+        description:
+          type: string
+          description: What this customization does and why (business reason if known).
+
+  # ── code_quality ───────────────────────────────────────────────────────────
+
+  code_quality:
+    type: object
+    description: Assessment of code quality and potential issues.
+    required:
+      - issues
+      - test_coverage
+      - overall_rating
+    fields:
+      issues:
+        type: list
+        description: Identified code quality problems.
+        items:
+          type: object
+          required:
+            - severity
+            - category
+            - description
+          fields:
+            severity:
+              type: string
+              enum: [critical, high, medium, low]
+              description: How serious is this issue?
+
+            category:
+              type: string
+              enum: [security, performance, bug, maintainability, style, deprecated_api]
+              description: Type of issue.
+
+            description:
+              type: string
+              description: Clear description of the issue and its impact.
+
+            file:
+              type: string
+              optional: true
+              description: Relative file path where the issue occurs.
+
+            line:
+              type: integer
+              optional: true
+              description: Line number of the issue (if known).
+
+      test_coverage:
+        type: string
+        enum: [none, minimal, partial, good]
+        description: >
+          none: No test files found.
+          minimal: A few tests exist but coverage is very low.
+          partial: Tests exist for some modules/features.
+          good: Substantial test coverage across most of the codebase.
+
+      overall_rating:
+        type: string
+        enum: [poor, fair, good, excellent]
+        description: >
+          Overall code quality rating.
+          poor: Multiple critical issues, no tests, bad practices throughout.
+          fair: Some issues, limited tests, inconsistent quality.
+          good: Minor issues only, reasonable test coverage, follows conventions.
+          excellent: Clean code, good tests, follows Odoo best practices throughout.
+
+  # ── deprecations ───────────────────────────────────────────────────────────
+
+  deprecations:
+    type: list
+    description: Uses of deprecated Odoo APIs or patterns found in the codebase.
+    items:
+      type: object
+      required:
+        - api
+        - location
+        - severity
+        - migration_path
+      fields:
+        api:
+          type: string
+          description: The deprecated API, field, or pattern being used.
+
+        location:
+          type: string
+          description: File and/or model where the deprecated API is used.
+
+        severity:
+          type: string
+          enum: [high, medium, low]
+          description: >
+            high: Will break on next version upgrade.
+            medium: Deprecated but still works, will break eventually.
+            low: Soft deprecation, no immediate risk.
+
+        migration_path:
+          type: string
+          description: What to use instead (the recommended replacement).
+
+  # ── migration_readiness ────────────────────────────────────────────────────
+
+  migration_readiness:
+    type: object
+    description: Assessment of how ready the codebase is for the next Odoo version upgrade.
+    required:
+      - current_version
+      - target_version
+      - breaking_changes
+      - overall_effort
+    fields:
+      current_version:
+        type: string
+        description: Current Odoo version (e.g. "17.0").
+
+      target_version:
+        type: string
+        description: Target version for next migration (typically current + 1, e.g. "18.0").
+
+      breaking_changes:
+        type: list
+        description: Known breaking changes that will require code changes for the migration.
+        items:
+          type: object
+          required:
+            - description
+            - severity
+            - effort
+          fields:
+            description:
+              type: string
+              description: What changed in the new version and what code needs updating.
+
+            severity:
+              type: string
+              enum: [critical, high, medium, low]
+              description: How serious is this breaking change?
+
+            effort:
+              type: number
+              description: Estimated hours of developer effort to fix this change.
+
+      overall_effort:
+        type: string
+        enum: [trivial, small, medium, large, major]
+        description: >
+          Overall migration effort estimate.
+          trivial: < 4 hours. Minimal changes needed.
+          small: 4-16 hours (1-2 days). A few targeted fixes.
+          medium: 16-80 hours (1-2 weeks). Several modules need attention.
+          large: 80-200 hours (1 month). Significant rework required.
+          major: > 200 hours. Deep customizations that conflict with core changes.
+
+  # ── recommendations ────────────────────────────────────────────────────────
+
+  recommendations:
+    type: list
+    description: >
+      Prioritised list of recommended improvements.
+      Synthesised from code quality, deprecations, and migration readiness.
+    items:
+      type: object
+      required:
+        - title
+        - severity
+        - description
+        - effort
+      fields:
+        title:
+          type: string
+          description: Short, actionable title (e.g. "Fix security bypass in payment validation").
+
+        severity:
+          type: string
+          enum: [critical, high, medium, low]
+          description: How urgently should this be addressed?
+
+        description:
+          type: string
+          description: >
+            Clear description of the problem, its impact, and the recommended fix.
+            2-4 sentences.
+
+        effort:
+          type: string
+          description: >
+            Human-readable effort estimate.
+            Examples: "30m", "2h", "1d", "3d", "1w", "2w".
+
+# ---------------------------------------------------------------------------
+# Required top-level fields (must all be present in a valid report)
+# ---------------------------------------------------------------------------
+
+required:
+  - schema_version
+  - generated_at
+  - odoo_version
+  - module_count
+  - model_count
+  - total_loc
+  - business_overview
+  - business_processes
+  - data_flow_summary
+  - key_entities
+  - modules
+  - model_details
+  - customizations
+  - code_quality
+  - deprecations
+  - migration_readiness
+  - recommendations

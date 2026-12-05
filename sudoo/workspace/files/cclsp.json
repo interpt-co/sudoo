@@ -1,0 +1,9 @@
+{
+  "servers": [
+    {
+      "extensions": ["py", "pyi", "xml"],
+      "command": ["odoo_ls_server"],
+      "rootDir": "/workspace"
+    }
+  ]
+}

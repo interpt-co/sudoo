@@ -1,0 +1,45 @@
+id: t10_perf_nplus1_18
+title: "Eliminate N+1 ORM Queries & Sudo Security Leak on Sale Order Analytics (18.0)"
+version: "18.0"
+layer: performance_deploy
+difficulty: hard
+module_name: eval_perf_audit
+depends:
+  - sale_management
+grading_mode: odoo_module
+expected_min_tests: 3
+gotchas_tested:
+  - "Never call search()/search_count()/browse() inside a recordset loop (N+1 SQL explosion)"
+  - "Use _read_group / grouped / prefetch instead of per-record queries"
+  - "Never wrap user-facing queries in .sudo() unnecessarily (bypasses ACLs and record rules)"
+prompt: |
+  The starter workspace contains an Odoo 18.0 module `eval_perf_audit/` with two severe production bugs in `models/sale_order.py`:
+  1. **Severe N+1 SQL performance bug** in `compute_partner_order_stats(self)` and `_compute_partner_order_count(self)`: they run `search()` / `search_count()` inside loops, executing O(N) SQL queries for N orders!
+  2. **Security leak**: `get_visible_partner_totals(self)` calls `.sudo()` before searching `sale.order`, bypassing user record rules and multi-company isolation!
+
+  Requirements:
+  - Refactor `models/sale_order.py` so that:
+    1. `_compute_partner_order_count(self)` computes `partner_order_count` (total number of `sale.order` records per `partner_id`) in **O(1) SQL queries** using `_read_group` (NOT `search_count` in a loop!).
+    2. `compute_partner_order_stats(self)` returns a dict `{order.id: {"partner_name": order.partner_id.name, "line_count": int, "total_qty": float}}` for all records in `self` using **O(1) SQL queries** (via `_read_group` / batching, NOT per-order `search()` loops!).
+    3. `get_visible_partner_totals(self)` respects the calling user's ACLs and record rules (remove the `.sudo()` leak!) and returns `{partner_id: float(sum(amount_total))}` using `_read_group`.
+  - Keep exact method names, field names, and return types intact.
+static_checks:
+  - id: python_valid
+    description: "Python code parses cleanly"
+    kind: python_ast_valid
+    path: "**/*.py"
+  - id: uses_private_read_group
+    description: "Uses _read_group for O(1) aggregation"
+    kind: regex_present
+    path: "models/*.py"
+    pattern: "_read_group\\("
+  - id: no_sudo_leak
+    description: "Removed .sudo() security bypass"
+    kind: regex_absent
+    path: "models/*.py"
+    pattern: "\\.sudo\\("
+  - id: no_search_count_in_file
+    description: "No per-record search_count loop left"
+    kind: regex_absent
+    path: "models/*.py"
+    pattern: "search_count\\("

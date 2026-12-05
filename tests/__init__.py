@@ -1,0 +1,1 @@
+"""sudoo tests."""

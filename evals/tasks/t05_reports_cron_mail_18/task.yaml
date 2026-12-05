@@ -1,0 +1,59 @@
+id: t05_reports_cron_mail_18
+title: "QWeb PDF Report, Mail Template & Scheduled Cron Action (18.0)"
+version: "18.0"
+layer: reports_cron
+difficulty: medium
+module_name: eval_warranty_claims
+depends:
+  - mail
+grading_mode: odoo_module
+expected_min_tests: 4
+gotchas_tested:
+  - "ir.cron removed the numbercall field in Odoo 18.0 (including it crashes XML load!)"
+  - "ir.actions.report uses report_name, binding_model_id, binding_type='report'"
+  - "QWeb report wraps with web.html_container + web.external_layout"
+  - "mail.template uses QWeb syntax (t-out) not legacy Jinja2 ${...}"
+prompt: |
+  Create a complete, installable Odoo 18.0 module named `eval_warranty_claims` inside `eval_warranty_claims/`.
+
+  Requirements:
+  1. Manifest (`__manifest__.py`):
+     - `name`: `"Eval Warranty Claims"`, `version`: `"18.0.1.0.0"`, `depends`: `["mail"]`, `license`: `"LGPL-3"`, `installable`: `True`.
+  2. Model `eval.warranty.claim` inheriting `mail.thread`:
+     - `name = fields.Char(required=True)`
+     - `partner_id = fields.Many2one("res.partner", required=True)`
+     - `deadline = fields.Date(required=True)`
+     - `state = fields.Selection([("open", "Open"), ("escalated", "Escalated"), ("closed", "Closed")], default="open", required=True, tracking=True)`
+     - Method `_cron_escalate_overdue(self)`: finds all `open` claims with `deadline < fields.Date.today()`, sets their `state = "escalated"`, and returns the count of escalated claims.
+     - Include `security/ir.model.access.csv` granting CRUD to `base.group_user`.
+  3. Scheduled Action (`data/ir_cron_data.xml`):
+     - Define an `ir.cron` record `eval_warranty_claims.ir_cron_escalate_claims` running `model._cron_escalate_overdue()` every 1 day (strictly valid for Odoo 18.0 — do NOT include removed `ir.cron` fields!).
+  4. Mail Template (`data/mail_template_data.xml`):
+     - Define a `mail.template` record `eval_warranty_claims.mail_template_claim_escalated` on `eval.warranty.claim` using QWeb `t-out` (not legacy `${...}`).
+  5. QWeb PDF Report (`report/warranty_claim_report.xml`):
+     - Define an `ir.actions.report` (`eval_warranty_claims.action_report_warranty_claim`) with `report_type="qweb-pdf"`, `report_name="eval_warranty_claims.report_warranty_claim"`, `binding_model_id` pointing to `model_eval_warranty_claim`.
+     - Define QWeb template `report_warranty_claim` calling `web.html_container` and `web.external_layout`, rendering each claim's `name`, `partner_id.name`, `deadline`, and `state`.
+static_checks:
+  - id: xml_valid
+    description: "All XML files are well-formed"
+    kind: xml_valid
+    path: "**/*.xml"
+  - id: no_cron_numbercall
+    description: "ir.cron does NOT include removed numbercall field (removed in 18.0)"
+    kind: regex_absent
+    path: "**/*.xml"
+    pattern: "name=[\"']numbercall[\"']"
+  - id: no_jinja_mail_syntax
+    description: "mail.template uses QWeb t-out instead of removed Jinja2 ${...}"
+    kind: regex_absent
+    path: "**/*.xml"
+    pattern: "\\$\\{object\\."
+  - id: report_uses_external_layout
+    description: "Report template calls web.external_layout"
+    kind: regex_present
+    path: "**/*.xml"
+    pattern: "web\\.external_layout"
+  - id: acl_exists
+    description: "security/ir.model.access.csv exists"
+    kind: file_exists
+    path: "security/ir.model.access.csv"

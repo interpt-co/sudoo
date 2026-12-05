@@ -1,0 +1,60 @@
+id: t07_orm_domain_20
+title: "Odoo 20.0 fields.Domain Composition, models.Constraint & Task Filter Engine"
+version: "20.0"
+layer: orm
+difficulty: hard
+module_name: eval_task_filter
+depends:
+  - project
+grading_mode: odoo_module
+expected_min_tests: 4
+gotchas_tested:
+  - "odoo.osv (odoo.osv.expression) is COMPLETELY REMOVED in Odoo 20.0!"
+  - "Must use from odoo.fields import Domain (Domain.AND, Domain.OR, ~Domain(...))"
+  - "models.Constraint replaces _sql_constraints in Odoo 20.0"
+  - "_read_group aggregates return list of tuples"
+prompt: |
+  Create a complete, installable Odoo 20.0 module named `eval_task_filter` inside `eval_task_filter/`.
+
+  Requirements:
+  1. Manifest (`__manifest__.py`):
+     - `name`: `"Eval Task Filter"`, `version`: `"20.0.1.0.0"`, `depends`: `["project"]`, `license`: `"LGPL-3"`, `installable`: `True`.
+  2. Extend `project.task`:
+     - Add `eval_code = fields.Char(string="External Code", copy=False)`.
+     - Add `eval_tier = fields.Selection([("low", "Low"), ("med", "Medium"), ("high", "High")], default="low", required=True)`.
+     - Add an Odoo 20.0 `models.Constraint` ensuring `eval_code` is unique when set (`unique (eval_code)`).
+     - Add method `build_task_filter_domain(self, *, project_ids=None, tiers=None, exclude_partner_ids=None, keyword=None)`:
+       - Must compose the domain using Odoo 20.0's `odoo.fields.Domain` (do NOT import `odoo.osv` or `odoo.osv.expression`, which does not exist in 20.0!).
+       - Filters:
+         - If `project_ids`: `project_id in project_ids`
+         - If `tiers`: `eval_tier in tiers`
+         - If `exclude_partner_ids`: NOT `(partner_id in exclude_partner_ids)` (using domain negation)
+         - If `keyword`: `(name ilike keyword) OR (eval_code ilike keyword)`
+       - Return a `Domain` (or valid Odoo domain list accepted by `self.search(...)`).
+     - Add method `search_filtered_tasks(self, **kwargs)` calling `self.search(self.build_task_filter_domain(**kwargs))`.
+     - Add method `count_by_tier(self, domain=None)` using `_read_group` grouped by `eval_tier` with `['__count']`, returning `{tier: count}`.
+static_checks:
+  - id: python_valid
+    description: "All Python files parse cleanly"
+    kind: python_ast_valid
+    path: "**/*.py"
+  - id: no_odoo_osv
+    description: "Does NOT import removed odoo.osv / expression"
+    kind: regex_absent
+    path: "models/*.py"
+    pattern: "odoo\\.osv|from\\s+odoo\\.osv"
+  - id: uses_fields_domain
+    description: "Uses Odoo 20.0 fields.Domain"
+    kind: regex_present
+    path: "models/*.py"
+    pattern: "\\bDomain\\b"
+  - id: uses_models_constraint
+    description: "Uses Odoo 20.0 models.Constraint"
+    kind: regex_present
+    path: "models/*.py"
+    pattern: "models\\.(Constraint|UniqueIndex)\\("
+  - id: uses_private_read_group
+    description: "Uses _read_group instead of deprecated read_group"
+    kind: regex_present
+    path: "models/*.py"
+    pattern: "\\b_read_group\\("

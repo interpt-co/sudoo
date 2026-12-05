@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_eval_subscription_form" model="ir.ui.view">
+        <field name="name">eval.subscription.form</field>
+        <field name="model">eval.subscription</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <group>
+                        <field name="name"/>
+                        <field name="partner_id"/>
+                        <field name="plan_type"/>
+                        <field name="monthly_price"/>
+                        <field name="annual_total"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+</odoo>

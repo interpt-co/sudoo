@@ -1,0 +1,71 @@
+version:
+  from: "18.0"
+  to: "19.0"
+
+field_renames:
+  - model: "sale.order.line"
+    old: "product_uom"
+    new: "product_uom_id"
+    note: "Standardized Many2one _id suffix on sale.order.line UoM field"
+  - model: "sale.order.line"
+    old: "tax_id"
+    new: "tax_ids"
+    note: "Standardized Many2many _ids suffix on sale.order.line taxes field"
+  - model: "stock.lot"
+    old: "last_delivery_partner_id"
+    new: "partner_ids"
+    note: "Replaced single partner field with partner_ids relation"
+
+field_removals:
+  - model: "sale.order.line"
+    field: "product_packaging_id"
+    note: "Product packaging unified into UoM in Odoo 19.0; compute from product_uom_id instead"
+  - model: "sale.order.line"
+    field: "product_packaging_qty"
+    note: "Product packaging unified into UoM in Odoo 19.0; compute from product_uom_qty and product_uom_id"
+
+field_value_changes: []
+
+model_renames: []
+
+view_changes:
+  - type: "element_removal"
+    old: "<tree>"
+    new: "<list>"
+  - type: "attribute_change"
+    old: "view_mode='tree,form'"
+    new: "view_mode='list,form'"
+
+method_renames: []
+
+js_changes: []
+
+field_attribute_changes: []
+selection_changes: []
+method_signature_changes: []
+controller_changes: []
+view_arch_changes: []
+
+gotchas:
+  - severity: critical
+    area: sale
+    description: "sale.order.line.product_uom was renamed to product_uom_id and sale.order.line.tax_id was renamed to tax_ids in Odoo 19.0."
+    migration: "Update @api.depends, Python references, domains, XML views, and QWeb reports from product_uom -> product_uom_id and tax_id -> tax_ids."
+    models: ["sale.order.line"]
+    since: "19.0"
+  - severity: critical
+    area: sale
+    description: "product_packaging_id and product_packaging_qty were removed from sale.order.line as packaging was merged into UoM in Odoo 19.0."
+    migration: "Migrate packaging logic to product_uom_id / product_uom_qty and add a post-migrate.py script to recompute dependent stored fields."
+    models: ["sale.order.line", "product.uom"]
+    since: "19.0"
+  - severity: warning
+    area: views
+    description: "Legacy <tree> view tags and view_mode='tree' are rejected under strict 19.0 RelaxNG view validation."
+    migration: "Replace all remaining <tree> tags with <list> and update ir.actions.act_window view_mode values to use list."
+    since: "19.0"
+  - severity: info
+    area: general
+    description: "Always verify model diffs against the compiled 18.0 -> 19.0 AST SQLite snapshot using diff_model and get_migration_plan before editing code."
+    migration: "Run get_migration_plan and validate_module (warm odoo-ls) on a neutralized staging branch before promotion."
+    since: "19.0"

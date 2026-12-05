@@ -1,0 +1,81 @@
+id: t03_owl_field_widget_18
+title: "OWL 2 Field Widget, Static QWeb Template, Assets Bundle & FormController Patch (18.0)"
+version: "18.0"
+layer: owl_js
+difficulty: hard
+module_name: eval_owl_score_widget
+depends:
+  - web
+  - sale_management
+grading_mode: odoo_module
+expected_min_tests: 3
+gotchas_tested:
+  - "OWL 2 field widget registration via registry.category('fields').add(name, { component, supportedTypes })"
+  - "patch(Target.prototype, { ... }) 2-argument signature (NOT legacy 3-argument patch)"
+  - "Imports from @odoo/owl and @web/core/registry, @web/views/fields/standard_field_props, @web/core/utils/patch"
+  - "__manifest__.py web.assets_backend glob registration & valid JS/XML static asset compilation"
+prompt: |
+  Create a complete, installable Odoo 18.0 module named `eval_owl_score_widget` inside `eval_owl_score_widget/`.
+
+  Requirements:
+  1. Manifest (`__manifest__.py`):
+     - `name`: `"Eval OWL Score Widget"`, `version`: `"18.0.1.0.0"`, `depends`: `["web", "sale_management"]`, `license`: `"LGPL-3"`, `installable`: `True`.
+     - Register all JS, XML, and SCSS files under `assets["web.assets_backend"]`.
+  2. Backend field & view:
+     - Extend `sale.order` with `quality_score = fields.Integer(string="Quality Score", default=0)`.
+     - Inherit `sale.view_order_form` to display `<field name="quality_score" widget="score_pill"/>` after `payment_term_id`.
+  3. Frontend OWL 2 Field Widget (`static/src/components/score_pill/`):
+     - Create `score_pill_field.js` implementing an OWL 2 `Component` named `ScorePillField` with `static template = "eval_owl_score_widget.ScorePillField"` and `static props = { ...standardFieldProps }`.
+     - Use `useService("orm")` (or `useService("notification")`) inside `setup()` and expose a helper getter/method `badgeClass` returning a Bootstrap 5 class (`text-bg-success` >= 80, `text-bg-warning` >= 50, `text-bg-danger` < 50).
+     - Register it in `registry.category("fields").add("score_pill", scorePillField)` with `component: ScorePillField` and `supportedTypes: ["integer"]`.
+     - Create matching QWeb XML template `score_pill_field.xml` with `t-name="eval_owl_score_widget.ScorePillField"` wrapped in `<templates xml:space="preserve">`.
+     - Create `score_pill_field.scss` styling `.o_score_pill`.
+  4. Frontend Patch (`static/src/patches/form_controller_patch.js`):
+     - Use Odoo 18.0's 2-argument `patch(FormController.prototype, { ... })` from `@web/core/utils/patch` to extend `FormController.prototype.setup()` (calling `super.setup()`).
+static_checks:
+  - id: manifest_assets
+    description: "__manifest__.py registers files in web.assets_backend"
+    kind: manifest_check
+    params:
+      depends: web
+      asset_bundle: web.assets_backend
+      asset_contains: eval_owl_score_widget/static/src
+  - id: owl_import
+    description: "JS imports Component from @odoo/owl"
+    kind: regex_present
+    path: "static/src/**/*.js"
+    pattern: "from\\s+[\"']@odoo/owl[\"']"
+  - id: fields_registry
+    description: "Registers score_pill in registry.category('fields')"
+    kind: regex_present
+    path: "static/src/**/*.js"
+    pattern: "registry\\.category\\([\"']fields[\"']\\)\\.add\\([\"']score_pill[\"']"
+  - id: standard_field_props
+    description: "Uses standardFieldProps from @web/views/fields/standard_field_props"
+    kind: regex_present
+    path: "static/src/**/*.js"
+    pattern: "standardFieldProps"
+  - id: uses_use_service
+    description: "Uses useService hook from @web/core/utils/hooks"
+    kind: regex_present
+    path: "static/src/**/*.js"
+    pattern: "useService\\("
+  - id: two_arg_patch
+    description: "Uses 2-arg patch(FormController.prototype, { ... }) without legacy 3-arg string name"
+    kind: regex_present
+    path: "static/src/**/*.js"
+    pattern: "patch\\(\\s*FormController\\.prototype\\s*,\\s*\\{"
+  - id: no_legacy_three_arg_patch
+    description: "Does not use legacy Odoo 16 3-argument patch(proto, 'name', {...})"
+    kind: regex_absent
+    path: "static/src/**/*.js"
+    pattern: "patch\\([^,]+,\\s*[\"'][^\"']+[\"']\\s*,"
+  - id: qweb_template_xml
+    description: "Static XML template is valid and defines eval_owl_score_widget.ScorePillField"
+    kind: xml_xpath_present
+    path: "static/src/**/*.xml"
+    pattern: "//t[@t-name='eval_owl_score_widget.ScorePillField']"
+  - id: scss_exists
+    description: "SCSS file exists under static/src"
+    kind: file_exists
+    path: "static/src/**/*.scss"

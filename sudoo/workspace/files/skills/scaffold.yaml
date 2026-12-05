@@ -1,0 +1,132 @@
+name: scaffold-module
+description: |
+  Scaffold a new Odoo module from requirements.
+  Covers model design, module structure creation, view implementation,
+  security rules, and basic tests.
+task_types: [scaffold]
+auto_activate: true
+steps:
+  - id: understand-requirements
+    description: Clarify and structure the module requirements before any code is written
+    hints: |
+      Read the task description carefully and extract:
+      - Module name (technical, snake_case)
+      - Business purpose and target users
+      - Core entities / models required
+      - Key workflows and actions
+      - Integration points with other Odoo modules (sale, account, stock, etc.)
+      - Reporting requirements
+      If anything is ambiguous, use the `prompt_user` MCP tool to ask for clarification:
+        prompt_user(question="What is the primary model name?", type="text")
+      Store structured requirements as `requirements` in repl.
+    expected_output: >
+      Structured requirements dict with module_name, description, models list,
+      workflows, and depends. Stored as `requirements` in repl.
+    delegatable: false
+
+  - id: design-models
+    description: Design the data model — entities, fields, relationships
+    hints: |
+      For each model, define:
+      - _name (e.g. "my.module.order")
+      - _description (human-readable)
+      - _inherit (if extending an existing model)
+      - Fields: type, string, required, readonly, compute, store
+      - Relationships: Many2one targets, One2many inverse names
+      - Constraints: _sql_constraints, @api.constrains
+      Check existing Odoo models to avoid duplication:
+        model_info("sale.order")    # if extending sale
+        get_model(model="sale.order", version="17.0")
+      Store model designs as `model_designs` in repl (list of dicts).
+    expected_output: >
+      Complete model designs with all fields, types, and relationships specified.
+      Ready to translate directly into Python code. Stored as `model_designs`.
+    delegatable: true
+
+  - id: create-module-structure
+    description: Create the module directory structure and implement Python models
+    hints: |
+      Standard Odoo module layout:
+        my_module/
+          __init__.py
+          __manifest__.py
+          models/
+            __init__.py
+            my_model.py
+          views/
+            my_model_views.xml
+            my_module_menus.xml
+          security/
+            ir.model.access.csv
+          data/
+            (optional default data)
+          static/
+            description/
+              icon.png  (optional)
+      Use write() tool to create each file.
+      __manifest__.py must include: name, version, category, depends, data list.
+      Python files: use `from odoo import models, fields, api` pattern.
+      Validate syntax after writing:
+        bash("cd /workspace/src && python3 -m py_compile my_module/models/my_model.py")
+    expected_output: >
+      Complete module directory with __manifest__.py, models/__init__.py,
+      all model Python files, and valid syntax confirmed.
+    delegatable: true
+
+  - id: implement-views
+    description: Create XML views for all models — form, list, search, kanban
+    hints: |
+      For each model create:
+      1. form view: essential fields, groupby sections, buttons for workflows
+      2. list/tree view: key display fields, optional decoration attrs
+      3. search view: searchable fields, group_by filters
+      4. action + menu: ir.actions.act_window linking to views
+      XML template:
+        <record id="view_my_model_form" model="ir.ui.view">
+          <field name="name">my.model.form</field>
+          <field name="model">my.module.model</field>
+          <field name="arch" type="xml">
+            <form>...</form>
+          </field>
+        </record>
+      Validate XML:
+        bash("python3 -c 'import lxml.etree; lxml.etree.parse(\"/workspace/src/my_module/views/my_model_views.xml\")'")
+    expected_output: >
+      All view XML files created and valid. Action and menu records defined.
+      Module can be found in the Odoo app menu.
+    delegatable: true
+
+  - id: add-security
+    description: Create security rules — access control and record rules
+    hints: |
+      Create security/ir.model.access.csv with one line per model per group:
+        id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+        access_my_model_user,my.module.model user,model_my_module_model,base.group_user,1,1,1,0
+        access_my_model_manager,my.module.model manager,model_my_module_model,my_module.group_manager,1,1,1,1
+      If multi-company: add ir.rule for company_id domain.
+      If per-user data: add record rules with user_id domain.
+      Add the CSV to __manifest__.py data list.
+      For custom groups, create security/security.xml with res.groups records.
+    expected_output: >
+      security/ir.model.access.csv created with correct model names and group refs.
+      Included in manifest data list. Optional record rules for multi-company.
+    delegatable: true
+
+  - id: test
+    description: Write basic tests and verify the module installs cleanly
+    hints: |
+      Install the module in the dev DB:
+        bash("cd /workspace && odoo-bin -d dev_db -i my_module --stop-after-init 2>&1 | tail -30")
+      Write a basic test file at tests/test_my_module.py:
+        from odoo.tests.common import TransactionCase
+        class TestMyModule(TransactionCase):
+            def test_create_record(self):
+                record = self.env["my.module.model"].create({"name": "Test"})
+                self.assertEqual(record.name, "Test")
+      Run the tests:
+        bash("cd /workspace && odoo-bin -d test_db --test-enable -i my_module --stop-after-init 2>&1 | tail -30")
+      Fix any install errors before calling signal_completion.
+    expected_output: >
+      Module installs without errors. Basic create/read test passes.
+      A git commit is ready with the new module.
+    delegatable: false

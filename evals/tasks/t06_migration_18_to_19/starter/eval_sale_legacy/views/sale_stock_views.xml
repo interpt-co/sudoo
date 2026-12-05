@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_order_form_legacy" model="ir.ui.view">
+        <field name="name">sale.order.form.legacy</field>
+        <field name="model">sale.order</field>
+        <field name="inherit_id" ref="sale.view_order_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='payment_term_id']" position="after">
+                <field name="x_priority_flag"/>
+                <field name="x_legacy_code" attrs="{'invisible': [('x_priority_flag', '=', False)]}"/>
+            </xpath>
+            <xpath expr="//field[@name='order_line']/tree/field[@name='tax_id']" position="after">
+                <field name="x_tax_count"/>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="view_picking_form_legacy" model="ir.ui.view">
+        <field name="name">stock.picking.form.legacy</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="stock.view_picking_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='move_ids_without_package']/tree/field[@name='product_id']" position="after">
+                <field name="x_legacy_ref"/>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="view_legacy_log_tree" model="ir.ui.view">
+        <field name="name">eval.legacy.log.tree</field>
+        <field name="model">eval.legacy.log</field>
+        <field name="arch" type="xml">
+            <tree>
+                <field name="name"/>
+                <field name="order_id"/>
+            </tree>
+        </field>
+    </record>
+
+    <record id="action_legacy_log" model="ir.actions.act_window">
+        <field name="name">Legacy Logs</field>
+        <field name="res_model">eval.legacy.log</field>
+        <field name="view_mode">tree,form</field>
+    </record>
+</odoo>

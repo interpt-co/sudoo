@@ -1,0 +1,49 @@
+services:
+  workspace:
+    build:
+      context: .
+      dockerfile: Dockerfile.workspace
+      args:
+        ODOO_VERSION: "{{ odoo_version }}"
+    environment:
+      DB_NAME: "{{ db_name }}"
+      {% if anthropic_api_key %}ANTHROPIC_API_KEY: "{{ anthropic_api_key }}"{% endif %}
+      PGPASSWORD: "odoo"
+      DISPLAY: ":99"
+      TASK_TYPE: "{{ task_type }}"
+      TASK_DESCRIPTION: "{{ task_description }}"
+      {% if module_name %}MODULE_NAME: "{{ module_name }}"{% endif %}
+      {% if from_version %}FROM_VERSION: "{{ from_version }}"{% endif %}
+      {% if to_version %}TO_VERSION: "{{ to_version }}"{% endif %}
+      {% if has_dump %}HAS_DUMP: "true"{% endif %}
+      {% if saas %}SAAS: "true"{% endif %}
+      WORKSPACE_TOKEN: "{{ session_token }}"
+      SUDOO_MODEL: "{{ model }}"
+      {% if working_branch %}WORKING_BRANCH: "{{ working_branch }}"{% endif %}
+      {% if session_id %}SESSION_ID: "{{ session_id }}"{% endif %}
+      {% if platform_callback_url %}PLATFORM_CALLBACK_URL: "{{ platform_callback_url }}"{% endif %}
+    ports:
+      - "{{ screencast_port }}:6080"    # Screencast WebSocket relay
+      - "{{ ui_port }}:6090"              # Web UI + file explorer APIs
+    volumes:
+      {% if module_mount %}- {{ module_mount }}:/opt/module-src:ro{% endif %}
+      {% if odoo_source_path %}- {{ odoo_source_path }}:/odoo-source{% endif %}
+      {% for vol in odoo_source_volumes %}- {{ vol.name }}:/odoo-source/{{ vol.version }}:ro
+      {% endfor %}- ./CLAUDE.md:/opt/CLAUDE.md:ro
+      - ./claude.json:/opt/claude.json.init:ro
+      - ./claude-credentials.json:/opt/claude-credentials.json.init:ro
+      - ./odoo.conf:/etc/odoo/odoo.conf:ro
+      {% if snapshot_volume %}- {{ snapshot_volume }}:/opt/snapshots:ro
+      {% elif snapshot_mount %}- {{ snapshot_mount }}:/opt/snapshots:ro{% endif %}
+      {% if dump_mount %}- {{ dump_mount }}:/opt/dump_file:ro{% endif %}
+    stdin_open: true
+    tty: true
+{% if odoo_source_volumes or snapshot_volume %}
+volumes:
+  {% for vol in odoo_source_volumes %}{{ vol.name }}:
+    external: true
+  {% endfor %}{% if snapshot_volume %}
+  {{ snapshot_volume }}:
+    external: true
+  {% endif %}
+{% endif %}

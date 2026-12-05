@@ -1,0 +1,11 @@
+version:
+  from: "common"
+  to: "common"
+
+view_changes:
+  - type: "element_rename"
+    old: "<tree>"
+    new: "<list>"
+  - type: "attribute_removal"
+    element: "search group"
+    attribute: "expand"

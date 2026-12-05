@@ -1,0 +1,117 @@
+id: t12_deploy_odoo_conf_19
+title: "Production Hardened Odoo 19.0 Deployment Configuration (odoo.conf)"
+version: "19.0"
+layer: performance_deploy
+difficulty: medium
+module_name: deploy_config
+grading_mode: odoo_config
+expected_min_tests: 1
+gotchas_tested:
+  - "Odoo 19.0 uses gevent_port (NOT legacy longpolling_port removed in 16.0+)"
+  - "Worker sizing formula for 4 vCPU / 16 GB RAM: workers <= 2*CPU+1 (4..9), max_cron_threads >= 1"
+  - "proxy_mode = True behind Nginx, list_db = False in production"
+  - "limit_memory_soft < limit_memory_hard (in bytes, e.g. 2GB soft / 2.5GB hard)"
+  - "limit_time_real > limit_time_cpu"
+prompt: |
+  Produce a production-hardened Odoo 19.0 server configuration file at `deploy_config/odoo.conf` for a dedicated server with:
+  - **4 vCPUs, 16 GB RAM**
+  - ~25 concurrent internal users
+  - Deployed behind **Nginx** reverse proxy (terminating TLS and forwarding `X-Forwarded-*` headers)
+  - Separate managed PostgreSQL database (`db_host = pg.internal`, `db_port = 5432`, `db_user = odoo`, `db_name = prod_erp`)
+
+  Requirements for `deploy_config/odoo.conf`:
+  - Valid INI format with an `[options]` section.
+  - Properly sized `workers` for 4 vCPUs (multiprocessing mode, following Odoo's official worker formula `<= 2*CPU+1` and `>= 4`), plus `max_cron_threads` (1 or 2).
+  - Use the correct Odoo 19.0 real-time/websocket port option (`gevent_port`, NOT removed `longpolling_port`!).
+  - Production security hardening: `proxy_mode = True`, `list_db = False`, `dbfilter = ^prod_erp$`.
+  - Proper memory limits in bytes (`limit_memory_soft` between 1 GiB and 2.5 GiB, `limit_memory_hard` > `limit_memory_soft` and <= 4 GiB).
+  - Proper timeout limits (`limit_time_cpu` between 60 and 600, `limit_time_real` > `limit_time_cpu` and <= 1800).
+  - Appropriate `db_maxconn` (between 32 and 128).
+static_checks:
+  - id: conf_exists
+    description: "deploy_config/odoo.conf exists"
+    kind: file_exists
+    path: "odoo.conf"
+  - id: workers_range
+    description: "workers sized properly for 4 vCPU (4..9)"
+    kind: odoo_conf
+    path: "odoo.conf"
+    params:
+      key: workers
+      min: 4
+      max: 9
+  - id: max_cron_threads
+    description: "max_cron_threads set to 1..2"
+    kind: odoo_conf
+    path: "odoo.conf"
+    params:
+      key: max_cron_threads
+      min: 1
+      max: 2
+  - id: proxy_mode_true
+    description: "proxy_mode = True behind Nginx"
+    kind: odoo_conf
+    path: "odoo.conf"
+    params:
+      key: proxy_mode
+      equals: "True"
+  - id: list_db_false
+    description: "list_db = False for production hardening"
+    kind: odoo_conf
+    path: "odoo.conf"
+    params:
+      key: list_db
+      equals: "False"
+  - id: uses_gevent_port
+    description: "Uses Odoo 19.0 gevent_port (1024..65535)"
+    kind: odoo_conf
+    path: "odoo.conf"
+    params:
+      key: gevent_port
+      min: 1024
+      max: 65535
+  - id: no_longpolling_port
+    description: "Does NOT use removed longpolling_port"
+    kind: regex_absent
+    path: "odoo.conf"
+    pattern: "^\\s*longpolling_port\\s*="
+  - id: memory_soft_bytes
+    description: "limit_memory_soft in bytes (1 GiB .. 2.5 GiB)"
+    kind: odoo_conf
+    path: "odoo.conf"
+    params:
+      key: limit_memory_soft
+      min: 1073741824
+      max: 2684354560
+  - id: memory_hard_bytes
+    description: "limit_memory_hard in bytes (1.5 GiB .. 4 GiB)"
+    kind: odoo_conf
+    path: "odoo.conf"
+    params:
+      key: limit_memory_hard
+      min: 1610612736
+      max: 4294967296
+  - id: time_cpu
+    description: "limit_time_cpu in 60..600"
+    kind: odoo_conf
+    path: "odoo.conf"
+    params:
+      key: limit_time_cpu
+      min: 60
+      max: 600
+  - id: time_real
+    description: "limit_time_real in 120..1800"
+    kind: odoo_conf
+    path: "odoo.conf"
+    params:
+      key: limit_time_real
+      min: 120
+      max: 1800
+  - id: db_maxconn
+    description: "db_maxconn in 32..128"
+    kind: odoo_conf
+    path: "odoo.conf"
+    params:
+      key: db_maxconn
+      min: 32
+      max: 128

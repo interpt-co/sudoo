@@ -1,0 +1,130 @@
+ARG ODOO_VERSION=19.0
+ARG ECR_BASE=666432071564.dkr.ecr.eu-central-1.amazonaws.com
+FROM ${ECR_BASE}/sudoo/odoo-${ODOO_VERSION}:latest
+
+USER root
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# The hosting base image already provides:
+#   Python 3 + pip, Node.js 20 + npm, PostgreSQL 16 server + 17 client,
+#   git, zsh, build-essential, wkhtmltopdf, Odoo pip deps, odoo user (uid 1000)
+#   (Python version varies by Odoo version: 3.11 for 16.0/17.0, 3.13 for 18.0+)
+
+# Shared Playwright browser path
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers
+
+# Additional packages for AI workspace (not in hosting base)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    # Python venv support (not always present in base images)
+    python3-venv \
+    # Virtual display for Chrome
+    xvfb \
+    # File change notifications for file explorer live updates
+    inotify-tools \
+    # Terminal multiplexer
+    tmux \
+    # X11 utilities
+    x11-utils xdg-utils \
+    # File type detection
+    file \
+    && rm -rf /var/lib/apt/lists/*
+
+# Configure PostgreSQL for local trust authentication (no password needed locally)
+RUN PG_VERSION=$(pg_lsclusters -h | awk '{print $1}' | head -1) && \
+    echo "local all all trust" > /etc/postgresql/${PG_VERSION}/main/pg_hba.conf && \
+    echo "host all all 127.0.0.1/32 trust" >> /etc/postgresql/${PG_VERSION}/main/pg_hba.conf && \
+    echo "host all all ::1/128 trust" >> /etc/postgresql/${PG_VERSION}/main/pg_hba.conf
+
+# ttyd — web-based terminal emulator (for Claude output display)
+RUN curl -L https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.x86_64 -o /usr/local/bin/ttyd \
+    && chmod +x /usr/local/bin/ttyd
+
+# ws package for screencast relay (installed locally so Node can find it)
+RUN mkdir -p /opt/screencast-relay && cd /opt/screencast-relay && npm init -y --silent && npm install ws
+
+# Official Odoo Language Server (Rust binary — pre-built release from odoo/odoo-ls)
+RUN ODOO_LS_VERSION="1.2.0" && \
+    curl -fsSL "https://github.com/odoo/odoo-ls/releases/download/${ODOO_LS_VERSION}/odoo-linux-x86_64-${ODOO_LS_VERSION}.tar.gz" \
+    | tar -xz -C /usr/local/bin/ && \
+    chmod +x /usr/local/bin/odoo_ls_server
+
+# cclsp — MCP bridge that exposes any LSP server as MCP tools
+RUN npm install -g cclsp@latest
+
+# Grant odoo user sudo access (needed for entrypoint service management)
+RUN echo "odoo ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
+
+# Pre-create .zshrc so zsh doesn't prompt the first-time setup wizard (blocks Claude)
+RUN printf '# Sudoo workspace shell\nexport PATH="/opt/sudoo-venv/bin:$PATH"\nexport DISPLAY=:99\nexport PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers\ncd /workspace 2>/dev/null\n' > /home/odoo/.zshrc && \
+    chown odoo:odoo /home/odoo/.zshrc
+
+# Claude CLI + Playwright MCP
+RUN npm install -g @anthropic-ai/claude-code@latest && \
+    npm install -g @playwright/mcp@latest
+
+# Chrome/Chromium enterprise policies — disable password manager, autofill, translation prompts
+RUN mkdir -p /etc/chromium/policies/managed /etc/opt/chrome/policies/managed && \
+    printf '{"PasswordManagerEnabled":false,"AutofillAddressEnabled":false,"AutofillCreditCardEnabled":false,"TranslateEnabled":false}\n' \
+    | tee /etc/chromium/policies/managed/sudoo.json /etc/opt/chrome/policies/managed/sudoo.json > /dev/null
+
+# Install Playwright browsers + system deps into shared path
+RUN mkdir -p /opt/playwright-browsers && \
+    npx playwright install chromium && \
+    npx playwright install chrome && \
+    npx playwright install-deps chromium && \
+    chmod -R a+rx /opt/playwright-browsers && \
+    rm -rf /var/lib/apt/lists/*
+
+# Install sudoo in a venv to avoid conflicts with Odoo's system Python packages
+RUN python3 -m venv /opt/sudoo-venv
+COPY sudoo-src/ /opt/sudoo-src/
+RUN if [ -f /opt/sudoo-src/pyproject.toml ]; then \
+        /opt/sudoo-venv/bin/pip install --no-cache-dir "/opt/sudoo-src[mcp]"; \
+    else \
+        /opt/sudoo-venv/bin/pip install --no-cache-dir "sudoo[mcp]"; \
+    fi && \
+    rm -rf /opt/sudoo-src
+ENV PATH="/opt/sudoo-venv/bin:${PATH}"
+
+# Copy config files
+COPY xstartup-browser.sh /home/odoo/.vnc/xstartup-browser
+COPY run-playwright-mcp.sh /opt/run-playwright-mcp.sh
+COPY prompt_server.py /opt/prompt_server.py
+COPY screencast-relay.js /opt/screencast-relay/screencast-relay.js
+COPY file-explorer.html /opt/ui/file-explorer.html
+COPY odoo_conventions.md /opt/odoo_conventions.md
+COPY odoo_development_process.md /opt/odoo_development_process.md
+COPY CLAUDE.md.j2 /opt/CLAUDE.md.j2
+COPY cclsp.json /opt/cclsp.json
+COPY analysis_schema.yml /workspace/analysis_schema.yml
+COPY skills/ /opt/skills/
+COPY ui/ /opt/ui/
+
+RUN mkdir -p /home/odoo/.vnc && \
+    chmod +x /home/odoo/.vnc/xstartup-browser /opt/run-playwright-mcp.sh
+
+# Odoo filestore directory
+RUN mkdir -p /var/lib/odoo/filestore && chown -R odoo:odoo /var/lib/odoo
+
+# Prompts directory for file-based prompt delivery
+RUN mkdir -p /workspace/.prompts && chown odoo:odoo /workspace/.prompts
+
+# Claude settings: skip dangerous-mode confirmation prompt
+RUN mkdir -p /home/odoo/.claude && \
+    printf '{"skipDangerousModePermissionPrompt": true}\n' > /home/odoo/.claude/settings.json
+
+# Fix permissions
+RUN chown -R odoo:odoo /home/odoo
+
+COPY sudoo-cli-wrapper.sh /opt/sudoo-cli-wrapper.sh
+RUN chmod +x /opt/sudoo-cli-wrapper.sh
+
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+# Entrypoint runs as root to fix permissions, then drops to odoo
+WORKDIR /workspace
+
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["sleep", "infinity"]

@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Files</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css">
+<style>
+@property --accent {
+    syntax: '<color>';
+    inherits: true;
+    initial-value: #cba6f7;
+}
+
+:root {
+    /* Catppuccin Mocha — full palette */
+    --crust: #11111b;
+    --mantle: #181825;
+    --base: #1e1e2e;
+    --surface0: #313244;
+    --surface1: #45475a;
+    --surface2: #585b70;
+    --overlay0: #6c7086;
+    --overlay1: #7f849c;
+    --overlay2: #9399b2;
+    --subtext0: #a6adc8;
+    --subtext1: #bac2de;
+    --text: #cdd6f4;
+    --lavender: #b4befe;
+    --blue: #89b4fa;
+    --sapphire: #74c7ec;
+    --sky: #89dceb;
+    --teal: #94e2d5;
+    --green: #a6e3a1;
+    --yellow: #f9e2af;
+    --peach: #fab387;
+    --maroon: #eba0ac;
+    --red: #f38ba8;
+    --mauve: #cba6f7;
+    --pink: #f5c2e7;
+    --flamingo: #f2cdcd;
+    --rosewater: #f5e0dc;
+
+    --accent: #cba6f7;
+
+    animation: accent-dark 30s linear infinite;
+}
+
+@keyframes accent-dark {
+    0%, 100% { --accent: #cba6f7; }
+    10%      { --accent: #f5c2e7; }
+    20%      { --accent: #f38ba8; }
+    30%      { --accent: #fab387; }
+    40%      { --accent: #f9e2af; }
+    50%      { --accent: #a6e3a1; }
+    60%      { --accent: #94e2d5; }
+    70%      { --accent: #89dceb; }
+    80%      { --accent: #89b4fa; }
+    90%      { --accent: #b4befe; }
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+    background: var(--base);
+    color: var(--text);
+    font-family: 'JetBrains Mono', 'Menlo', 'DejaVu Sans Mono', 'Consolas', monospace;
+    height: 100vh;
+    display: flex;
+    overflow: hidden;
+}
+
+/* --- Sidebar (file tree) --- */
+#sidebar {
+    width: 260px;
+    min-width: 180px;
+    background: var(--mantle);
+    border-right: 1px solid var(--surface1);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+#sidebar-header {
+    padding: 8px 12px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--subtext0);
+    border-bottom: 1px solid var(--surface1);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+#sidebar-header button {
+    background: none;
+    border: none;
+    color: var(--subtext0);
+    cursor: pointer;
+    font-size: 14px;
+    padding: 0 4px;
+    line-height: 1;
+}
+
+#sidebar-header button:hover { color: var(--text); }
+
+#tree {
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 4px 0;
+    scrollbar-width: thin;
+    scrollbar-color: var(--surface1) transparent;
+}
+
+.tree-item {
+    display: flex;
+    align-items: center;
+    padding: 3px 8px;
+    cursor: pointer;
+    font-size: 13px;
+    white-space: nowrap;
+    color: var(--text);
+    user-select: none;
+}
+
+.tree-item:hover { background: var(--surface0); }
+.tree-item.active { background: rgba(203, 166, 247, 0.15); color: var(--accent); transition: color 0.5s; }
+
+.tree-item .icon {
+    width: 16px;
+    text-align: center;
+    margin-right: 6px;
+    font-size: 12px;
+    flex-shrink: 0;
+}
+
+.tree-item .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.tree-folder > .icon { color: var(--yellow); }
+.tree-file > .icon { color: var(--subtext0); }
+.tree-file.file-py > .icon { color: var(--blue); }
+.tree-file.file-js > .icon { color: var(--yellow); }
+.tree-file.file-xml > .icon { color: var(--green); }
+.tree-file.file-css > .icon { color: var(--accent); transition: color 0.5s; }
+.tree-file.file-html > .icon { color: var(--red); }
+.tree-file.file-md > .icon { color: var(--subtext0); }
+
+.tree-children { display: none; }
+.tree-children.open { display: block; }
+
+/* --- Content (file viewer) --- */
+#content {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-width: 0;
+}
+
+#file-header {
+    padding: 6px 12px;
+    font-size: 12px;
+    color: var(--subtext0);
+    background: var(--mantle);
+    border-bottom: 1px solid var(--surface1);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex-shrink: 0;
+}
+
+#file-header .filepath { color: var(--accent); transition: color 0.5s; }
+
+#file-viewer {
+    flex: 1;
+    overflow: auto;
+    background: var(--base);
+    scrollbar-width: thin;
+    scrollbar-color: var(--surface1) transparent;
+}
+
+#file-viewer pre {
+    margin: 0;
+    padding: 12px;
+    font-family: 'JetBrains Mono', 'Menlo', 'DejaVu Sans Mono', 'Consolas', monospace;
+    font-size: 13px;
+    line-height: 1.5;
+    tab-size: 4;
+    background: var(--base) !important;
+}
+
+#file-viewer code {
+    background: none !important;
+    font-family: inherit;
+}
+
+#empty-state {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    color: var(--subtext0);
+    font-size: 14px;
+}
+
+/* Prism overrides for Catppuccin */
+code[class*="language-"], pre[class*="language-"] {
+    color: var(--text);
+    text-shadow: none;
+}
+
+.token.comment, .token.prolog, .token.doctype, .token.cdata { color: #6c7086; }
+.token.punctuation { color: #bac2de; }
+.token.property, .token.tag, .token.boolean, .token.number, .token.constant, .token.symbol { color: #fab387; }
+.token.selector, .token.attr-name, .token.string, .token.char, .token.builtin { color: #a6e3a1; }
+.token.operator, .token.entity, .token.url { color: #89dceb; }
+.token.atrule, .token.attr-value, .token.keyword { color: #cba6f7; }
+.token.function, .token.class-name { color: #89b4fa; }
+.token.regex, .token.important, .token.variable { color: #f9e2af; }
+
+/* Resize handle between sidebar and content */
+#resize-handle {
+    width: 4px;
+    cursor: col-resize;
+    background: transparent;
+    flex-shrink: 0;
+    position: relative;
+}
+#resize-handle::after {
+    content: "";
+    position: absolute;
+    top: 0; bottom: 0; left: 50%;
+    width: 1px;
+    background: var(--surface1);
+}
+#resize-handle:hover::after { background: var(--accent); }
+</style>
+<script>
+    var ao = Math.random() * 30;
+    document.documentElement.style.animationDelay = -ao + 's';
+</script>
+</head>
+<body>
+
+<div id="sidebar">
+    <div id="sidebar-header">
+        <span>Explorer</span>
+        <button id="btn-refresh" title="Refresh">&#x21BB;</button>
+    </div>
+    <div id="tree"></div>
+</div>
+<div id="resize-handle"></div>
+<div id="content">
+    <div id="file-header"><span class="filepath">Select a file</span></div>
+    <div id="file-viewer">
+        <div id="empty-state">Select a file to view</div>
+    </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-markup.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-css.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-yaml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-json.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-xml-doc.min.js"></script>
+<script>
+(function() {
+    "use strict";
+
+    // When loaded through the platform proxy, derive the base path so API
+    // calls route through the proxy instead of hitting the platform directly.
+    const _proxyMatch = location.pathname.match(/^(\/api\/sessions\/[^/]+\/proxy)\//);
+    const API_BASE = _proxyMatch ? location.origin + _proxyMatch[1] : location.origin;
+    // Auth token passed from parent via query param or parent meta tag
+    const _urlParams = new URLSearchParams(window.location.search);
+    const AUTH_TOKEN = _urlParams.get("token") || "";
+
+    function authUrl(url) {
+        if (!AUTH_TOKEN) return url;
+        const sep = url.includes("?") ? "&" : "?";
+        return url + sep + "token=" + encodeURIComponent(AUTH_TOKEN);
+    }
+
+    function authHeaders() {
+        const h = {};
+        if (AUTH_TOKEN) h["Authorization"] = "Bearer " + AUTH_TOKEN;
+        return h;
+    }
+
+    const treeEl = document.getElementById("tree");
+    const fileHeader = document.querySelector("#file-header .filepath");
+    const fileViewer = document.getElementById("file-viewer");
+    const emptyState = document.getElementById("empty-state");
+    let currentPath = null;
+
+    // --- Extension to Prism language map ---
+    const EXT_LANG = {
+        py: "python", js: "javascript", css: "css", html: "markup", htm: "markup",
+        xml: "xml", json: "json", yml: "yaml", yaml: "yaml", sh: "bash",
+        bash: "bash", md: "markdown", txt: null, cfg: null, conf: null, csv: null,
+        rst: null, ini: null, toml: null, sql: null,
+    };
+
+    const EXT_ICONS = {
+        py: "\u{1F40D}", js: "\u{2B50}", xml: "\u{1F4C4}", html: "\u{1F310}", css: "\u{1F3A8}",
+        json: "\u{2699}", yml: "\u{2699}", yaml: "\u{2699}", md: "\u{1F4DD}", sh: "\u{1F4BB}",
+        txt: "\u{1F4C3}", cfg: "\u{2699}", conf: "\u{2699}", csv: "\u{1F4CA}",
+    };
+
+    function getFileExt(name) {
+        const dot = name.lastIndexOf(".");
+        return dot > 0 ? name.substring(dot + 1).toLowerCase() : "";
+    }
+
+    // --- Fetch file tree ---
+    async function loadTree() {
+        try {
+            const resp = await fetch(`${API_BASE}/api/files/tree`, { headers: authHeaders() });
+            const tree = await resp.json();
+            treeEl.innerHTML = "";
+            renderTree(tree, treeEl, 0);
+        } catch (e) {
+            treeEl.innerHTML = '<div style="padding:12px;color:var(--red)">Failed to load file tree</div>';
+        }
+    }
+
+    function renderTree(entries, parent, depth) {
+        entries.sort((a, b) => {
+            if (a.type !== b.type) return a.type === "dir" ? -1 : 1;
+            return a.name.localeCompare(b.name);
+        });
+
+        for (const entry of entries) {
+            if (entry.name.startsWith(".")) continue;
+
+            const item = document.createElement("div");
+            item.style.paddingLeft = (depth * 16 + 8) + "px";
+
+            if (entry.type === "dir") {
+                item.className = "tree-item tree-folder";
+                item.innerHTML = `<span class="icon">\u{1F4C1}</span><span class="name">${esc(entry.name)}</span>`;
+
+                const children = document.createElement("div");
+                children.className = "tree-children";
+
+                item.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    const isOpen = children.classList.toggle("open");
+                    item.querySelector(".icon").textContent = isOpen ? "\u{1F4C2}" : "\u{1F4C1}";
+                    if (isOpen && children.children.length === 0 && entry.children) {
+                        renderTree(entry.children, children, depth + 1);
+                    }
+                });
+
+                parent.appendChild(item);
+                parent.appendChild(children);
+
+                // Pre-render first level
+                if (depth === 0 && entry.children) {
+                    renderTree(entry.children, children, depth + 1);
+                    children.classList.add("open");
+                    item.querySelector(".icon").textContent = "\u{1F4C2}";
+                }
+            } else {
+                const ext = getFileExt(entry.name);
+                const icon = EXT_ICONS[ext] || "\u{1F4C4}";
+                const extClass = ext ? ` file-${ext}` : "";
+                item.className = `tree-item tree-file${extClass}`;
+                item.innerHTML = `<span class="icon">${icon}</span><span class="name">${esc(entry.name)}</span>`;
+                item.dataset.path = entry.path;
+
+                item.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    loadFile(entry.path);
+                    document.querySelectorAll(".tree-item.active").forEach(el => el.classList.remove("active"));
+                    item.classList.add("active");
+                });
+
+                parent.appendChild(item);
+            }
+        }
+    }
+
+    // --- Load file content ---
+    async function loadFile(path) {
+        currentPath = path;
+        fileHeader.textContent = path;
+
+        try {
+            const resp = await fetch(`${API_BASE}/api/files/content?path=${encodeURIComponent(path)}`, { headers: authHeaders() });
+            if (!resp.ok) {
+                fileViewer.innerHTML = `<div id="empty-state" style="color:var(--red)">Cannot read file</div>`;
+                return;
+            }
+
+            const text = await resp.text();
+            const ext = getFileExt(path);
+            const lang = EXT_LANG[ext];
+
+            if (lang && Prism.languages[lang]) {
+                const highlighted = Prism.highlight(text, Prism.languages[lang], lang);
+                fileViewer.innerHTML = `<pre class="language-${lang}"><code class="language-${lang}">${highlighted}</code></pre>`;
+            } else {
+                const pre = document.createElement("pre");
+                pre.textContent = text;
+                fileViewer.innerHTML = "";
+                fileViewer.appendChild(pre);
+            }
+        } catch (e) {
+            fileViewer.innerHTML = `<div id="empty-state" style="color:var(--red)">Error loading file</div>`;
+        }
+    }
+
+    // --- SSE file watching ---
+    function connectFileWatch() {
+        const source = new EventSource(authUrl(`${API_BASE}/api/files/watch`));
+        source.onmessage = (event) => {
+            try {
+                const change = JSON.parse(event.data);
+                if (change.type === "tree") {
+                    loadTree();
+                } else if (change.type === "file" && change.path === currentPath) {
+                    loadFile(currentPath);
+                }
+            } catch (e) {}
+        };
+        source.onerror = () => {
+            source.close();
+            setTimeout(connectFileWatch, 3000);
+        };
+    }
+
+    // --- Sidebar resize ---
+    const sidebar = document.getElementById("sidebar");
+    const handle = document.getElementById("resize-handle");
+    let dragging = false;
+
+    handle.addEventListener("mousedown", (e) => {
+        dragging = true;
+        document.body.style.cursor = "col-resize";
+        document.body.style.userSelect = "none";
+        e.preventDefault();
+    });
+
+    document.addEventListener("mousemove", (e) => {
+        if (!dragging) return;
+        const w = Math.max(120, Math.min(e.clientX, window.innerWidth - 200));
+        sidebar.style.width = w + "px";
+    });
+
+    document.addEventListener("mouseup", () => {
+        if (dragging) {
+            dragging = false;
+            document.body.style.cursor = "";
+            document.body.style.userSelect = "";
+        }
+    });
+
+    // --- Refresh button ---
+    document.getElementById("btn-refresh").addEventListener("click", loadTree);
+
+    // --- HTML escape ---
+    function esc(s) {
+        const el = document.createElement("span");
+        el.textContent = s;
+        return el.innerHTML;
+    }
+
+    // --- Init ---
+    loadTree();
+    // SSE file watch doesn't work through the platform proxy (buffered HTTP).
+    // Only enable it for direct access.
+    if (!_proxyMatch) connectFileWatch();
+})();
+</script>
+</body>
+</html>

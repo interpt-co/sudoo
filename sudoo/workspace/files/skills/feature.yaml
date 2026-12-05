@@ -1,0 +1,126 @@
+name: implement-feature
+description: |
+  Implement a new feature in an existing Odoo module.
+  Covers requirements analysis, design, implementation, testing,
+  and verification against the feature specification.
+task_types: [feature]
+auto_activate: true
+steps:
+  - id: understand-requirements
+    description: Parse and structure the feature requirements
+    hints: |
+      Read the task description carefully and extract:
+      - What new behavior is requested
+      - Which models are affected (new fields, new methods, new workflows)
+      - What the user experience should be (UI changes, new views, new actions)
+      - Business rules and validation requirements
+      - Integration with other modules or external systems
+      If requirements are ambiguous, use prompt_user MCP tool:
+        prompt_user(question="Should this feature apply to draft orders only?", type="confirm")
+      Check similar existing features in Odoo for patterns to follow:
+        bash("grep -rn 'def action_confirm' /workspace/src/")
+      Store structured requirements as `feature_requirements` in repl.
+    expected_output: >
+      Structured feature spec: affected models, new fields, new methods,
+      UI changes, and validation rules. Stored as `feature_requirements`.
+    delegatable: false
+
+  - id: analyze-existing
+    description: Understand the existing code that the feature will extend
+    hints: |
+      Use MCP tools to deeply understand the current state:
+        analyze_module(module_path="/workspace/src/my_module")
+        get_model(model="my.module.model", version="17.0")
+      Examine the models and methods the feature will touch:
+        model_info("my.module.model")
+        method_source("my.module.model", "existing_method_to_extend")
+        list_methods("my.module.model")
+      Check existing views for where UI changes need to go:
+        resolve_view(xml_id="my_module.view_my_model_form")
+      Look at existing tests to understand expected behavior:
+        bash("find /workspace/src/my_module/tests -name '*.py' | head -20")
+      Store analysis as `existing_analysis` in repl.
+    expected_output: >
+      Complete picture of existing code: which methods to override/extend,
+      which views to inherit, which fields already exist. Stored as `existing_analysis`.
+    delegatable: true
+
+  - id: design-solution
+    description: Design the technical solution before implementing
+    hints: |
+      Plan the implementation:
+      1. New fields: which model, type, compute or stored, selection values
+      2. New methods: signature, where to add, super() chain implications
+      3. View changes: which views to inherit via xpath, what to add/modify
+      4. New actions: workflow buttons, server actions, automated actions
+      5. Security: does this feature require new access rights or record rules?
+      Design validation:
+      - Does the design follow existing patterns in the module?
+      - Are there side effects on existing features?
+      - Is the change backward compatible (no data loss on existing records)?
+      Store the design plan as `solution_design` in repl.
+    expected_output: >
+      Detailed implementation plan: new fields, new methods, view xpath changes,
+      action definitions. No ambiguities before coding starts. Stored as `solution_design`.
+    delegatable: false
+
+  - id: implement
+    description: Write the code — Python models, views, and data files
+    hints: |
+      Follow the design from `solution_design`:
+      1. New fields → add to model Python file with write() or edit()
+      2. New methods → implement with proper @api decorators
+      3. Override existing methods → call super() at the right point
+      4. View inheritance → create new XML file with xpath-based overrides
+      5. Actions and menus → add action records and menu items
+      Validate as you go:
+        bash("python3 -m py_compile /workspace/src/my_module/models/my_model.py")
+        bash("python3 -c 'import lxml.etree; lxml.etree.parse(\"/workspace/src/my_module/views/my_feature.xml\")'")
+      Install to check for DB-level errors:
+        bash("cd /workspace && odoo-bin -d dev_db -u my_module --stop-after-init 2>&1 | tail -20")
+    expected_output: >
+      Feature implemented with all Python, XML, and data files in place.
+      Module installs/updates without errors.
+    delegatable: true
+
+  - id: test
+    description: Write tests that cover the new feature behavior
+    hints: |
+      Create or extend test files in tests/:
+        from odoo.tests.common import TransactionCase
+        class TestMyFeature(TransactionCase):
+            def setUp(self):
+                super().setUp()
+                self.record = self.env["my.module.model"].create({...})
+            def test_new_field_default(self):
+                self.assertEqual(self.record.new_field, expected_default)
+            def test_new_workflow(self):
+                self.record.action_new_workflow()
+                self.assertEqual(self.record.state, "new_state")
+      Cover: happy path, edge cases, validation errors (assertRaises).
+      Run the tests:
+        bash("cd /workspace && odoo-bin -d test_db --test-enable -i my_module --stop-after-init 2>&1 | tail -30")
+    expected_output: >
+      Test file written covering new feature behavior. All tests pass.
+    delegatable: true
+
+  - id: verify
+    description: Final review — ensure feature is complete, tested, and committed
+    hints: |
+      Review all changes:
+        bash("git -C /workspace/src diff --stat")
+        bash("git -C /workspace/src diff")
+      Checklist:
+      - Feature requirements from `feature_requirements` are all addressed
+      - Tests cover the new behavior
+      - No debug code or TODO comments left
+      - Security rules updated if needed
+      - __manifest__.py version bumped if applicable
+      Create a commit:
+        bash("git -C /workspace/src add -A")
+        bash("git -C /workspace/src commit -m 'feat(my_module): describe the feature'")
+      Call signal_completion with a summary of what was implemented.
+    expected_output: >
+      Clean git commit with the feature. All tests pass.
+      signal_completion called with a summary of the implementation.
+    delegatable: false

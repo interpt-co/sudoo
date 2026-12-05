@@ -1,0 +1,24 @@
+{
+  "mcpServers": {
+    "sudoo": {
+      "command": "/opt/sudoo-venv/bin/sudoo-mcp",
+      "env": {
+        "ODOO_SOURCE_PATH": "/odoo-source",
+        "DB_NAME": "{{ db_name }}",
+        {% if module_name %}"MODULE_NAME": "{{ module_name }}",{% endif %}
+        "ODOO_VERSION": "{{ odoo_version }}",
+        "SUDOO_CONFIG_DIR": "/home/odoo/.config/sudoo"{% if snapshot_mount or snapshot_volume %},
+        "SUDOO_CACHE_DIR": "/opt/snapshots"{% endif %}
+      }
+    },
+    "playwright": {
+      "command": "/opt/run-playwright-mcp.sh"
+    },
+    "odoo-lsp": {
+      "command": "cclsp",
+      "env": {
+        "CCLSP_CONFIG_PATH": "/opt/cclsp.json"
+      }
+    }
+  }
+}

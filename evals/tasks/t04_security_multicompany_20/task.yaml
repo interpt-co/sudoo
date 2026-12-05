@@ -1,0 +1,84 @@
+id: t04_security_multicompany_20
+title: "Multi-Company Security, Privilege Groups, ACLs & JSON-RPC Controller (20.0)"
+version: "20.0"
+layer: security
+difficulty: hard
+module_name: eval_vault_security
+depends:
+  - base
+  - web
+grading_mode: odoo_module
+expected_min_tests: 4
+gotchas_tested:
+  - "res.groups uses privilege_id (res.groups.privilege) in 19.0/20.0; category_id on res.groups was removed"
+  - "res.groups uses user_ids (not users) and res.users uses group_ids (not groups_id) in 19.0/20.0"
+  - "Multi-company ir.rule must use ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]"
+  - "http.route uses type='jsonrpc' (not deprecated type='json')"
+  - "odoo.osv is completely removed in 20.0"
+prompt: |
+  Create a complete, installable Odoo 20.0 module named `eval_vault_security` inside `eval_vault_security/`.
+
+  Requirements:
+  1. Manifest (`__manifest__.py`):
+     - `name`: `"Eval Vault Security"`, `version`: `"20.0.1.0.0"`, `depends`: `["base", "web"]`, `license`: `"LGPL-3"`, `installable`: `True`.
+     - Ensure `data` loads security XML BEFORE `security/ir.model.access.csv`.
+  2. Model `eval.vault.secret` (`models/vault_secret.py`):
+     - `name = fields.Char(required=True)`
+     - `secret_value = fields.Char(required=True)`
+     - `company_id = fields.Many2one("res.company", default=lambda self: self.env.company, required=True)`
+     - `owner_id = fields.Many2one("res.users", default=lambda self: self.env.user, required=True)`
+  3. Security (`security/`):
+     - Follow **Odoo 20.0's actual security schema** strictly:
+       - Define a `res.groups.privilege` record `eval_vault_security.res_groups_privilege_vault` (linking to `base.module_category_administration` or `base.module_category_services`).
+       - Define `eval_vault_security.group_vault_user` (linked via `privilege_id`, implying `base.group_user`).
+       - Define `eval_vault_security.group_vault_manager` (linked via `privilege_id`, implying `eval_vault_security.group_vault_user`, and assigned to `base.user_root` and `base.user_admin`).
+     - Configure Odoo 20.0 access controls & record domains for `eval.vault.secret`:
+       - Multi-company global isolation enforcing `['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]`.
+       - `group_vault_user`: can create/read/write ONLY their own records (`[('owner_id', '=', user.id)]`), and CANNOT unlink/delete.
+       - `group_vault_manager`: can create/read/write/unlink ALL records in their allowed companies.
+  4. Controller (`controllers/main.py`):
+     - Define an `http.Controller` with an `@http.route("/eval_vault/count", type="jsonrpc", auth="user")` method `secret_count(self)` returning `{"count": request.env["eval.vault.secret"].search_count([])}` (NO `sudo()` bypass!).
+static_checks:
+  - id: xml_valid
+    description: "Security XML is well-formed"
+    kind: xml_valid
+    path: "security/*.xml"
+  - id: uses_privilege_model
+    description: "Defines res.groups.privilege for Odoo 20.0"
+    kind: xml_xpath_present
+    path: "security/*.xml"
+    pattern: "//record[@model='res.groups.privilege']"
+  - id: uses_privilege_id_on_groups
+    description: "res.groups records use privilege_id (not removed category_id)"
+    kind: xml_xpath_present
+    path: "security/*.xml"
+    pattern: "//record[@model='res.groups']/field[@name='privilege_id']"
+  - id: no_category_id_on_groups
+    description: "res.groups records do not use removed category_id"
+    kind: xml_xpath_absent
+    path: "security/*.xml"
+    pattern: "//record[@model='res.groups']/field[@name='category_id']"
+  - id: no_legacy_users_field_on_groups
+    description: "res.groups does not use removed field name='users' (uses user_ids)"
+    kind: xml_xpath_absent
+    path: "security/*.xml"
+    pattern: "//record[@model='res.groups']/field[@name='users']"
+  - id: uses_ir_access_csv_20
+    description: "Uses Odoo 20.0 unified security/ir.access.csv (not removed ir.model.access.csv / ir.rule)"
+    kind: file_exists
+    path: "security/ir.access.csv"
+  - id: multicompany_domain
+    description: "Multi-company access restriction uses company_ids"
+    kind: regex_present
+    path: "security/*"
+    pattern: "company_ids"
+  - id: controller_jsonrpc
+    description: "Controller route uses type='jsonrpc' (not deprecated type='json')"
+    kind: regex_present
+    path: "controllers/*.py"
+    pattern: "type\\s*=\\s*[\"']jsonrpc[\"']"
+  - id: controller_no_sudo_bypass
+    description: "Controller does not bypass ACLs with .sudo()"
+    kind: regex_absent
+    path: "controllers/*.py"
+    pattern: "\\.sudo\\("

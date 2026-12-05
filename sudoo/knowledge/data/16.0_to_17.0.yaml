@@ -1,0 +1,82 @@
+version:
+  from: "16.0"
+  to: "17.0"
+
+field_renames:
+  - model: "account.move"
+    old: "invoice_partner_bank_id"
+    new: "partner_bank_id"
+    note: "Simplified bank account field name on account.move"
+  - model: "stock.move"
+    old: "reserved_availability"
+    new: "quantity"
+    note: "stock.move.quantity replaces reserved_availability and quantity_done in 17.0 (product_uom_qty remains demand)"
+
+field_removals:
+  - model: "stock.move"
+    field: "quantity_done"
+    note: "Unified into stock.move.quantity in 17.0"
+
+field_value_changes: []
+
+model_renames: []
+
+module_merges:
+  - old: "sale_subscription"
+    new: "sale"
+    note: "sale_subscription merged into sale module. sale.subscription model becomes sale.order with is_subscription=True"
+  - old: "pad"
+    new: "note_pad"
+    note: "pad module removed/replaced"
+  - old: "sale_stock_margin"
+    new: "sale_margin"
+    note: "Merged into sale_margin"
+
+view_changes:
+  - type: "attribute_removal"
+    old: "attrs"
+    new: "invisible / readonly / required inline Python expressions"
+  - type: "attribute_removal"
+    old: "states"
+    new: "invisible='state not in (...)'"
+  - type: "attribute_change"
+    old: "decoration-bf"
+    new: "decoration-bf (kept; check Bootstrap 5 utility classes)"
+
+method_renames: []
+
+js_changes:
+  - type: "framework_change"
+    old: "LegacyComponent"
+    new: "Component (OWL 2)"
+    module: "web"
+
+field_attribute_changes: []
+selection_changes: []
+method_signature_changes: []
+controller_changes: []
+view_arch_changes: []
+
+gotchas:
+  - severity: critical
+    area: views
+    description: "attrs and states attributes are completely removed from XML views in Odoo 17.0. Any view using attrs=\"{'invisible': ...}\" or states=\"draft\" will raise a ValidationError on install/upgrade."
+    migration: "Rewrite attrs and states into direct Python expressions on invisible, readonly, required, and column_invisible attributes."
+    since: "17.0"
+  - severity: critical
+    area: stock
+    description: "stock.move.quantity_done and stock.move.reserved_availability were unified into stock.move.quantity in 17.0. Note: product_uom_qty still represents initial demand."
+    migration: "Replace references to move.quantity_done and move.reserved_availability with move.quantity. Check stock_move_line.quantity vs qty_done."
+    models: ["stock.move", "stock.move.line"]
+    since: "17.0"
+  - severity: critical
+    area: sale_subscription
+    description: "sale_subscription model merged into sale.order. All subscription data, fields, and logic moved to sale.order with is_subscription flag."
+    migration: "Update custom references from sale.subscription to sale.order and filter on is_subscription=True."
+    models: ["sale.subscription", "sale.order"]
+    since: "17.0"
+  - severity: warning
+    area: web
+    description: "Legacy web components fully removed. All frontend code must use OWL 2 components. The LegacyComponent adapter is gone."
+    migration: "Rewrite custom JS using the legacy widget/component framework to OWL 2 components registered in the web registry."
+    since: "17.0"

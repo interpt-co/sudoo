@@ -1,0 +1,76 @@
+id: t01_orm_sale_margin_19
+title: "Sale Order Line Computed Rebate, Constraints & _read_group Summary (19.0)"
+version: "19.0"
+layer: orm
+difficulty: hard
+module_name: eval_sale_rebate
+depends:
+  - sale_management
+grading_mode: odoo_module
+expected_min_tests: 4
+gotchas_tested:
+  - "sale.order.line uses tax_ids (not tax_id) and product_uom_id (not product_uom) in 19.0"
+  - "models.Constraint replaces _sql_constraints in 19.0"
+  - "@api.model_create_multi for batch-safe create() override"
+  - "_read_group returns list of tuples in 17.0+"
+prompt: |
+  Create a complete, installable Odoo 19.0 module named `eval_sale_rebate` inside `eval_sale_rebate/`.
+
+  Requirements:
+  1. Manifest (`__manifest__.py`):
+     - `name`: `"Eval Sale Rebate"`, `version`: `"19.0.1.0.0"`, `depends`: `["sale_management"]`, `license`: `"LGPL-3"`, `installable`: `True`.
+  2. Extend `sale.order.line`:
+     - Add field `rebate_rate = fields.Float(string="Rebate (%)", default=0.0)`.
+     - Add stored computed field `rebate_amount = fields.Monetary(compute="_compute_rebate_amount", store=True, currency_field="currency_id")` that computes `price_subtotal * (rebate_rate / 100.0)` and depends on `price_subtotal`, `rebate_rate`, `tax_ids`, and `product_uom_id`.
+     - Add a model SQL constraint using Odoo 19.0 `models.Constraint` ensuring `rebate_rate >= 0 AND rebate_rate <= 100`.
+     - Add an `@api.constrains("rebate_rate")` Python check raising `ValidationError` if `rebate_rate < 0 or rebate_rate > 100`.
+  3. Extend `sale.order`:
+     - Add field `rebate_code = fields.Char(string="Rebate Code", copy=False)`.
+     - Add stored computed field `total_rebate_amount = fields.Monetary(compute="_compute_total_rebate_amount", store=True, currency_field="currency_id")` summing `order_line.rebate_amount`.
+     - Override `create` using `@api.model_create_multi` so that any order created with a non-empty `rebate_code` automatically normalizes `rebate_code` to uppercase and stripped of leading/trailing whitespace.
+     - Add method `get_rebate_summary_by_partner(self, domain=None)` that uses `_read_group` (NOT deprecated `read_group`) on `sale.order` grouped by `partner_id` aggregating `total_rebate_amount:sum`, returning a dict mapping `partner.id -> float(total_rebate)`.
+static_checks:
+  - id: manifest_valid
+    description: "__manifest__.py declares depends on sale_management"
+    kind: manifest_check
+    params:
+      depends: sale_management
+  - id: python_valid
+    description: "All Python files parse cleanly"
+    kind: python_ast_valid
+    path: "**/*.py"
+  - id: uses_tax_ids
+    description: "Uses Odoo 19.0 tax_ids (not removed tax_id)"
+    kind: regex_present
+    path: "models/*.py"
+    pattern: "\\btax_ids\\b"
+  - id: no_old_tax_id
+    description: "Does not reference removed sale.order.line tax_id"
+    kind: regex_absent
+    path: "models/*.py"
+    pattern: "['\"]tax_id['\"]|\\.tax_id\\b"
+  - id: uses_product_uom_id
+    description: "Uses Odoo 19.0 product_uom_id (not removed product_uom)"
+    kind: regex_present
+    path: "models/*.py"
+    pattern: "\\bproduct_uom_id\\b"
+  - id: uses_model_create_multi
+    description: "Uses @api.model_create_multi on create()"
+    kind: regex_present
+    path: "models/*.py"
+    pattern: "@api\\.model_create_multi"
+  - id: uses_models_constraint
+    description: "Uses Odoo 19.0 models.Constraint instead of deprecated _sql_constraints"
+    kind: regex_present
+    path: "models/*.py"
+    pattern: "models\\.Constraint\\("
+  - id: uses_private_read_group
+    description: "Uses _read_group instead of deprecated read_group"
+    kind: regex_present
+    path: "models/*.py"
+    pattern: "\\b_read_group\\("
+  - id: no_public_read_group
+    description: "Does not call deprecated .read_group("
+    kind: regex_absent
+    path: "models/*.py"
+    pattern: "(?<!_)\\.read_group\\("

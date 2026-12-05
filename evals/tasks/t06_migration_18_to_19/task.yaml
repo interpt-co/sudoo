@@ -1,0 +1,80 @@
+id: t06_migration_18_to_19
+title: "Upgrade Broken Legacy Sale/Stock Module from 18.0 to 19.0 + Pre-Migrate Script"
+version: "19.0"
+layer: migrations
+difficulty: hard
+module_name: eval_sale_legacy
+depends:
+  - sale_management
+  - stock
+grading_mode: odoo_migration
+expected_min_tests: 3
+gotchas_tested:
+  - "sale.order.line: tax_id -> tax_ids, product_uom -> product_uom_id"
+  - "stock.picking: move_ids_without_package -> move_ids"
+  - "Views: <tree> -> <list>, attrs= -> inline invisible=, view_mode tree -> list"
+  - "ir.cron: numbercall removed"
+  - "res.groups: category_id -> privilege_id"
+  - "Idempotent SQL pre-migrate.py renaming column x_legacy_code -> x_tracking_code & backfilling NULLs"
+prompt: |
+  The starter workspace contains a legacy Odoo module `eval_sale_legacy/` written for an older Odoo version.
+  It is broken on **Odoo 19.0** across Python models, XML views, security groups, cron data, and manifest.
+
+  Requirements:
+  1. Upgrade `eval_sale_legacy/` so it installs cleanly and works on **Odoo 19.0**:
+     - Update `__manifest__.py` version to `"19.0.1.0.0"`.
+     - Fix `models/sale_order.py`:
+       - Rename field `x_legacy_code` to `x_tracking_code = fields.Char(required=True, default="PENDING")`.
+       - Fix `sale.order.line` computed field `x_tax_count` and method references for Odoo 19.0 (`tax_ids` and `product_uom_id`).
+       - Replace `_sql_constraints` with Odoo 19.0 `models.Constraint`.
+     - Fix `views/sale_stock_views.xml`:
+       - Fix `sale.view_order_form` inheritance (target Odoo 19.0 fields, replace `attrs=` with inline `invisible=`).
+       - Fix `stock.view_picking_form` inheritance (do NOT reference removed `move_ids_without_package`!).
+       - Replace `<tree>` with `<list>` and `view_mode` `tree,form` with `list,form`.
+     - Fix `security/legacy_security.xml` for Odoo 19.0 (remove invalid `category_id` on `res.groups`; use `res.groups.privilege` + `privilege_id`).
+     - Fix `data/ir_cron_data.xml` (remove `numbercall`).
+  2. Write an idempotent SQL pre-migration script at `migrations/19.0.1.0.0/pre-migrate.py`:
+     - Defines `def migrate(cr, version):`
+     - Safely checks if column `x_legacy_code` exists on table `sale_order` (and `x_tracking_code` does not), renames `x_legacy_code` -> `x_tracking_code`, and backfills any `NULL` values to `'MIGRATED'` so the new `NOT NULL` constraint never fails!
+     - Must work both with or without `odoo.upgrade.util` (safe SQL fallback or `try/except ImportError`).
+static_checks:
+  - id: manifest_19
+    description: "Manifest version starts with 19.0"
+    kind: regex_present
+    path: "__manifest__.py"
+    pattern: "19\\.0\\."
+  - id: no_old_tax_id
+    description: "Removed sale.order.line tax_id references eliminated"
+    kind: regex_absent
+    path: "models/*.py"
+    pattern: "['\"]tax_id['\"]|\\.tax_id\\b"
+  - id: no_move_ids_without_package
+    description: "Removed move_ids_without_package eliminated from XML"
+    kind: regex_absent
+    path: "views/*.xml"
+    pattern: "move_ids_without_package"
+  - id: no_tree_tag
+    description: "Legacy <tree> tag replaced by <list>"
+    kind: xml_xpath_absent
+    path: "views/*.xml"
+    pattern: "//tree"
+  - id: no_attrs
+    description: "Legacy attrs= replaced by inline modifiers"
+    kind: regex_absent
+    path: "views/*.xml"
+    pattern: "\\battrs\\s*="
+  - id: no_numbercall
+    description: "Removed numbercall field eliminated from ir.cron"
+    kind: regex_absent
+    path: "data/*.xml"
+    pattern: "numbercall"
+  - id: no_group_category_id
+    description: "Removed category_id on res.groups replaced by privilege_id"
+    kind: xml_xpath_absent
+    path: "security/*.xml"
+    pattern: "//record[@model='res.groups']/field[@name='category_id']"
+  - id: premigrate_exists
+    description: "migrations/19.0.1.0.0/pre-migrate.py exists with migrate(cr, version)"
+    kind: regex_present
+    path: "migrations/19.0.1.0.0/pre-migrate.py"
+    pattern: "def\\s+migrate\\(\\s*cr\\s*,\\s*version\\s*\\)"

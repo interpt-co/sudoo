@@ -1,0 +1,62 @@
+id: t09_tests_form_19
+title: "Write Odoo 19.0 TransactionCase + Form + Security Tests"
+version: "19.0"
+layer: tests
+difficulty: medium
+module_name: eval_subscription
+depends:
+  - base
+grading_mode: odoo_module
+expected_min_tests: 4
+gotchas_tested:
+  - "res.users uses group_ids (NOT removed groups_id!) in Odoo 19.0 when creating test users"
+  - "odoo.tests.Form context manager triggers @api.onchange and validates required/readonly fields"
+  - "@tagged('post_install', '-at_install') properly registers post-install tests"
+  - "tests/__init__.py must import the test module for Odoo test discovery"
+prompt: |
+  The starter workspace contains a working Odoo 19.0 module `eval_subscription/`.
+  It has NO tests yet.
+
+  Write a comprehensive Odoo 19.0 test suite inside `eval_subscription/tests/`:
+  1. Create `eval_subscription/tests/__init__.py` and `eval_subscription/tests/test_subscription.py`.
+  2. Define a `TransactionCase` subclass decorated with `@tagged("post_install", "-at_install")`.
+  3. Include at least 4 distinct `test_*` methods covering:
+     - Using `odoo.tests.Form` to create an `eval.subscription`, setting `plan_type = "enterprise"` and verifying the `@api.onchange("plan_type")` updates `monthly_price` to `299.0` before saving, and verifying `annual_total == 299.0 * 12`.
+     - Validating that negative `monthly_price` raises `ValidationError`.
+     - Creating a regular test user (member of `eval_subscription.group_sub_user` using Odoo 19.0's `res.users` group field!) and asserting that regular users can create/read subscriptions but `unlink()` raises `AccessError`.
+     - Creating a manager test user (member of `eval_subscription.group_sub_manager`) and asserting they can unlink subscriptions.
+  4. Do NOT modify the existing model or security code unless genuinely broken.
+static_checks:
+  - id: tests_init_exists
+    description: "tests/__init__.py exists"
+    kind: file_exists
+    path: "tests/__init__.py"
+  - id: test_file_exists
+    description: "tests/test_subscription.py exists"
+    kind: file_exists
+    path: "tests/test_subscription.py"
+  - id: uses_form_helper
+    description: "Uses odoo.tests.Form helper"
+    kind: regex_present
+    path: "tests/*.py"
+    pattern: "\\bForm\\("
+  - id: uses_tagged_decorator
+    description: "Uses @tagged('post_install', '-at_install')"
+    kind: regex_present
+    path: "tests/*.py"
+    pattern: "@tagged\\("
+  - id: uses_group_ids_19
+    description: "Uses Odoo 19.0 res.users field group_ids (not removed groups_id)"
+    kind: regex_present
+    path: "tests/*.py"
+    pattern: "['\"]group_ids['\"]"
+  - id: no_removed_groups_id
+    description: "Does not use removed res.users groups_id field in 19.0"
+    kind: regex_absent
+    path: "tests/*.py"
+    pattern: "['\"]groups_id['\"]"
+  - id: tests_access_error
+    description: "Tests AccessError for non-manager unlink"
+    kind: regex_present
+    path: "tests/*.py"
+    pattern: "AccessError"

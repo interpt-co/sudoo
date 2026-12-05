@@ -1,0 +1,120 @@
+name: write-tests
+description: |
+  Write comprehensive tests for an Odoo module.
+  Covers unit tests, integration tests, and coverage verification
+  for models, methods, views, and workflows.
+task_types: [test]
+auto_activate: true
+steps:
+  - id: analyze-module
+    description: Understand the module's models, methods, and workflows to test
+    hints: |
+      Use analyze_module and parse_module MCP tools for a full inventory:
+        analyze_module(module_path="/workspace/src/my_module")
+        parse_module(module_path="/workspace/src/my_module")
+      Inspect models in the live registry:
+        model_info("my.module.model")
+        list_methods("my.module.model")
+      Check existing tests (if any):
+        bash("find /workspace/src/my_module/tests -name '*.py' 2>/dev/null")
+        bash("cat /workspace/src/my_module/tests/test_*.py 2>/dev/null | head -100")
+      Look at __manifest__.py for the module version and depends:
+        read("/workspace/src/my_module/__manifest__.py")
+      Store inventory as `module_inventory` in repl.
+    expected_output: >
+      Complete inventory: all models, all public methods, existing test coverage.
+      Stored as `module_inventory` in repl.
+    delegatable: true
+
+  - id: identify-test-cases
+    description: Plan test cases for each model and workflow
+    hints: |
+      For each model, identify:
+      1. Create tests: required fields, defaults, compute field values
+      2. Write tests: field constraints, @api.constrains, _sql_constraints
+      3. Workflow tests: onchange, state transitions, action methods
+      4. Relationship tests: One2many totals, Many2many membership, compute depends
+      5. Error cases: missing required fields, invalid values, access denied
+      Priority order:
+      - Public @api.model and @api.multi methods (highest priority)
+      - Computed fields with complex logic
+      - Workflow state machine transitions
+      - Security rules (create/write/unlink by different user groups)
+      Store test plan as `test_plan` in repl (list of test case dicts with
+      model, method/field, scenario, expected_result keys).
+    expected_output: >
+      Prioritized test plan covering all public behavior. At minimum 3 test cases
+      per model. Stored as `test_plan` in repl.
+    delegatable: true
+
+  - id: write-unit-tests
+    description: Implement unit tests for models, fields, and computed values
+    hints: |
+      Unit tests use TransactionCase (each test in a transaction rolled back after):
+        from odoo.tests.common import TransactionCase
+        class TestMyModel(TransactionCase):
+            @classmethod
+            def setUpClass(cls):
+                super().setUpClass()
+                cls.env = cls.env(context=dict(cls.env.context, tracking_disable=True))
+                cls.record = cls.env["my.module.model"].create({"name": "Test"})
+      Test naming: test_{what_is_tested}_{expected_outcome}
+      Examples:
+        def test_create_default_state_is_draft(self):
+            self.assertEqual(self.record.state, "draft")
+        def test_constraint_name_required(self):
+            with self.assertRaises(Exception):
+                self.env["my.module.model"].create({})
+        def test_compute_total_sum_of_lines(self):
+            # Add lines and check computed total
+      Run after each batch:
+        bash("cd /workspace && odoo-bin -d test_db --test-enable -i my_module --stop-after-init 2>&1 | tail -30")
+    expected_output: >
+      Unit test file at tests/test_my_module.py covering at least 80% of
+      identified unit test cases. All tests pass.
+    delegatable: true
+
+  - id: write-integration-tests
+    description: Implement integration tests for workflows and cross-module behavior
+    hints: |
+      Integration tests validate full workflows:
+      - State machine: draft → confirm → done → cancel
+      - Document generation: invoice creation from sale order
+      - Multi-company: record access per company
+      - User group access: different access levels
+      For multi-user tests:
+        from odoo.tests.common import TransactionCase
+        class TestWorkflow(TransactionCase):
+            def test_user_cannot_delete_confirmed(self):
+                user = self.env.ref("base.user_demo")
+                with self.assertRaises(Exception):
+                    self.record.with_user(user).unlink()
+      For mail/activity integration:
+        self.assertIn(partner, record.message_partner_ids)
+      Run and fix any failures before proceeding:
+        bash("cd /workspace && odoo-bin -d test_db --test-enable -i my_module --stop-after-init 2>&1 | grep -E 'ERROR|FAIL|OK' | tail -20")
+    expected_output: >
+      Integration tests covering the main workflows and access control.
+      All integration tests pass.
+    delegatable: true
+
+  - id: verify-coverage
+    description: Review test coverage and finalize the test suite
+    hints: |
+      Review what was tested against the original `test_plan`:
+        test_plan  # check each case is covered
+      Check total test count:
+        bash("grep -c 'def test_' /workspace/src/my_module/tests/test_*.py")
+      Run the complete test suite one final time:
+        bash("cd /workspace && odoo-bin -d test_db --test-enable -i my_module --stop-after-init 2>&1 | tail -40")
+      Add tests/common.py if there are reusable fixtures:
+        # Contains TestBase with shared setUp/create helpers
+      Ensure tests/__init__.py imports all test modules:
+        read("/workspace/src/my_module/tests/__init__.py")
+      Commit the tests:
+        bash("git -C /workspace/src add my_module/tests/ && git commit -m 'test(my_module): add comprehensive test suite'")
+      Call signal_completion with a summary: N tests added, N models covered, coverage gaps (if any).
+    expected_output: >
+      Complete test suite committed. signal_completion called with test count
+      and coverage summary.
+    delegatable: false

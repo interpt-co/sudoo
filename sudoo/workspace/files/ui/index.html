@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>sudoo workspace</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css?v=8">
+    <script>
+        var ao = Math.random() * 30;
+        document.documentElement.style.animationDelay = -ao + 's';
+    </script>
+</head>
+<body>
+    <div id="app">
+        <header>
+            <div class="logo"><img src="sudoo-mascot.svg" alt="" width="22" height="19">sudoo</div>
+            <button id="layout-toggle" class="layout-btn" title="Switch layout">
+                <span class="layout-icon">&#9707;</span>
+                <span class="layout-label">Wide</span>
+            </button>
+            <div class="status">
+                <span class="status-dot loading"></span>
+                <span id="status-text">Starting...</span>
+            </div>
+        </header>
+
+        <main id="workspace" class="layout-wide">
+            <div class="panel" id="panel-browser" data-panel="browser">
+                <div class="panel-bar">
+                    <span class="panel-label">Browser</span>
+                    <button class="btn-fullscreen" title="Fullscreen">&#x26F6;</button>
+                </div>
+                <canvas id="screencast-canvas" class="panel-content" style="display:none"></canvas>
+                <div id="screencast-placeholder" class="panel-content placeholder">
+                    <div class="loading-indicator">
+                        <div class="spinner"></div>
+                        <span>Connecting to browser...</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="resize-handle" id="handle-1"></div>
+
+            <div class="panel" id="panel-files" data-panel="files">
+                <div class="panel-bar">
+                    <span class="panel-label">Files</span>
+                    <button class="btn-fullscreen" title="Fullscreen">&#x26F6;</button>
+                </div>
+                <iframe id="files-frame" class="panel-content"></iframe>
+            </div>
+
+            <div class="resize-handle" id="handle-2"></div>
+
+            <div class="panel" id="panel-claude" data-panel="claude">
+                <div class="panel-bar">
+                    <span class="panel-label">Sudoo</span>
+                    <span id="agent-status-indicator" class="agent-status-indicator"></span>
+                    <button class="btn-fullscreen" title="Fullscreen">&#x26F6;</button>
+                </div>
+                <div id="claude-output" class="panel-content">
+                    <div id="claude-placeholder" class="loading-indicator loading-indicator--inline">
+                        <div class="spinner"></div>
+                        <span>Waiting for Sudoo...</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="single-tabs">
+                <button class="single-tab active" data-target="claude">Sudoo</button>
+                <button class="single-tab" data-target="browser">Browser</button>
+                <button class="single-tab" data-target="files">Files</button>
+            </div>
+        </main>
+
+        <footer>
+            <form id="prompt-form">
+                <input type="text" id="prompt-input" placeholder="Guidance for Sudoo..." autocomplete="off">
+                <button type="submit" id="send-btn">Send</button>
+                <button type="button" id="btn-interrupt" class="btn-interrupt" title="Interrupt (Ctrl+C)">&#x25A0;</button>
+            </form>
+        </footer>
+    </div>
+
+    <div id="drag-overlay"></div>
+
+    <script src="ansi_up.min.js?v=3"></script>
+    <script src="app.js?v=6"></script>
+</body>
+</html>

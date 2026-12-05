@@ -1,0 +1,58 @@
+id: t11_views_sale_inherit_20
+title: "Odoo 20.0 Sale Order Form & Embedded Order Line View Inheritance"
+version: "20.0"
+layer: views
+difficulty: medium
+module_name: eval_sale_approval
+depends:
+  - sale_management
+grading_mode: odoo_module
+expected_min_tests: 3
+gotchas_tested:
+  - "Odoo 20.0 sale.view_order_form uses <list> inside order_line with tax_ids and product_uom_id"
+  - "Inline invisible= syntax (no attrs/states)"
+  - "Header button + action method + clean xpath anchors against real 20.0 sale.view_order_form"
+prompt: |
+  Create a complete, installable Odoo 20.0 module named `eval_sale_approval` inside `eval_sale_approval/`.
+
+  Requirements:
+  1. Manifest (`__manifest__.py`):
+     - `name`: `"Eval Sale Approval"`, `version`: `"20.0.1.0.0"`, `depends`: `["sale_management"]`, `license`: `"LGPL-3"`, `installable`: `True`.
+  2. Models (`models/sale_order.py`):
+     - Extend `sale.order`:
+       - `approval_state = fields.Selection([("none", "Not Requested"), ("pending", "Pending"), ("approved", "Approved")], default="none", copy=False)`
+       - `approval_note = fields.Char(string="Approval Note")`
+       - Method `action_request_approval(self)` setting `approval_state = "pending"`.
+       - Method `action_approve_order(self)` setting `approval_state = "approved"`.
+     - Extend `sale.order.line`:
+       - `uom_summary = fields.Char(compute="_compute_uom_summary", string="UoM Summary")` computing `f"{line.product_uom_qty:g} {line.product_uom_id.name or ''} ({len(line.tax_ids)} taxes)"` using Odoo 20.0 fields (`product_uom_id` and `tax_ids`).
+  3. Views (`views/sale_order_views.xml`):
+     - Inherit `sale.view_order_form`:
+       - Add two buttons in `<header>`: `Request Approval` (visible when `approval_state == 'none' and state in ('draft', 'sent')`) and `Approve Order` (visible when `approval_state == 'pending'`). Use inline `invisible=` syntax (NO `attrs` or `states`!).
+       - Add `approval_state` (readonly) and `approval_note` (invisible when `approval_state == 'none'`) after `payment_term_id`.
+       - Inside the embedded `order_line` `<list>` view, add `<field name="uom_summary" optional="show"/>` right after the Odoo 20.0 taxes column (`tax_ids`).
+static_checks:
+  - id: xml_valid
+    description: "XML views parse cleanly"
+    kind: xml_valid
+    path: "views/*.xml"
+  - id: no_tree_tag
+    description: "No legacy <tree> tags"
+    kind: xml_xpath_absent
+    path: "views/*.xml"
+    pattern: "//tree"
+  - id: no_attrs_or_states
+    description: "No legacy attrs= or states= attributes"
+    kind: regex_absent
+    path: "views/*.xml"
+    pattern: "\\b(attrs|states)\\s*="
+  - id: uses_tax_ids_in_xpath
+    description: "Targets tax_ids in embedded order_line list view"
+    kind: regex_present
+    path: "views/*.xml"
+    pattern: "tax_ids"
+  - id: uses_product_uom_id
+    description: "Uses product_uom_id in Python"
+    kind: regex_present
+    path: "models/*.py"
+    pattern: "product_uom_id"

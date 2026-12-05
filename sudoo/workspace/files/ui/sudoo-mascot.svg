@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 280" width="340" height="280">
+
+  <!-- === EARS (smaller, slightly pointy) === -->
+  <ellipse cx="70" cy="88" rx="22" ry="30" fill="#c49560" transform="rotate(-22,70,88)"/>
+  <ellipse cx="72" cy="90" rx="14" ry="20" fill="#f5e8d8" transform="rotate(-22,72,90)"/>
+  <ellipse cx="270" cy="88" rx="22" ry="30" fill="#c49560" transform="rotate(22,270,88)"/>
+  <ellipse cx="268" cy="90" rx="14" ry="20" fill="#f5e8d8" transform="rotate(22,268,90)"/>
+
+  <!-- === HEAD (wide oval) === -->
+  <ellipse cx="170" cy="138" rx="118" ry="95" fill="#c49560"/>
+
+  <!-- Lighter face/cheek area (narrower and lower to avoid light gaps between eyes and beside paws) -->
+  <ellipse cx="170" cy="172" rx="62" ry="48" fill="#f5e8d8"/>
+
+  <!-- === EYES (big, clean, minimal) === -->
+  <!-- Left eye — brown edge (matches paws, 9px rim) -->
+  <circle cx="114" cy="122" r="59" fill="#c49560"/>
+  <!-- Left eye — black fill -->
+  <circle cx="114" cy="122" r="50" fill="#1a1a1a"/>
+  <!-- Left eye — highlight -->
+  <circle cx="135" cy="104" r="20" fill="#fff" opacity="0.9"/>
+
+  <!-- Right eye — brown edge (matches paws, 9px rim) -->
+  <circle cx="226" cy="122" r="59" fill="#c49560"/>
+  <!-- Right eye — black fill -->
+  <circle cx="226" cy="122" r="50" fill="#1a1a1a"/>
+  <!-- Right eye — highlight -->
+  <circle cx="247" cy="104" r="20" fill="#fff" opacity="0.9"/>
+
+  <!-- === PINK NOSE === -->
+  <ellipse cx="170" cy="182" rx="8" ry="6.5" fill="#e8887a"/>
+
+  <!-- === HAPPY MOUTH === -->
+  <path d="M 155,192 Q 162,204 170,195 Q 178,204 185,192" fill="none" stroke="#b07848" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- === PAWS (round, bigger, rotated outward ~40 degrees, 3 toe beans) === -->
+  <!-- Left paw — rotated -40deg outward -->
+  <g transform="rotate(-30,110,203)">
+    <ellipse cx="110" cy="203" rx="42" ry="38" fill="#c49560"/>
+    <ellipse cx="110" cy="203" rx="32" ry="29" fill="#f5e8d8"/>
+    <!-- Central pad -->
+    <ellipse cx="110" cy="212" rx="13" ry="11" fill="#e8887a"/>
+    <!-- 3 toe beans -->
+    <circle cx="96" cy="194" r="7" fill="#e8887a"/>
+    <circle cx="110" cy="189" r="7" fill="#e8887a"/>
+    <circle cx="124" cy="194" r="7" fill="#e8887a"/>
+  </g>
+
+  <!-- Right paw — rotated +40deg outward -->
+  <g transform="rotate(30,230,203)">
+    <ellipse cx="230" cy="203" rx="42" ry="38" fill="#c49560"/>
+    <ellipse cx="230" cy="203" rx="32" ry="29" fill="#f5e8d8"/>
+    <!-- Central pad -->
+    <ellipse cx="230" cy="212" rx="13" ry="11" fill="#e8887a"/>
+    <!-- 3 toe beans -->
+    <circle cx="216" cy="194" r="7" fill="#e8887a"/>
+    <circle cx="230" cy="189" r="7" fill="#e8887a"/>
+    <circle cx="244" cy="194" r="7" fill="#e8887a"/>
+  </g>
+
+</svg>

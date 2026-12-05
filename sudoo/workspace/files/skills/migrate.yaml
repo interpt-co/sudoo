@@ -1,0 +1,135 @@
+name: migrate-module
+description: |
+  Migrate an Odoo module from one version to another.
+  Covers field changes, method signatures, view deprecations,
+  and generates migration scripts.
+task_types: [migrate]
+auto_activate: true
+steps:
+  - id: analyze-source
+    description: Parse and understand the source module structure
+    hints: |
+      Use the `analyze_module` or `parse_module` MCP tool to get a full picture of the module:
+        analyze_module(module_path="/workspace/src", from_version="16.0", to_version="17.0")
+      Or via repl:
+        result = env["ir.module.module"].search([("name","=","my_module")])
+        model_info("account.move")
+      List all models, fields, views, and inherited models before anything else.
+    expected_output: >
+      Module structure with all model names, field counts, view counts, inherited models,
+      and external dependencies. Store in repl as `module_structure`.
+    delegatable: true
+
+  - id: diff-versions
+    description: Compare source and target Odoo versions for breaking changes
+    hints: |
+      Use diff_model and diff_field MCP tools for each model the module touches:
+        diff_model(model="account.move", from_version="16.0", to_version="17.0")
+        diff_field(model="account.move", field="journal_id", from_version="16.0", to_version="17.0")
+      Use diff_view for inherited views:
+        diff_view(xml_id="account.view_move_form", from_version="16.0", to_version="17.0")
+      Focus on: removed fields, renamed fields, changed field types, removed methods,
+      changed method signatures, deprecated view elements, removed OWL components.
+    expected_output: >
+      Structured list of breaking changes grouped by type (field renames, removals,
+      method changes, view deprecations). Store as `breaking_changes` in repl.
+    delegatable: true
+
+  - id: check-knowledge-base
+    description: Cross-reference breaking changes with known migration patterns
+    hints: |
+      Query the knowledge base loaded in the repl:
+        kb  # dict of version pairs, e.g. kb["16.0_to_17.0"]
+        kb["16.0_to_17.0"].get_patterns_for_model("account.move")
+      Also use the MCP query_version_changes tool if available.
+      Look for: auto-fixable patterns, known gotchas, required data migrations,
+      deprecated APIs with replacements, renamed XML IDs.
+    expected_output: >
+      List of known patterns matching the breaking changes, indicating which can be
+      auto-fixed vs. which require manual intervention. Store as `kb_patterns`.
+    delegatable: true
+
+  - id: fix-python
+    description: Update Python code — models, fields, methods, imports
+    hints: |
+      Apply changes systematically to each Python file:
+      1. Field renames: update field definitions and all references
+      2. Method signature changes: update calls and overrides
+      3. Removed APIs: replace with the new equivalent (from KB patterns)
+      4. Import changes: update _inherit, _inherits, imported model names
+      5. Decorator changes: @api.one → @api.multi → recordset patterns
+      Use `read`, `edit`, and `bash` tools. Verify syntax with:
+        bash("python3 -c 'import ast; ast.parse(open(\"/workspace/src/my_module/models/my_model.py\").read())'")
+    expected_output: >
+      All Python files updated with breaking changes fixed. No syntax errors.
+      Store a change summary as `python_changes`.
+    delegatable: true
+
+  - id: fix-xml
+    description: Update XML views, data files, and security rules
+    hints: |
+      For each XML file:
+      1. Fix deprecated view elements (e.g. tree → list in Odoo 17+)
+      2. Update xpath targets that reference renamed fields
+      3. Fix broken field references in forms/trees/kanban
+      4. Update ir.model.access.csv and security rules if model names changed
+      5. Fix XML IDs that were renamed between versions
+      Use resolve_view MCP tool to see the current computed view structure:
+        resolve_view(xml_id="account.view_move_form", version="17.0")
+      Validate XML syntax:
+        bash("python3 -c 'import lxml.etree; lxml.etree.parse(\"/workspace/src/my_module/views/my_view.xml\")'")
+    expected_output: >
+      All XML files updated and valid. View elements use correct tag names for the
+      target version. Store change summary as `xml_changes`.
+    delegatable: true
+
+  - id: fix-js
+    description: Update JavaScript and OWL templates if applicable
+    hints: |
+      Check for JS/OWL files:
+        glob(pattern="**/*.js", path="/workspace/src")
+        glob(pattern="**/*.xml", path="/workspace/src/static")
+      For OWL components:
+      - OWL 1 → OWL 2 migration (Odoo 16 → 17): props instead of state, setup() hook
+      - Widget API changes: FieldWidget → standardized component API
+      - Action service changes: do_action → actionService
+      If no JS files exist, mark this step complete with findings={"result": "N/A — no JS files"}.
+    expected_output: >
+      Updated JS/OWL files, or confirmation that no JS exists in the module.
+      Store as `js_changes`.
+    delegatable: true
+
+  - id: generate-scripts
+    description: Generate pre/post/end migration scripts
+    hints: |
+      Create migration scripts in migrations/{to_version}.{increment}/:
+      - pre-migrate.py: rename columns, add columns before module install
+      - post-migrate.py: populate new computed fields, fix data after install
+      - end-migrate.py: final cleanup, index creation
+      Template for a column rename:
+        def migrate(cr, version):
+            if version is None:
+                return
+            cr.execute("ALTER TABLE account_move RENAME COLUMN old_field TO new_field")
+      The `breaking_changes` and `kb_patterns` variables in repl have the full list
+      of what needs data migration. Only generate scripts for data-affecting changes.
+    expected_output: >
+      Migration scripts written to /workspace/src/{module}/migrations/ directory.
+      Store script paths as `migration_scripts`.
+    delegatable: true
+
+  - id: verify
+    description: Run tests and verify the migration is complete
+    hints: |
+      Install and test the module:
+        bash("cd /workspace && odoo-bin -d test_db -i my_module --test-enable --stop-after-init 2>&1 | tail -50")
+      Check for import errors:
+        bash("python3 -c 'import odoo; odoo.tools.config.parse_config([]); from odoo.addons.my_module import models'")
+      Review any remaining issues:
+        bash("grep -r 'TODO\\|FIXME\\|DEPRECATED' /workspace/src/my_module/")
+      Check git diff to review all changes:
+        bash("git -C /workspace/src diff --stat")
+    expected_output: >
+      Module installs without errors. Tests pass (or known failures are documented).
+      A git commit is ready with the migration changes.
+    delegatable: false

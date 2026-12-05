@@ -1,0 +1,91 @@
+version:
+  from: "17.0"
+  to: "18.0"
+
+field_renames:
+  - model: "product.template"
+    old: "detailed_type"
+    new: "type"
+    note: "detailed_type merged back into type in 18.0; storable goods use type='consu' with is_storable=True"
+  - model: "product.product"
+    old: "detailed_type"
+    new: "type"
+    note: "detailed_type merged back into type in 18.0; storable goods use type='consu' with is_storable=True"
+  - model: "account.payment"
+    old: "sdd_paying_mandate_id"
+    new: "sdd_mandate_id"
+    note: "Simplified SEPA Direct Debit field name"
+
+field_removals:
+  - model: "product.template"
+    field: "detailed_type"
+    note: "Merged into type + is_storable in 18.0"
+  - model: "product.product"
+    field: "detailed_type"
+    note: "Merged into type + is_storable in 18.0"
+
+field_value_changes:
+  - model: "product.template"
+    field: "type"
+    old_value: "product"
+    new_value: "consu"
+  - model: "product.product"
+    field: "type"
+    old_value: "product"
+    new_value: "consu"
+
+model_renames: []
+
+view_changes:
+  - type: "element_rename"
+    old: "<tree>"
+    new: "<list>"
+  - type: "attribute_removal"
+    element: "search group"
+    attribute: "expand"
+
+method_renames: []
+
+js_changes:
+  - type: "asset_bundle_move"
+    module: "appointment"
+    from_bundle: "web.assets_backend"
+    to_bundle: "web.assets_backend_lazy"
+  - type: "template_rename"
+    old: "appointment.AppointmentBookingGanttPopover"
+    new: "appointment.GanttPopover"
+
+field_attribute_changes: []
+selection_changes: []
+method_signature_changes: []
+controller_changes: []
+view_arch_changes: []
+
+gotchas:
+  - severity: critical
+    area: product
+    description: "product.template/product.product detailed_type was merged into type in 18.0 and type='product' became type='consu' with is_storable=True."
+    migration: "Replace detailed_type with type. Update checks for type == 'product' to type == 'consu' and is_storable == True."
+    models: ["product.template", "product.product"]
+    since: "18.0"
+  - severity: warning
+    area: views
+    description: "All <tree> view tags were renamed to <list> in Odoo 18.0 and view_mode 'tree' became 'list'. Studio views and xpaths targeting //tree can break."
+    migration: "Replace <tree> with <list> in XML views, update xpaths from //tree to //list, and change view_mode from tree to list in ir.actions.act_window."
+    since: "18.0"
+  - severity: warning
+    area: views
+    description: "search group 'expand' attribute removed in 18.0. Views with expand='1' on search groups will show warnings."
+    migration: "Remove expand attribute from search group elements in custom views."
+    since: "18.0"
+  - severity: warning
+    area: reports
+    description: "Tax totals display system overhauled in 18.0. Report templates using legacy tax_totals keys must migrate to the new tax_totals structure."
+    migration: "Check custom QWeb invoice/order reports against standard account/sale report templates in 18.0."
+    models: ["account.move", "sale.order"]
+    since: "18.0"
+  - severity: info
+    area: studio
+    description: "Studio view customization points shifted in 18.0. Many xpaths targeting standard fields may break if the field moved or was restructured."
+    migration: "After upgrade, run analyze_studio to detect broken xpaths and fix them before promoting to production."
+    since: "18.0"

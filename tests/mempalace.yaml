@@ -1,0 +1,22 @@
+wing: tests
+rooms:
+- name: test_commands
+  description: Files from test_commands/
+- name: test_knowledge
+  description: Files from test_knowledge/
+- name: test_workspace
+  description: Files from test_workspace/
+- name: test_intelligence
+  description: Files from test_intelligence/
+- name: test_rag
+  description: Files from test_rag/
+- name: test_services
+  description: Files from test_services/
+- name: test_migration
+  description: Files from test_migration/
+- name: test_scaffold
+  description: Files from test_scaffold/
+- name: test_mcp
+  description: Files from test_mcp/
+- name: general
+  description: Files that don't fit other rooms
