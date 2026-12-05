@@ -233,9 +233,7 @@ class TestPromptUser:
         )
 
         with patch("urllib.request.urlopen", side_effect=fake_urlopen):
-            result = asyncio.get_event_loop().run_until_complete(
-                prompt_user_fn(question="Proceed?", prompt_type="confirm")
-            )
+            result = asyncio.run(prompt_user_fn(question="Proceed?", prompt_type="confirm"))
 
         assert result == "yes"
 
@@ -261,9 +259,7 @@ class TestPromptUser:
         fake_urlopen = self._make_urlopen_mock([{"status": "pending"}])
 
         with patch("urllib.request.urlopen", side_effect=fake_urlopen):
-            result = asyncio.get_event_loop().run_until_complete(
-                prompt_user_fn(question="Proceed?", prompt_type="confirm", timeout_seconds=1)
-            )
+            result = asyncio.run(prompt_user_fn(question="Proceed?", prompt_type="confirm", timeout_seconds=1))
 
         assert result == "timeout"
 
@@ -286,7 +282,7 @@ class TestPromptUser:
 
         prompt_user_fn = tools["prompt_user"]
 
-        result = asyncio.get_event_loop().run_until_complete(prompt_user_fn(question="Q?", prompt_type="invalid"))
+        result = asyncio.run(prompt_user_fn(question="Q?", prompt_type="invalid"))
 
         assert "Error" in result
         assert "invalid" in result
@@ -310,7 +306,7 @@ class TestPromptUser:
 
         prompt_user_fn = tools["prompt_user"]
 
-        result = asyncio.get_event_loop().run_until_complete(prompt_user_fn(question="Pick one", prompt_type="select"))
+        result = asyncio.run(prompt_user_fn(question="Pick one", prompt_type="select"))
 
         assert "Error" in result
         assert "options" in result
@@ -341,8 +337,6 @@ class TestPromptUser:
         )
 
         with patch("urllib.request.urlopen", side_effect=fake_urlopen):
-            result = asyncio.get_event_loop().run_until_complete(
-                prompt_user_fn(question="Proceed?", prompt_type="confirm")
-            )
+            result = asyncio.run(prompt_user_fn(question="Proceed?", prompt_type="confirm"))
 
         assert result == "cancelled"
