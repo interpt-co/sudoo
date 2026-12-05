@@ -29,7 +29,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: uv venv && uv pip install -e ".[dev,mcp]"
+      - run: uv venv --clear && uv pip install -e ".[dev,mcp]"
       - run: uv run pytest tests/test_v4_mcp.py tests/test_revival_upgrades.py -v
       - run: uv run pytest --ignore=tests/test_rag -q
 
