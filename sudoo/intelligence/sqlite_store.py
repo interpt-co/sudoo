@@ -241,6 +241,8 @@ class SQLiteSnapshotStore:
             )
 
             conn.commit()
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            conn.execute("PRAGMA journal_mode = DELETE")
         finally:
             conn.close()
 

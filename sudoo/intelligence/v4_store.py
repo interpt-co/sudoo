@@ -311,7 +311,8 @@ class V4SnapshotDB:
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        self._conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
+        # immutable=1 guarantees read-only access on readOnlyRootFilesystem containers without -shm/-wal files.
+        self._conn = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         meta = dict(self._conn.execute("SELECT key, value FROM meta").fetchall())
         sv = int(meta.get("schema_version", "0"))
