@@ -262,34 +262,104 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
             changes = kb.load(from_ver, to_ver)
             kb_ms = max(1, int((time.perf_counter() - t_kb) * 1000))
 
+            core_model_lbl = {
+                "en": "core model",
+                "pt": "modelo base",
+                "es": "modelo base",
+                "fr": "modèle standard",
+                "de": "Standardmodell",
+                "pl": "model bazowy",
+                "it": "modello base",
+            }.get(lang, "core model")
+            xml_views_lbl = {
+                "en": f"Odoo {to_ver} XML views",
+                "pt": f"Vistas XML Odoo {to_ver}",
+                "es": f"Vistas XML Odoo {to_ver}",
+                "fr": f"Vues XML Odoo {to_ver}",
+                "de": f"Odoo {to_ver} XML-Ansichten",
+                "pl": f"Widoki XML Odoo {to_ver}",
+                "it": f"Viste XML Odoo {to_ver}",
+            }.get(lang, f"Odoo {to_ver} XML views")
+            removed_lbl = {
+                "en": f"removed in {to_ver}",
+                "pt": f"removido em {to_ver}",
+                "es": f"eliminado en {to_ver}",
+                "fr": f"supprimé en {to_ver}",
+                "de": f"in {to_ver} entfernt",
+                "pl": f"usunięte w {to_ver}",
+                "it": f"rimosso in {to_ver}",
+            }.get(lang, f"removed in {to_ver}")
+            view_chg_lbl = {
+                "en": "View change",
+                "pt": "Alteração de vista",
+                "es": "Cambio de vista",
+                "fr": "Changement de vue",
+                "de": "Ansichtsänderung",
+                "pl": "Zmiana widoku",
+                "it": "Modifica vista",
+            }.get(lang, "View change")
+
+            def _rename_detail(old_f: str, new_f: str, model_n: str) -> str:
+                return {
+                    "en": f"Field `{old_f}` on `{model_n}` was renamed to `{new_f}` in Odoo {to_ver}. Update Python code, XML views, and domains.",
+                    "pt": f"O campo `{old_f}` em `{model_n}` foi renomeado para `{new_f}` no Odoo {to_ver}. Atualize código Python, vistas XML e domínios.",
+                    "es": f"El campo `{old_f}` en `{model_n}` se renombró a `{new_f}` en Odoo {to_ver}. Actualiza código Python, vistas XML y dominios.",
+                    "fr": f"Le champ `{old_f}` sur `{model_n}` a été renommé en `{new_f}` dans Odoo {to_ver}. Mettez à jour le code Python, les vues XML et les domaines.",
+                    "de": f"Das Feld `{old_f}` in `{model_n}` wurde in Odoo {to_ver} in `{new_f}` umbenannt. Python-Code, XML-Ansichten und Domänen anpassen.",
+                    "pl": f"Pole `{old_f}` w `{model_n}` zostało przemianowane na `{new_f}` w Odoo {to_ver}. Zaktualizuj kod Python, widoki XML i domeny.",
+                    "it": f"Il campo `{old_f}` su `{model_n}` è stato rinominato in `{new_f}` in Odoo {to_ver}. Aggiorna codice Python, viste XML e domini.",
+                }.get(lang, f"Update references from `{old_f}` to `{new_f}`.")
+
+            def _removal_detail(field_n: str, model_n: str) -> str:
+                return {
+                    "en": f"Field `{field_n}` on `{model_n}` was removed in Odoo {to_ver}. Remove or migrate any custom references before upgrading.",
+                    "pt": f"O campo `{field_n}` em `{model_n}` foi removido no Odoo {to_ver}. Remova ou migre referências personalizadas antes do upgrade.",
+                    "es": f"El campo `{field_n}` en `{model_n}` se eliminó en Odoo {to_ver}. Elimina o migra referencias personalizadas antes de actualizar.",
+                    "fr": f"Le champ `{field_n}` sur `{model_n}` a été supprimé dans Odoo {to_ver}. Supprimez ou migrez vos références avant la mise à niveau.",
+                    "de": f"Das Feld `{field_n}` in `{model_n}` wurde in Odoo {to_ver} entfernt. Entfernen oder migrieren Sie eigene Referenzen vor dem Upgrade.",
+                    "pl": f"Pole `{field_n}` w `{model_n}` zostało usunięte w Odoo {to_ver}. Usuń lub zmigruj własne odwołania przed aktualizacją.",
+                    "it": f"Il campo `{field_n}` su `{model_n}` è stato rimosso in Odoo {to_ver}. Rimuovi o migra eventuali riferimenti prima dell'aggiornamento.",
+                }.get(lang, f"Remove or replace `{field_n}` before upgrading to {to_ver}.")
+
+            def _view_detail(old_v: str, new_v: str) -> str:
+                return {
+                    "en": f"Update XML view pattern `{old_v}` -> `{new_v}` for Odoo {to_ver} compatibility.",
+                    "pt": f"Atualize o padrão XML `{old_v}` -> `{new_v}` para compatibilidade com o Odoo {to_ver}.",
+                    "es": f"Actualiza el patrón XML `{old_v}` -> `{new_v}` para compatibilidad con Odoo {to_ver}.",
+                    "fr": f"Mettez à jour le motif XML `{old_v}` -> `{new_v}` pour la compatibilité Odoo {to_ver}.",
+                    "de": f"Passen Sie das XML-Muster `{old_v}` -> `{new_v}` für Odoo {to_ver} an.",
+                    "pl": f"Zaktualizuj wzorzec XML `{old_v}` -> `{new_v}` pod kątem zgodności z Odoo {to_ver}.",
+                    "it": f"Aggiorna il pattern XML `{old_v}` -> `{new_v}` per la compatibilità con Odoo {to_ver}.",
+                }.get(lang, f"Update XML view pattern ({old_v} -> {new_v}) for Odoo {to_ver}.")
+
             for r in changes.field_renames:
                 plan_items.append(
                     {
                         "severity": "critical",
                         "title": f"{r.model}.{r.old} -> {r.new}",
-                        "detail": r.note or f"Update references from {r.old} to {r.new}.",
-                        "locations": [f"{module_name}/models/{r.model.replace('.', '_')}.py"] if has_modules else [f"core model {r.model}"],
+                        "detail": (r.note or _rename_detail(r.old, r.new, r.model)) if lang == "en" else _rename_detail(r.old, r.new, r.model),
+                        "locations": [f"{module_name}/models/{r.model.replace('.', '_')}.py"] if has_modules else [f"{core_model_lbl} {r.model}"],
                     }
                 )
             for rem in changes.field_removals:
                 plan_items.append(
                     {
                         "severity": "critical",
-                        "title": f"{rem.model}.{rem.field} removed in {to_ver}",
-                        "detail": rem.note or f"Remove or replace {rem.field} before upgrading to {to_ver}.",
-                        "locations": [f"{module_name}/models/{rem.model.replace('.', '_')}.py"] if has_modules else [f"core model {rem.model}"],
+                        "title": f"{rem.model}.{rem.field} ({removed_lbl})",
+                        "detail": (rem.note or _removal_detail(rem.field, rem.model)) if lang == "en" else _removal_detail(rem.field, rem.model),
+                        "locations": [f"{module_name}/models/{rem.model.replace('.', '_')}.py"] if has_modules else [f"{core_model_lbl} {rem.model}"],
                     }
                 )
             for vc in changes.view_changes:
                 old_v = getattr(vc, "old", "") or getattr(vc, "attribute", "")
                 new_v = getattr(vc, "new", "") or "removed"
-                note_v = getattr(vc, "note", "") or f"Update XML view pattern ({old_v} -> {new_v}) for Odoo {to_ver}."
+                note_v = getattr(vc, "note", "") or _view_detail(old_v, new_v)
                 plan_items.append(
                     {
                         "severity": "warning",
-                        "title": f"View change ({vc.type}): {old_v} -> {new_v}",
-                        "detail": note_v,
-                        "locations": [f"{module_name}/views/"] if has_modules else [f"Odoo {to_ver} XML views"],
+                        "title": f"{view_chg_lbl} ({vc.type}): {old_v} -> {new_v}",
+                        "detail": note_v if lang == "en" else _view_detail(old_v, new_v),
+                        "locations": [f"{module_name}/views/"] if has_modules else [xml_views_lbl],
                     }
                 )
 
@@ -376,7 +446,7 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                 "tokens_saved_estimate": 42000 if has_modules else 0,
                 "tools": tools_trace,
                 "migration_plan": {
-                    "module": module_name if has_modules else f"Odoo {from_ver} -> {to_ver}",
+                    "module": module_name if has_modules else "Odoo core",
                     "from_version": from_ver,
                     "to_version": to_ver,
                     "counts": {"critical": crit, "warning": warn, "info": info},
