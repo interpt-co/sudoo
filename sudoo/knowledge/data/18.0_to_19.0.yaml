@@ -29,12 +29,12 @@ field_value_changes: []
 model_renames: []
 
 view_changes:
-  - type: "element_removal"
-    old: "<tree>"
-    new: "<list>"
-  - type: "attribute_change"
-    old: "view_mode='tree,form'"
-    new: "view_mode='list,form'"
+  - type: "element_change"
+    old: "<t t-name=\"kanban-box\">"
+    new: "<t t-name=\"card\">"
+  - type: "attribute_removal"
+    old: "<group expand=\"0\" string=\"Group By\"> in <search>"
+    new: "bare <group> inside <search> (strict 19.0 RelaxNG)"
 
 method_renames: []
 
