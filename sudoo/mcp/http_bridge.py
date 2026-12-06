@@ -405,6 +405,7 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
         field_count = 0
         anchor_field = "partner_id"
         fields_sample: dict[str, str] = {}
+        existing_fields_list: list[str] = []
         if db_to is not None:
             t_mod = time.perf_counter()
             model_data = db_to.get_model(target_model)
@@ -413,20 +414,53 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                 fdict = model_data["fields"]
                 field_count = len(fdict)
                 prompt_l = body.prompt.lower()
-                # Prefer an explicit field mentioned in the user prompt as anchor if it exists on the model
-                for fname in fdict:
-                    if len(fname) >= 3 and fname not in ("the", "and", "for", "with", "use", "add", "set", "new", "day", "per", "for") and re.search(rf"\b{re.escape(fname)}\b", prompt_l):
-                        anchor_field = fname
+                # 1. Prioritize explicit positional anchor cues across all 7 supported EU languages
+                #    e.g. "after vat", "nach dem Feld vat", "après le champ vat", "po polu vat", "depois do campo vat"
+                pos_cue_re = re.compile(
+                    r"\b(?:after|before|inside|nach|vor|apr[eè]s|avant|despu[eé]s\s+d(?:el|e)|antes\s+d(?:el|e|[eo]|a)|"
+                    r"depois\s+d(?:o|a|e)|po|przed|dopo|prima\s+di)\s+"
+                    r"(?:the\s+|dem\s+|den\s+|der\s+|das\s+|le\s+|la\s+|l['’]|el\s+|o\s+|a\s+|il\s+|lo\s+)?"
+                    r"(?:field|campo|feld|champ|pole|polu|polo|colonne|columna)?\s*"
+                    r"[`'\"«„]?([a-z][a-z0-9_]{1,60})[`'\"»“]?",
+                    re.IGNORECASE,
+                )
+                matched_anchor: str | None = None
+                for m_pos in pos_cue_re.finditer(body.prompt):
+                    cand_field = m_pos.group(1).lower()
+                    if cand_field in fdict:
+                        matched_anchor = cand_field
                         break
+
+                if matched_anchor:
+                    anchor_field = matched_anchor
                 else:
-                    for cand in ("invoice_date", "date_order", "payment_term_id", "partner_id", "name"):
-                        if cand in fdict:
-                            anchor_field = cand
+                    # 2. Fall back to specific field names mentioned in the prompt, skipping generic nouns
+                    #    and skipping the new field being requested (e.g. "siret" when adding a field)
+                    generic_words = {
+                        "the", "and", "for", "with", "use", "add", "set", "new", "day", "per",
+                        "name", "type", "date", "state", "active", "notes", "email", "phone",
+                        "color", "lang", "city", "street", "title", "ref", "code", "text", "user",
+                    }
+                    clean_requested = field_name[2:] if field_name.startswith("x_") else field_name
+                    for fname in fdict:
+                        if (
+                            len(fname) >= 3
+                            and fname not in generic_words
+                            and fname != clean_requested
+                            and re.search(rf"\b{re.escape(fname)}\b", prompt_l)
+                        ):
+                            anchor_field = fname
                             break
+                    else:
+                        for cand in ("invoice_date", "date_order", "payment_term_id", "partner_id", "vat", "name"):
+                            if cand in fdict:
+                                anchor_field = cand
+                                break
                 # Collect prompt-referenced fields plus standard core fields for LLM grounding
+                existing_fields_list = sorted(fdict.keys())
                 for fname, finfo in fdict.items():
                     ftype = finfo.get("type", "unknown") if isinstance(finfo, dict) else str(finfo)
-                    if (len(fname) >= 4 and fname in prompt_l) or len(fields_sample) < 60:
+                    if (len(fname) >= 3 and re.search(rf"\b{re.escape(fname)}\b", prompt_l)) or len(fields_sample) < 60:
                         fields_sample[fname] = ftype
                 tools_trace.append(
                     {
@@ -556,6 +590,7 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                 "parent_view_ref": parent_view_ref,
                 "base_depends": base_dep,
                 "fields": fields_sample,
+                "existing_fields": existing_fields_list,
                 "guide": guide_text[:2800],
             },
         }
