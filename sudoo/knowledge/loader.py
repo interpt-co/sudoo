@@ -46,6 +46,7 @@ class ViewChange:
     new: str = ""
     element: str = ""
     attribute: str = ""
+    note: str = ""
 
 
 @dataclass
@@ -338,6 +339,7 @@ def _parse_yaml(data: dict) -> VersionChanges:
                 new=item.get("new", ""),
                 element=item.get("element", ""),
                 attribute=item.get("attribute", ""),
+                note=item.get("note", ""),
             )
         )
 
@@ -492,18 +494,33 @@ class KnowledgeLoader:
                 except Exception as e:
                     raise KnowledgeError(f"Failed to load {file_path}: {e}") from e
 
-        # Also load common patterns
-        for data_dir in self._get_data_dirs():
-            common = data_dir / "common_patterns.yaml"
-            if common.is_file():
-                try:
-                    with open(common) as f:
-                        data = yaml.safe_load(f)
-                    if data:
-                        common_changes = _parse_yaml(data)
-                        combined.merge(common_changes)
-                except Exception:
-                    pass  # Common patterns are optional
+        # Only merge pre-18 common patterns (<tree> -> <list>, search group expand) when upgrading from < 18.0
+        try:
+            from_num = float(from_version)
+        except ValueError:
+            from_num = 0.0
+        if from_num < 18.0:
+            for data_dir in self._get_data_dirs():
+                common = data_dir / "common_patterns.yaml"
+                if common.is_file():
+                    try:
+                        with open(common) as f:
+                            data = yaml.safe_load(f)
+                        if data:
+                            common_changes = _parse_yaml(data)
+                            combined.merge(common_changes)
+                    except Exception:
+                        pass  # Common patterns are optional
+
+        # Deduplicate view_changes while preserving order
+        seen_vc: set[tuple[str, str, str, str, str]] = set()
+        deduped_vc: list[ViewChange] = []
+        for vc in combined.view_changes:
+            sig = (vc.type, vc.old, vc.new, vc.element, vc.attribute)
+            if sig not in seen_vc:
+                seen_vc.add(sig)
+                deduped_vc.append(vc)
+        combined.view_changes = deduped_vc
 
         return combined
 

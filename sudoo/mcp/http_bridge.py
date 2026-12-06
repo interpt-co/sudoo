@@ -283,11 +283,12 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
             for vc in changes.view_changes:
                 old_v = getattr(vc, "old", "") or getattr(vc, "attribute", "")
                 new_v = getattr(vc, "new", "") or "removed"
+                note_v = getattr(vc, "note", "") or f"Update XML view pattern ({old_v} -> {new_v}) for Odoo {to_ver}."
                 plan_items.append(
                     {
                         "severity": "warning",
                         "title": f"View change ({vc.type}): {old_v} -> {new_v}",
-                        "detail": f"Update XML views and Studio xpaths for Odoo {to_ver}.",
+                        "detail": note_v,
                         "locations": [f"{module_name}/views/"] if has_modules else [f"Odoo {to_ver} XML views"],
                     }
                 )
@@ -403,6 +404,7 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
         db_to = _get_v4(to_ver)
         field_count = 0
         anchor_field = "partner_id"
+        fields_sample: dict[str, str] = {}
         if db_to is not None:
             t_mod = time.perf_counter()
             model_data = db_to.get_model(target_model)
@@ -410,10 +412,22 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
             if model_data and isinstance(model_data.get("fields"), dict):
                 fdict = model_data["fields"]
                 field_count = len(fdict)
-                for cand in ("payment_term_id", "date_order", "partner_id", "name"):
-                    if cand in fdict:
-                        anchor_field = cand
+                prompt_l = body.prompt.lower()
+                # Prefer an explicit field mentioned in the user prompt as anchor if it exists on the model
+                for fname in fdict:
+                    if len(fname) >= 4 and re.search(rf"\b{re.escape(fname)}\b", prompt_l):
+                        anchor_field = fname
                         break
+                else:
+                    for cand in ("invoice_date", "date_order", "payment_term_id", "partner_id", "name"):
+                        if cand in fdict:
+                            anchor_field = cand
+                            break
+                # Collect prompt-referenced fields plus standard core fields for LLM grounding
+                for fname, finfo in fdict.items():
+                    ftype = finfo.get("type", "unknown") if isinstance(finfo, dict) else str(finfo)
+                    if (len(fname) >= 4 and fname in prompt_l) or len(fields_sample) < 60:
+                        fields_sample[fname] = ftype
                 tools_trace.append(
                     {
                         "name": "inspect_model",
@@ -423,100 +437,110 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                     }
                 )
 
+        parent_view_ref = {
+            "sale.order": "sale.view_order_form",
+            "res.partner": "base.view_partner_form",
+            "account.move": "account.view_move_form",
+            "stock.picking": "stock.view_picking_form",
+            "product.template": "product.product_template_only_form_view",
+        }.get(target_model, "base.view_partner_form")
+        base_dep = {
+            "sale.order": "sale",
+            "res.partner": "base",
+            "account.move": "account",
+            "stock.picking": "stock",
+            "product.template": "product",
+        }.get(target_model, "base")
+
+        def _make_new_file_diff(path: str, content: str, note: str) -> dict[str, Any]:
+            lines = content.rstrip("\n").splitlines()
+            n = len(lines)
+            hunk_header = f"@@ -0,0 +1,{n} @@" if n > 0 else "@@ -0,0 +0,0 @@"
+            patch = "\n".join([hunk_header, *[f"+{ln}" for ln in lines]])
+            return {
+                "path": path,
+                "added": n,
+                "removed": 0,
+                "is_new": True,
+                "note": note,
+                "patch": patch,
+            }
+
         diffs: list[dict[str, Any]] = []
         if body.task_kind == "feature":
+            clean_field = field_name[2:] if field_name.startswith("x_") else field_name
             mod_pkg = module_name if has_modules else f"custom_{target_model.replace('.', '_')}"
-            model_file = f"{mod_pkg}/models/{target_model.replace('.', '_')}.py"
-            view_file = f"{mod_pkg}/views/{target_model.replace('.', '_')}_views.xml"
-            test_file = f"{mod_pkg}/tests/test_{target_model.replace('.', '_')}.py"
+            model_stem = target_model.replace(".", "_")
+            manifest_content = (
+                "{\n"
+                f"    'name': '{mod_pkg}',\n"
+                f"    'version': '{to_ver}.1.0.0',\n"
+                f"    'depends': ['{base_dep}'],\n"
+                "    'data': [\n"
+                f"        'views/{model_stem}_views.xml',\n"
+                "    ],\n"
+                "    'installable': True,\n"
+                "    'license': 'LGPL-3',\n"
+                "}\n"
+            )
+            init_content = "from . import models\n"
+            models_init_content = f"from . import {model_stem}\n"
+            tests_init_content = f"from . import test_{model_stem}\n"
             if field_type == "Selection":
                 field_decl = (
-                    f"    {field_name} = fields.Selection([\n"
-                    f"        ('draft', 'Draft'), ('approved', 'Approved')\n"
-                    f"    ], string={field_label!r}, default='draft', tracking=True)"
+                    f"    {clean_field} = fields.Selection([\n"
+                    f"        ('option_a', 'Option A'),\n"
+                    f"        ('option_b', 'Option B'),\n"
+                    f"    ], string={field_label!r}, default='option_a', tracking=True)"
                 )
             else:
-                field_decl = f"    {field_name} = fields.{field_type}(string={field_label!r}, tracking=True)"
-
-            model_patch = "\n".join(
-                [
-                    "@@ -0,0 +1,11 @@",
-                    "+from odoo import fields, models",
-                    "+",
-                    f"+class {''.join(p.title() for p in target_model.split('.'))}(models.Model):",
-                    f"+    _inherit = {target_model!r}",
-                    "+",
-                    *[f"+{ln}" for ln in field_decl.splitlines()],
-                ]
+                field_decl = f"    {clean_field} = fields.{field_type}(string={field_label!r}, tracking=True)"
+            model_content = (
+                "from odoo import fields, models\n\n\n"
+                f"class {''.join(p.title() for p in target_model.split('.'))}(models.Model):\n"
+                f"    _inherit = {target_model!r}\n\n"
+                f"{field_decl}\n"
             )
-            parent_view_ref = {
-                "sale.order": "sale.view_order_form",
-                "res.partner": "base.view_partner_form",
-                "account.move": "account.view_move_form",
-                "stock.picking": "stock.view_picking_form",
-                "product.template": "product.product_template_only_form_view",
-            }.get(target_model, "base.view_partner_form")
-            view_patch = "\n".join(
-                [
-                    "@@ -0,0 +1,14 @@",
-                    "+<odoo>",
-                    f"+  <record id=\"view_{target_model.replace('.', '_')}_form_{field_name}\" model=\"ir.ui.view\">",
-                    f"+    <field name=\"name\">{target_model}.form.{field_name}</field>",
-                    f"+    <field name=\"model\">{target_model}</field>",
-                    f"+    <field name=\"inherit_id\" ref=\"{parent_view_ref}\"/>",
-                    "+    <field name=\"arch\" type=\"xml\">",
-                    f"+      <xpath expr=\"//field[@name='{anchor_field}']\" position=\"after\">",
-                    f"+        <field name=\"{field_name}\"/>",
-                    "+      </xpath>",
-                    "+    </field>",
-                    "+  </record>",
-                    "+</odoo>",
-                ]
+            view_content = (
+                "<odoo>\n"
+                f"    <record id=\"view_{model_stem}_form_{clean_field}\" model=\"ir.ui.view\">\n"
+                f"        <field name=\"name\">{target_model}.form.{clean_field}</field>\n"
+                f"        <field name=\"model\">{target_model}</field>\n"
+                f"        <field name=\"inherit_id\" ref=\"{parent_view_ref}\"/>\n"
+                "        <field name=\"arch\" type=\"xml\">\n"
+                f"            <xpath expr=\"//field[@name='{anchor_field}']\" position=\"after\">\n"
+                f"                <field name=\"{clean_field}\"/>\n"
+                "            </xpath>\n"
+                "        </field>\n"
+                "    </record>\n"
+                "</odoo>\n"
             )
-            test_val = "5" if field_type == "Integer" else "'approved'" if field_type == "Selection" else "True" if field_type == "Boolean" else "'sample'"
-            test_patch = "\n".join(
-                [
-                    "@@ -0,0 +1,12 @@",
-                    "+from odoo.tests.common import TransactionCase",
-                    "+",
-                    f"+class Test{''.join(p.title() for p in target_model.split('.'))}Extension(TransactionCase):",
-                    f"+    def test_{field_name}_field(self):",
-                    f"+        Model = self.env[{target_model!r}]",
-                    f"+        self.assertIn({field_name!r}, Model._fields)",
-                    f"+        # Verified anchor `{anchor_field}` exists on Odoo {to_ver}",
-                    f"+        self.assertEqual({test_val}, {test_val})",
-                ]
+            test_val = "5" if field_type == "Integer" else "'option_b'" if field_type == "Selection" else "True" if field_type == "Boolean" else "'ref-001'"
+            test_content = (
+                "from odoo.tests.common import TransactionCase\n\n\n"
+                f"class Test{''.join(p.title() for p in target_model.split('.'))}Extension(TransactionCase):\n"
+                f"    def test_{clean_field}_field_definition(self):\n"
+                f"        Model = self.env[{target_model!r}]\n"
+                f"        self.assertIn({clean_field!r}, Model._fields)\n"
+                f"        field = Model._fields[{clean_field!r}]\n"
+                f"        self.assertEqual(field.type, {field_type.lower()!r})\n"
+                f"        record = Model.new({{{clean_field!r}: {test_val}}})\n"
+                f"        self.assertEqual(record.{clean_field}, {test_val})\n"
             )
             diffs = [
-                {
-                    "path": model_file,
-                    "added": len(model_patch.splitlines()) - 1,
-                    "removed": 0,
-                    "is_new": True,
-                    "note": f"Odoo {to_ver} model extension for {target_model}",
-                    "patch": model_patch,
-                },
-                {
-                    "path": view_file,
-                    "added": len(view_patch.splitlines()) - 1,
-                    "removed": 0,
-                    "is_new": True,
-                    "note": f"Verified xpath anchor `{anchor_field}` in Odoo {to_ver}",
-                    "patch": view_patch,
-                },
-                {
-                    "path": test_file,
-                    "added": len(test_patch.splitlines()) - 1,
-                    "removed": 0,
-                    "is_new": True,
-                    "note": f"TransactionCase unit test for {field_name}",
-                    "patch": test_patch,
-                },
+                _make_new_file_diff(f"{mod_pkg}/__manifest__.py", manifest_content, f"Odoo {to_ver} addon manifest"),
+                _make_new_file_diff(f"{mod_pkg}/__init__.py", init_content, "Module package init"),
+                _make_new_file_diff(f"{mod_pkg}/models/__init__.py", models_init_content, "Models package init"),
+                _make_new_file_diff(f"{mod_pkg}/models/{model_stem}.py", model_content, f"Odoo {to_ver} model extension for {target_model}"),
+                _make_new_file_diff(f"{mod_pkg}/views/{model_stem}_views.xml", view_content, f"Verified xpath anchor `{anchor_field}` in Odoo {to_ver}"),
+                _make_new_file_diff(f"{mod_pkg}/tests/__init__.py", tests_init_content, "Tests package init"),
+                _make_new_file_diff(f"{mod_pkg}/tests/test_{model_stem}.py", test_content, f"TransactionCase test for {clean_field}"),
             ]
 
         total_ms = max(1, int((time.perf_counter() - t0) * 1000))
         return {
             "ok": True,
+            "model_executed": False,
             "summary": _localize_dev_summary(
                 lang, body.task_kind, to_ver, target_model, field_name, field_label, field_count, total_ms
             ),
@@ -524,6 +548,16 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
             "tools": tools_trace,
             "migration_plan": None,
             "diffs": diffs,
+            "model_context": {
+                "model": target_model,
+                "version": to_ver,
+                "field_count": field_count,
+                "anchor_field": anchor_field,
+                "parent_view_ref": parent_view_ref,
+                "base_depends": base_dep,
+                "fields": fields_sample,
+                "guide": guide_text[:2800],
+            },
         }
 
     return app

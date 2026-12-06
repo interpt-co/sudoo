@@ -32,9 +32,11 @@ view_changes:
   - type: "element_change"
     old: "<t t-name=\"kanban-box\">"
     new: "<t t-name=\"card\">"
+    note: "Rename QWeb kanban template from t-name='kanban-box' to t-name='card' and remove legacy oe_kanban_global_click wrappers."
   - type: "attribute_removal"
     old: "<group expand=\"0\" string=\"Group By\"> in <search>"
     new: "bare <group> inside <search> (strict 19.0 RelaxNG)"
+    note: "Remove expand='0' and string='Group By' attributes from <group> inside <search> views so Odoo 19.0 RelaxNG validation passes."
 
 method_renames: []
 
@@ -61,8 +63,8 @@ gotchas:
     since: "19.0"
   - severity: warning
     area: views
-    description: "Legacy <tree> view tags and view_mode='tree' are rejected under strict 19.0 RelaxNG view validation."
-    migration: "Replace all remaining <tree> tags with <list> and update ir.actions.act_window view_mode values to use list."
+    description: "Odoo 19.0 enforces strict RelaxNG view schemas: kanban templates must use t-name='card' and <search> <group> tags must omit expand/string attributes."
+    migration: "Replace <t t-name='kanban-box'> with <t t-name='card'> and strip expand/string attributes from <group> inside <search> views."
     since: "19.0"
   - severity: info
     area: general
