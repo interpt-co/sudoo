@@ -83,7 +83,7 @@ def _norm_lang(raw: str) -> str:
     return code if code in ("en", "pt", "es", "fr", "de", "pl", "it") else "en"
 
 
-def _detect_target_model(prompt: str) -> str:
+def _detect_target_model(prompt: str, default: str = "sale.order") -> str:
     p = prompt.lower()
     explicit = re.search(r"\b([a-z]+(?:\.[a-z0-9_]+){1,3})\b", p)
     if explicit and explicit.group(1) not in ("odoo.py", "post.py"):
@@ -102,7 +102,7 @@ def _detect_target_model(prompt: str) -> str:
         return "stock.picking"
     if any(k in p for k in ("product", "produit", "produto", "produkt", "prodotto")):
         return "product.template"
-    return "sale.order"
+    return default
 
 
 def _detect_field_spec(prompt: str) -> tuple[str, str, str]:
@@ -318,7 +318,7 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
 
             db_from = _get_v4(from_ver)
             db_to = _get_v4(to_ver)
-            probe_model = _detect_target_model(body.prompt) if body.prompt else "sale.order.line"
+            probe_model = _detect_target_model(body.prompt, default="sale.order.line") if body.prompt else "sale.order.line"
             if db_from is not None and db_to is not None:
                 t_diff = time.perf_counter()
                 old_m = db_from.get_model(probe_model)
