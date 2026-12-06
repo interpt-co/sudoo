@@ -298,6 +298,60 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                 "pl": "Zmiana widoku",
                 "it": "Modifica vista",
             }.get(lang, "View change")
+            vc_type_map: dict[str, dict[str, str]] = {
+                "element_change": {
+                    "en": "element change",
+                    "pt": "alteração de elemento",
+                    "es": "cambio de elemento",
+                    "fr": "changement d'élément",
+                    "de": "Elementänderung",
+                    "pl": "zmiana elementu",
+                    "it": "cambio elemento",
+                },
+                "attribute_removal": {
+                    "en": "attribute removal",
+                    "pt": "remoção de atributo",
+                    "es": "eliminación de atributo",
+                    "fr": "suppression d'attribut",
+                    "de": "Attributentfernung",
+                    "pl": "usunięcie atrybutu",
+                    "it": "rimozione attributo",
+                },
+            }
+            removed_word = {
+                "en": "removed",
+                "pt": "removido",
+                "es": "eliminado",
+                "fr": "supprimé",
+                "de": "entfernt",
+                "pl": "usunięto",
+                "it": "rimosso",
+            }.get(lang, "removed")
+            bare_group_lbl = {
+                "en": "bare <group> inside <search> (strict 19.0 RelaxNG)",
+                "pt": "<group> sem atributos dentro de <search> (RelaxNG rigoroso 19.0)",
+                "es": "<group> sin atributos dentro de <search> (RelaxNG estricto 19.0)",
+                "fr": "<group> sans attributs dans <search> (RelaxNG strict 19.0)",
+                "de": "<group> ohne Attribute in <search> (strenges 19.0-RelaxNG)",
+                "pl": "<group> bez atrybutów wewnątrz <search> (ścisły RelaxNG 19.0)",
+                "it": "<group> senza attributi dentro <search> (RelaxNG rigoroso 19.0)",
+            }.get(lang, "bare <group> inside <search> (strict 19.0 RelaxNG)")
+            core_header_lbl = {
+                "en": "Odoo core",
+                "pt": "Núcleo Odoo",
+                "es": "Núcleo de Odoo",
+                "fr": "Cœur Odoo",
+                "de": "Odoo-Kern",
+                "pl": "Rdzeń Odoo",
+                "it": "Core Odoo",
+            }.get(lang, "Odoo core")
+
+            def _localize_vc_val(val: str) -> str:
+                if val == "removed":
+                    return removed_word
+                if "bare <group> inside <search>" in val:
+                    return bare_group_lbl
+                return val
 
             def _rename_detail(old_f: str, new_f: str, model_n: str) -> str:
                 return {
@@ -352,12 +406,14 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                 )
             for vc in changes.view_changes:
                 old_v = getattr(vc, "old", "") or getattr(vc, "attribute", "")
-                new_v = getattr(vc, "new", "") or "removed"
+                new_v_raw = getattr(vc, "new", "") or "removed"
+                new_v = _localize_vc_val(new_v_raw)
+                vc_type_lbl = vc_type_map.get(vc.type, {}).get(lang, vc.type.replace("_", " "))
                 note_v = getattr(vc, "note", "") or _view_detail(old_v, new_v)
                 plan_items.append(
                     {
                         "severity": "warning",
-                        "title": f"{view_chg_lbl} ({vc.type}): {old_v} -> {new_v}",
+                        "title": f"{view_chg_lbl} ({vc_type_lbl}): {old_v} -> {new_v}",
                         "detail": note_v if lang == "en" else _view_detail(old_v, new_v),
                         "locations": [f"{module_name}/views/"] if has_modules else [xml_views_lbl],
                     }
@@ -446,7 +502,7 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                 "tokens_saved_estimate": 42000 if has_modules else 0,
                 "tools": tools_trace,
                 "migration_plan": {
-                    "module": module_name if has_modules else "Odoo core",
+                    "module": module_name if has_modules else core_header_lbl,
                     "from_version": from_ver,
                     "to_version": to_ver,
                     "counts": {"critical": crit, "warning": warn, "info": info},
