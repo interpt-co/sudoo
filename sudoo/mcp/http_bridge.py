@@ -415,7 +415,7 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                 prompt_l = body.prompt.lower()
                 # Prefer an explicit field mentioned in the user prompt as anchor if it exists on the model
                 for fname in fdict:
-                    if len(fname) >= 4 and re.search(rf"\b{re.escape(fname)}\b", prompt_l):
+                    if len(fname) >= 3 and fname not in ("the", "and", "for", "with", "use", "add", "set", "new", "day", "per", "for") and re.search(rf"\b{re.escape(fname)}\b", prompt_l):
                         anchor_field = fname
                         break
                 else:
