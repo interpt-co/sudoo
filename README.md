@@ -14,7 +14,8 @@
 - **Full-stack coverage**: Python models/fields/methods/constraints, XML view inheritance resolution, live **XPath testing**, official Odoo **RelaxNG (`*.rng`) validation**, **OWL 2 / JS** components/registries/services/patches/assets, security (**`ir.model.access`/`ir.rule`** in 16-19 and unified **`ir.access.csv`** in 20.0), HTTP/JSON-RPC routes, crons, mail templates, and version-to-version diffs
 - **Zero-config Community snapshots**: pre-built LGPL-3 Odoo Community snapshots (`16.0`-`20.0`) download automatically on first use from GitHub Releases (or pre-fetch with `sudoo snapshot pull`)
 - **BYO Enterprise support**: build local Enterprise-aware snapshots directly from your own licensed Odoo checkout with `sudoo snapshot build-v4`
-- **Built-in static + snapshot validator (`odoo_validate_module`)**: catches missing `__init__.py` imports, broken XPaths, RelaxNG schema violations, deprecated APIs (`<tree>`, `attrs=`, `odoo.osv`, `numbercall`, `category_id`, `tax_id`), security ordering bugs, and N+1 ORM loops before you ever touch `odoo-bin`
+- **Built-in static + snapshot validator (`odoo_check_module`)**: catches missing `__init__.py` imports, broken XPaths, RelaxNG schema violations, deprecated APIs (`<tree>`, `attrs=`, `odoo.osv`, `numbercall`, `category_id`, `tax_id`), security ordering bugs, and N+1 ORM loops before you ever touch `odoo-bin`
+- **Optional [Sudoo Cloud](https://sudoo.io) tools**: with a `SUDOO_CLOUD_TOKEN`, the same agent session can build, inspect, control and back up branches of a managed Odoo project. Without a token, nothing changes: `sudoo` is MIT-licensed and needs no account
 
 ---
 
@@ -105,22 +106,85 @@ claude mcp add sudoo -- uvx --from sudoo sudoo-mcp
 
 ---
 
-## MCP Tools (Default 12-Tool `v2` Profile)
+## MCP Tools (Default `v2` Profile)
+
+### Odoo intelligence (12 tools, no account needed)
 
 | Tool | Purpose |
 | :--- | :--- |
 | `odoo_guide` | Version-specific playbooks & gotchas (`orm`, `views`, `owl_js`, `security`, `routes`, `migrations`, `reports_mail_cron`, `tests`, `performance`, `deployment`) |
-| `odoo_search` | Sub-5ms FTS5 full-text search across models, fields, methods, views, OWL components, registries, security, routes, and artifacts |
+| `odoo_search` | Sub-5ms FTS5 full-text search across models, fields, methods, views, OWL components, registries, security, HTTP routes (`kind=route`), and artifacts |
+| `odoo_method` | One method's signature, `super()` override chain across modules, and source location |
 | `odoo_model` | Full model schema with per-module provenance, field types/relations/compute deps, method override stack (`super()`), constraints, and inline gotchas |
 | `odoo_view` | Resolve full inherited XML view architecture (`inherit_id` chain) and live-test XPath expressions + RelaxNG validity |
 | `odoo_frontend` | Inspect OWL 2 components, `registry.category(...)` entries, JS services, `patch()` targets, static QWeb templates, and manifest `assets` bundles |
 | `odoo_security` | Inspect `ir.model.access`, `ir.rule`, `res.groups`, `res.groups.privilege` (19.0+), and unified `ir.access.csv` (20.0+) |
-| `odoo_routes` | Query HTTP/JSON/JSON-RPC controller routes, auth modes, HTTP methods, and CSRF settings |
 | `odoo_artifacts` | Search `ir.actions.*`, `ir.ui.menu`, `ir.cron`, `mail.template`, `ir.sequence`, and XMLIDs |
-| `odoo_diff_versions` | Compare models, fields, methods, views, and curated breaking changes between any two Odoo versions (e.g. `18.0 -> 19.0`, `19.0 -> 20.0`) |
-| `odoo_validate_module` | Deep static + snapshot validation on a custom module folder: `__init__.py` imports, manifest, AST/ORM pitfalls, RelaxNG, live XPath, security, OWL/JS, and migrations |
+| `odoo_diff` | Compare models, fields, methods, views, and curated breaking changes between any two Odoo versions (e.g. `18.0 -> 19.0`, `19.0 -> 20.0`) |
+| `odoo_check_module` | Deep static + snapshot validation on a custom module folder: `__init__.py` imports, manifest, AST/ORM pitfalls, RelaxNG, live XPath, security, OWL/JS, and migrations |
 | `odoo_read_source` | Bounded source-file reader (line range) when you need exact reference implementation from a local `ODOO_SOURCE_PATH` checkout |
-| `odoo_grep_source` | Bounded ripgrep search across a local `ODOO_SOURCE_PATH` checkout |
+| `odoo_search_source` | Bounded ripgrep search across a local `ODOO_SOURCE_PATH` checkout |
+
+### Sudoo Cloud (optional, 8 tools)
+
+| Tool | Purpose |
+| :--- | :--- |
+| `sudoo_cloud_info` | Sudoo Cloud overview, Odoo.sh comparison, pricing and token setup. Works without a token |
+| `sudoo_cloud_projects` | List your Odoo projects with branches, URLs and statuses |
+| `sudoo_cloud_branches` | List the production, staging and dev branches of one project |
+| `sudoo_cloud_deploy` | Rebuild and reload custom modules on a branch from its git head |
+| `sudoo_cloud_promote` | Promote a tested staging branch to production |
+| `sudoo_cloud_logs` | Read recent Odoo server logs from a branch |
+| `sudoo_cloud_control` | Start, stop, restart, wake or sleep a branch |
+| `sudoo_cloud_backups` | List or create branch backups |
+
+Branch arguments take a branch id (`br_...`), a stage (`production`, `staging`, `dev`) or a git branch name such as `main`. Without `SUDOO_CLOUD_TOKEN`, every tool except `sudoo_cloud_info` returns setup instructions instead of an error. `sudoo_cloud_promote` and `sudoo_cloud_backups` report `"available": false` when your Sudoo Cloud server does not expose those actions over MCP yet; use the console for them in that case.
+
+Use `--profile cloud` (or `SUDOO_MCP_PROFILE=cloud`) to expose only these tools.
+
+---
+
+## Sudoo Cloud
+
+`sudoo` works the same on a laptop, a self-hosted server or Odoo.sh. [Sudoo Cloud](https://sudoo.io) is managed Odoo hosting from the same team, built so that an agent can take a module from your editor to production:
+
+- Develop locally in Claude Code, Cursor or Codex with the `odoo_*` tools, then build on an isolated staging or dev branch, read the live logs, take a backup and promote, all from the same MCP session.
+- Managed Odoo 16.0 to 19.0 hosted in the EU (GDPR), Community or your own Enterprise licence.
+- Git staging and dev branches get sanitized (neutralized) database copies, with outgoing mail caught by Mailpit.
+- Browser and CLI shell, automatic daily backups, and bring-your-own-key AI with no markup.
+
+| Plan | EUR / month | Workers | Storage | Branches |
+| :--- | ---: | ---: | ---: | :--- |
+| Starter | 49 | 2 | 20 GB | 1 production, 1 staging, 1 dev |
+| Growth | 99 | 4 | 60 GB | 1 production, 2 staging, 3 dev |
+| Scale | 249 | 8 | 200 GB | 1 production, 4 staging, up to 10 dev |
+
+Each plan is one flat monthly price (ex-VAT). Odoo.sh bills workers, storage and extra staging branches separately, so its cost grows with each of them.
+
+### Connect your agent
+
+1. Create an agent token at [sudoo.io/integrations](https://sudoo.io/integrations).
+2. Pass it to the local server:
+
+   ```bash
+   claude mcp add sudoo -e SUDOO_CLOUD_TOKEN=<token> -- uvx --from sudoo sudoo-mcp
+   ```
+
+   ```json
+   {
+     "mcpServers": {
+       "sudoo": {
+         "command": "uvx",
+         "args": ["--from", "sudoo", "sudoo-mcp"],
+         "env": { "SUDOO_CLOUD_TOKEN": "<token>" }
+       }
+     }
+   }
+   ```
+
+Or skip the local server and point your MCP client at the remote endpoint `https://sudoo.io/api/v1/t/mcp` (OAuth or Bearer token).
+
+Build and branch control (`sudoo_cloud_deploy`, `sudoo_cloud_control`) need a token with deploy scope; read-only tokens can list projects and read logs.
 
 ---
 
@@ -136,7 +200,7 @@ sudoo snapshot build-v4 18.0 19.0 20.0 \
   --output ~/.cache/sudoo/snapshots_v4
 ```
 
-Then optionally pass `ODOO_SOURCE_PATH=~/work/src/odoo` in your MCP env if you also want `odoo_read_source` / `odoo_grep_source` enabled.
+Then optionally pass `ODOO_SOURCE_PATH=~/work/src/odoo` in your MCP env if you also want `odoo_read_source` / `odoo_search_source` enabled.
 
 ---
 
@@ -147,9 +211,11 @@ Then optionally pass `ODOO_SOURCE_PATH=~/work/src/odoo` in your MCP env if you a
 | `SUDOO_CACHE_DIR` | `~/.cache/sudoo/snapshots_v4` | Directory containing `<version>.sqlite` v4 snapshots |
 | `SUDOO_AUTO_DOWNLOAD` | `1` | Set to `0` to disable automatic snapshot downloads from GitHub Releases |
 | `SUDOO_SNAPSHOT_BASE_URL` | `https://github.com/interpt-co/sudoo/releases/download/snapshots-v4` | Custom mirror URL for `<version>.sqlite.gz` + `SHA256SUMS.txt` |
-| `ODOO_SOURCE_PATH` | *(unset)* | Optional local Odoo source root for `odoo_read_source`, `odoo_grep_source`, and `build-v4` |
-| `SUDOO_MCP_PROFILE` | `v2` | Tool profile (`v2` default 12 tools, or `dev`, `upgrade`, `all`) |
+| `ODOO_SOURCE_PATH` | *(unset)* | Optional local Odoo source root for `odoo_read_source`, `odoo_search_source`, and `build-v4` |
+| `SUDOO_MCP_PROFILE` | `v2` | Tool profile: `v2` (default, 12 intelligence tools plus the 8 cloud tools), `v2_dev`, `cloud`, `dev`, `upgrade`, `intelligence`, `workspace` or `all` |
 | `SUDOO_MCP_TRANSPORT` | `stdio` | Transport: `stdio`, `streamable-http`, `sse`, or `http-bridge` |
+| `SUDOO_CLOUD_TOKEN` | *(unset)* | Optional Sudoo Cloud agent token for the `sudoo_cloud_*` tools (`SUDOO_API_TOKEN` is read as a fallback) |
+| `SUDOO_CLOUD_URL` | `https://sudoo.io` | Optional Sudoo Cloud base URL |
 
 ---
 
@@ -161,11 +227,23 @@ docker run --rm -p 8765:8765 \
   -e SUDOO_MCP_TRANSPORT=streamable-http \
   ghcr.io/interpt-co/sudoo:latest
 
-# Run the lightweight REST bridge (GET /healthz, POST /v1/analyze)
+# Run the lightweight REST bridge
 docker run --rm -p 8765:8765 \
   -e SUDOO_MCP_TRANSPORT=http-bridge \
   ghcr.io/interpt-co/sudoo:latest
 ```
+
+The REST bridge serves:
+
+| Endpoint | Purpose |
+| :--- | :--- |
+| `GET /healthz`, `GET /health` | Liveness and snapshot availability |
+| `GET /v1/profiles` | Tool profile definitions |
+| `POST /v1/analyze` | Upgrade and development analysis used by Sudoo Cloud |
+| `GET /v1/tools` | Names, descriptions and JSON input schemas of the read-only `odoo_*` tools |
+| `POST /v1/tool/{tool_name}` | Run one of those tools; the body is the arguments object (or `{"arguments": {...}}`). Returns `{"ok": true, "result": "..."}` |
+
+`/v1/tool` covers `odoo_search`, `odoo_model`, `odoo_method`, `odoo_view`, `odoo_frontend`, `odoo_security`, `odoo_artifacts`, `odoo_guide`, `odoo_diff` and `odoo_check_module`. The source-reading tools stay MCP-only.
 
 ---
 
@@ -176,7 +254,7 @@ git clone https://github.com/interpt-co/sudoo.git
 cd sudoo
 uv venv && source .venv/bin/activate
 uv pip install -e ".[dev]"
-pytest tests/test_v4_mcp.py tests/test_revival_upgrades.py
+pytest tests/test_v4_mcp.py tests/test_revival_upgrades.py tests/test_cloud_tools.py
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).

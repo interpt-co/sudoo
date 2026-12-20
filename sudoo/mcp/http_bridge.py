@@ -7,6 +7,12 @@ Exposes:
 - POST /v1/analyze   -> live SQLite v4 / YAML / playbook-backed upgrade & dev analysis
                         matching the exact JSON contract consumed by
                         cloud-api's ``SUDOO_MCP_URL`` integration.
+- GET  /v1/tools     -> definitions (name, description, JSON input schema) of the
+                        read-only v2 intelligence tools exposed over HTTP.
+- POST /v1/tool/{n}  -> run one of those tools with a JSON object of arguments
+                        (bare, or wrapped as ``{"arguments": {...}}``) and return
+                        ``{"ok": true, "result": "<markdown>"}``. Lets cloud-api's
+                        remote MCP server proxy the full odoo_* tool surface.
 """
 
 from __future__ import annotations
@@ -18,8 +24,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI
-from pydantic import BaseModel, Field
+from fastapi import Body, FastAPI
+from fastapi.responses import JSONResponse
+from mcp.server.fastmcp import FastMCP
+from pydantic import BaseModel, Field, ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from sudoo.intelligence.deep_diff import DeepDiffEngine
 from sudoo.intelligence.sqlite_store import SQLiteSnapshotStore
@@ -27,9 +36,24 @@ from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.knowledge.loader import KnowledgeLoader
 from sudoo.knowledge.playbooks import get_matching_gotchas, render_guide
 from sudoo.mcp.server import SUPPORTED_VERSIONS, TOOL_PROFILES
-from sudoo.mcp.v2_tools import V2_SUPPORTED_VERSIONS
+from sudoo.mcp.v2_tools import _V4_REG, V2_SUPPORTED_VERSIONS, V4Registry, register_v2_tools
 
 logger = logging.getLogger(__name__)
+
+# Read-only v2 tools that only touch the SQLite snapshots and bundled playbooks.
+# odoo_read_source / odoo_search_source read the host filesystem and stay MCP-only.
+BRIDGE_TOOL_NAMES: tuple[str, ...] = (
+    "odoo_search",
+    "odoo_model",
+    "odoo_method",
+    "odoo_view",
+    "odoo_frontend",
+    "odoo_security",
+    "odoo_artifacts",
+    "odoo_guide",
+    "odoo_diff",
+    "odoo_check_module",
+)
 
 
 class AnalyzeRequest(BaseModel):
@@ -208,6 +232,12 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
     kb = KnowledgeLoader()
     dbs: dict[str, V4SnapshotDB] = {}
 
+    # Private tool server: same v2 tool code as the MCP server, bound to the bridge's snapshot cache.
+    tool_registry = _V4_REG if cache_dir is None else V4Registry(cache_dir=resolved_cache)
+    tool_server = FastMCP("sudoo-http-bridge")
+    register_v2_tools(tool_server, registry=tool_registry)
+    bridge_tools = {name: tool_server._tool_manager.get_tool(name) for name in BRIDGE_TOOL_NAMES}
+
     def _get_v4(version: str) -> V4SnapshotDB | None:
         if version in dbs:
             return dbs[version]
@@ -243,6 +273,47 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
             "ok": True,
             "profiles": {name: sorted(tools) if tools is not None else "all" for name, tools in TOOL_PROFILES.items()},
         }
+
+    @app.get("/v1/tools")
+    def list_tools() -> dict[str, Any]:
+        return {
+            "ok": True,
+            "tools": [
+                {"name": name, "description": tool.description, "inputSchema": tool.parameters}
+                for name, tool in bridge_tools.items()
+                if tool is not None
+            ],
+        }
+
+    @app.post("/v1/tool/{tool_name}", response_model=None)
+    async def run_tool(tool_name: str, payload: dict[str, Any] = Body(default_factory=dict)) -> Any:
+        tool = bridge_tools.get(tool_name)
+        if tool is None:
+            return JSONResponse(
+                status_code=404,
+                content={"ok": False, "error": f"Unknown or non-bridged tool: {tool_name}", "tools": list(bridge_tools)},
+            )
+        args = payload.get("arguments") if set(payload) == {"arguments"} else payload
+        if not isinstance(args, dict):
+            return JSONResponse(status_code=422, content={"ok": False, "error": "arguments must be a JSON object"})
+        try:
+            validated = tool.fn_metadata.arg_model.model_validate(args)
+        except ValidationError as exc:
+            return JSONResponse(
+                status_code=422,
+                content={"ok": False, "error": "invalid_arguments", "detail": exc.errors(include_url=False)},
+            )
+        t0 = time.perf_counter()
+        try:
+            result = await run_in_threadpool(tool.fn, **validated.model_dump_one_level())
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Bridge tool %s failed", tool_name)
+            return JSONResponse(status_code=500, content={"ok": False, "error": str(exc)})
+        elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
+        text = result if isinstance(result, str) else str(result)
+        if text.startswith("Error"):
+            return {"ok": False, "tool": tool_name, "error": text, "elapsed_ms": elapsed_ms}
+        return {"ok": True, "tool": tool_name, "result": text, "elapsed_ms": elapsed_ms}
 
     @app.post("/v1/analyze")
     def analyze(body: AnalyzeRequest) -> dict[str, Any]:
@@ -421,11 +492,14 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
 
             for g in get_matching_gotchas(to_ver)[:4]:
                 if len(plan_items) < 10:
+                    topic = g.topics[0] if getattr(g, "topics", None) else "odoo"
+                    detail = getattr(g, "summary", "")
+                    fix = getattr(g, "right", "")
                     plan_items.append(
                         {
                             "severity": g.severity if g.severity in ("critical", "warning", "info") else "info",
-                            "title": f"[{to_ver} {g.topic}] {g.title}",
-                            "detail": f"{g.detail} Fix: {g.fix}",
+                            "title": f"[{to_ver} {topic}] {g.title}",
+                            "detail": f"{detail} Fix: {fix}".strip() if fix else detail,
                             "locations": list(g.models) if g.models else ["__manifest__.py"],
                         }
                     )

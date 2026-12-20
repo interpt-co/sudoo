@@ -30,11 +30,14 @@ V2_SUPPORTED_VERSIONS = ("16.0", "17.0", "18.0", "19.0", "20.0")
 class V4Registry:
     """Thread-safe pool of open read-only V4SnapshotDB handles (near-zero RAM)."""
 
-    def __init__(self) -> None:
+    def __init__(self, cache_dir: Path | None = None) -> None:
         self._lock = threading.Lock()
         self._dbs: dict[str, V4SnapshotDB] = {}
+        self._cache_dir = cache_dir
 
     def _resolve_cache_dir(self) -> Path:
+        if self._cache_dir is not None:
+            return self._cache_dir.expanduser()
         env_dir = os.environ.get("SUDOO_CACHE_DIR", "").strip()
         if env_dir:
             return Path(env_dir).expanduser()
@@ -125,8 +128,13 @@ V2_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
-def register_v2_tools(server: FastMCP) -> None:
-    """Register the 12 streamlined Sudoo MCP v2 tools on `server`."""
+def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> None:
+    """Register the 12 streamlined Sudoo MCP v2 tools on `server`.
+
+    ``registry`` defaults to the process-wide ``_V4_REG``; the HTTP bridge passes its own so
+    tools read snapshots from the bridge's cache directory.
+    """
+    reg = registry or _V4_REG
 
     @server.tool()
     def odoo_search(
@@ -146,7 +154,7 @@ def register_v2_tools(server: FastMCP) -> None:
             limit: Max results (default 15, max 40).
         """
         try:
-            db = _V4_REG.get_db(version)
+            db = reg.get_db(version)
             rows = db.search(query, kind=kind, module=module, limit=min(max(limit, 1), 40))
         except Exception as exc:
             return f"Error: {exc}"
@@ -158,7 +166,7 @@ def register_v2_tools(server: FastMCP) -> None:
             for r in rows:
                 loc = f" (`{r['file_path']}`)" if r.get("file_path") else ""
                 owner = f" on `{r['owner']}`" if r.get("owner") else ""
-                summary = f" — {r['summary']}" if r.get("summary") else ""
+                summary = f" - {r['summary']}" if r.get("summary") else ""
                 lines.append(f"- **[{r['kind']}]** `{r['symbol']}`{owner} [{r['source_module']}]{summary}{loc}")
 
         gotchas = get_matching_gotchas(db.version, query=query, limit=2)
@@ -184,7 +192,7 @@ def register_v2_tools(server: FastMCP) -> None:
             installed_modules: Optional list of installed modules to scope provenance.
         """
         try:
-            db = _V4_REG.get_db(version)
+            db = reg.get_db(version)
             inst = db.expand_installed_modules(installed_modules)
             info = db.get_model(model, installed=inst)
         except Exception as exc:
@@ -302,7 +310,7 @@ def register_v2_tools(server: FastMCP) -> None:
             installed_modules: Optional installed modules filter.
         """
         try:
-            db = _V4_REG.get_db(version)
+            db = reg.get_db(version)
             inst = db.expand_installed_modules(installed_modules)
             stack = db.get_method_stack(model, method, installed=inst)
         except Exception as exc:
@@ -317,7 +325,7 @@ def register_v2_tools(server: FastMCP) -> None:
             decs = json.loads(entry.get("decorators_json") or "[]")
             dec_str = " ".join(f"@{d}" for d in decs) if decs else "(no decorators)"
             super_tag = "calls super()" if entry["calls_super"] else "NO super()"
-            lines.append(f"## {idx}. `{entry['source_module']}`{mixin_tag} — `{entry['file_path']}:{entry['line_no']}`")
+            lines.append(f"## {idx}. `{entry['source_module']}`{mixin_tag} - `{entry['file_path']}:{entry['line_no']}`")
             lines.append(f"- Signature: `def {method}{entry['signature']}` | {dec_str} | {super_tag}")
             if include_source and entry.get("source"):
                 src = entry["source"]
@@ -349,7 +357,7 @@ def register_v2_tools(server: FastMCP) -> None:
             installed_modules: Optional installed modules filter.
         """
         try:
-            db = _V4_REG.get_db(version)
+            db = reg.get_db(version)
             inst = db.expand_installed_modules(installed_modules)
             resolved = db.resolve_view(target, view_type=view_type, installed=inst)
         except Exception as exc:
@@ -413,7 +421,7 @@ def register_v2_tools(server: FastMCP) -> None:
             limit: Max rows per section (default 15).
         """
         try:
-            db = _V4_REG.get_db(version)
+            db = reg.get_db(version)
             res = db.query_frontend(query, kind=kind, module=module, limit=min(max(limit, 1), 30))
         except Exception as exc:
             return f"Error: {exc}"
@@ -490,7 +498,7 @@ def register_v2_tools(server: FastMCP) -> None:
             installed_modules: Optional installed modules filter.
         """
         try:
-            db = _V4_REG.get_db(version)
+            db = reg.get_db(version)
             inst = db.expand_installed_modules(installed_modules)
             sec = db.query_security(target, installed=inst)
         except Exception as exc:
@@ -576,7 +584,7 @@ def register_v2_tools(server: FastMCP) -> None:
             limit: Max results (default 20).
         """
         try:
-            db = _V4_REG.get_db(version)
+            db = reg.get_db(version)
             cap = min(max(limit, 1), 40)
             lines = [f"# Odoo {db.version} Artifacts (kind={kind})", ""]
 
@@ -606,7 +614,7 @@ def register_v2_tools(server: FastMCP) -> None:
                 lines.append(f"## `odoo.upgrade.util` Functions ({len(funcs)})")
                 for f in funcs:
                     doc_first = (f["docstring"] or "").splitlines()[0][:120] if f["docstring"] else ""
-                    lines.append(f"- `util.{f['name']}{f['signature']}` [{f['submodule']}] — {doc_first}")
+                    lines.append(f"- `util.{f['name']}{f['signature']}` [{f['submodule']}] - {doc_first}")
             else:
                 arts = db.query_artifacts(kind=kind, model=model, module=module, query=query, limit=cap)
                 lines.append(f"## Records ({len(arts)})")
@@ -643,7 +651,7 @@ def register_v2_tools(server: FastMCP) -> None:
             context: Optional task description or model names to pull extra relevant gotchas.
         """
         try:
-            v = _V4_REG.normalize_version(version)
+            v = reg.normalize_version(version)
             return render_guide(topic, v, context=context)
         except Exception as exc:
             return f"Error: {exc}"
@@ -664,8 +672,8 @@ def register_v2_tools(server: FastMCP) -> None:
             kind: 'auto', 'model', or 'view'.
         """
         try:
-            db_from = _V4_REG.get_db(from_version)
-            db_to = _V4_REG.get_db(to_version)
+            db_from = reg.get_db(from_version)
+            db_to = reg.get_db(to_version)
         except Exception as exc:
             return f"Error: {exc}"
 
@@ -751,7 +759,7 @@ def register_v2_tools(server: FastMCP) -> None:
         if not p.is_dir():
             return f"Error: Directory not found: {p}"
         try:
-            db = _V4_REG.get_db(version)
+            db = reg.get_db(version)
             rep = check_custom_module(p, db, from_version=from_version)
         except Exception as exc:
             return f"Error checking module: {exc}"
@@ -793,7 +801,7 @@ def register_v2_tools(server: FastMCP) -> None:
             end_line: 1-based end line inclusive (max 200 lines per call).
         """
         try:
-            vdir = _V4_REG.get_version_source_dir(version)
+            vdir = reg.get_version_source_dir(version)
             target = (vdir / path.lstrip("/")).resolve()
             if not str(target).startswith(str(vdir.resolve())):
                 return "Error: Path escapes Odoo source root."
@@ -826,7 +834,7 @@ def register_v2_tools(server: FastMCP) -> None:
             limit: Max matching lines (default 25, max 60).
         """
         try:
-            vdir = _V4_REG.get_version_source_dir(version)
+            vdir = reg.get_version_source_dir(version)
             search_root = (vdir / scope.lstrip("/")).resolve() if scope else vdir
             if not str(search_root).startswith(str(vdir.resolve())) or not search_root.exists():
                 return f"Error: Invalid scope '{scope}'"

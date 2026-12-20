@@ -7,12 +7,12 @@
     "url": "https://github.com/interpt-co/sudoo",
     "source": "github"
   },
-  "version": "1.0.0",
+  "version": "1.1.0",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "sudoo",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "runtimeHint": "uvx",
       "packageArguments": [
         {
@@ -47,6 +47,18 @@
         {
           "name": "SUDOO_AUTO_DOWNLOAD",
           "description": "Automatically download Community v4 snapshots on first use (1 or 0, default 1).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "SUDOO_CLOUD_TOKEN",
+          "description": "Optional Sudoo Cloud agent token (from https://sudoo.io/integrations) for the sudoo_cloud_* tools. Not needed for the odoo_* tools.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "SUDOO_CLOUD_URL",
+          "description": "Optional Sudoo Cloud base URL (defaults to https://sudoo.io).",
           "isRequired": false,
           "isSecret": false
         }
