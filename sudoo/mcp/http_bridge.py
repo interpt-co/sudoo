@@ -113,16 +113,44 @@ def _detect_target_model(prompt: str, default: str = "sale.order") -> str:
     if explicit and explicit.group(1) not in ("odoo.py", "post.py"):
         cand = explicit.group(1)
         if cand.split(".")[0] in (
-            "sale", "purchase", "account", "stock", "res", "product", "project", "hr", "crm", "mrp", "mail", "ir", "pos", "website",
+            "sale",
+            "purchase",
+            "account",
+            "stock",
+            "res",
+            "product",
+            "project",
+            "hr",
+            "crm",
+            "mrp",
+            "mail",
+            "ir",
+            "pos",
+            "website",
         ):
             return cand
-    if any(k in p for k in ("sale", "bon de commande", "commande client", "pedido de venda", "encomenda", "auftrag", "verkauf", "zamówieni", "ordine di vendita")):
+    if any(
+        k in p
+        for k in (
+            "sale",
+            "bon de commande",
+            "commande client",
+            "pedido de venda",
+            "encomenda",
+            "auftrag",
+            "verkauf",
+            "zamówieni",
+            "ordine di vendita",
+        )
+    ):
         return "sale.order"
     if any(k in p for k in ("invoice", "facture", "fatura", "rechnung", "faktura", "fattura", "account")):
         return "account.move"
     if any(k in p for k in ("partner", "customer", "client", "cliente", "kunde", "klient", "contact")):
         return "res.partner"
-    if any(k in p for k in ("stock", "picking", "warehouse", "delivery", "livraison", "entrega", "lieferung", "magazyn")):
+    if any(
+        k in p for k in ("stock", "picking", "warehouse", "delivery", "livraison", "entrega", "lieferung", "magazyn")
+    ):
         return "stock.picking"
     if any(k in p for k in ("product", "produit", "produto", "produkt", "prodotto")):
         return "product.template"
@@ -134,7 +162,23 @@ def _detect_field_spec(prompt: str) -> tuple[str, str, str]:
     quoted = re.search(r"[«\"'„]([^»\"'”]{2,48})[»\"'”]", prompt)
     label = quoted.group(1).strip() if quoted else ""
     p = prompt.lower()
-    if any(k in p for k in ("jours", "days", "dias", "tage", "dni", "giorni", "integer", "count", "number", "délai", "lead time", "prazo")):
+    if any(
+        k in p
+        for k in (
+            "jours",
+            "days",
+            "dias",
+            "tage",
+            "dni",
+            "giorni",
+            "integer",
+            "count",
+            "number",
+            "délai",
+            "lead time",
+            "prazo",
+        )
+    ):
         ftype = "Integer"
         default_name = "x_delivery_lead_days"
         default_label = label or "Delivery Lead Time (Days)"
@@ -291,7 +335,11 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
         if tool is None:
             return JSONResponse(
                 status_code=404,
-                content={"ok": False, "error": f"Unknown or non-bridged tool: {tool_name}", "tools": list(bridge_tools)},
+                content={
+                    "ok": False,
+                    "error": f"Unknown or non-bridged tool: {tool_name}",
+                    "tools": list(bridge_tools),
+                },
             )
         args = payload.get("arguments") if set(payload) == {"arguments"} else payload
         if not isinstance(args, dict):
@@ -462,8 +510,12 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                     {
                         "severity": "critical",
                         "title": f"{r.model}.{r.old} -> {r.new}",
-                        "detail": (r.note or _rename_detail(r.old, r.new, r.model)) if lang == "en" else _rename_detail(r.old, r.new, r.model),
-                        "locations": [f"{module_name}/models/{r.model.replace('.', '_')}.py"] if has_modules else [f"{core_model_lbl} {r.model}"],
+                        "detail": (r.note or _rename_detail(r.old, r.new, r.model))
+                        if lang == "en"
+                        else _rename_detail(r.old, r.new, r.model),
+                        "locations": [f"{module_name}/models/{r.model.replace('.', '_')}.py"]
+                        if has_modules
+                        else [f"{core_model_lbl} {r.model}"],
                     }
                 )
             for rem in changes.field_removals:
@@ -471,8 +523,12 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                     {
                         "severity": "critical",
                         "title": f"{rem.model}.{rem.field} ({removed_lbl})",
-                        "detail": (rem.note or _removal_detail(rem.field, rem.model)) if lang == "en" else _removal_detail(rem.field, rem.model),
-                        "locations": [f"{module_name}/models/{rem.model.replace('.', '_')}.py"] if has_modules else [f"{core_model_lbl} {rem.model}"],
+                        "detail": (rem.note or _removal_detail(rem.field, rem.model))
+                        if lang == "en"
+                        else _removal_detail(rem.field, rem.model),
+                        "locations": [f"{module_name}/models/{rem.model.replace('.', '_')}.py"]
+                        if has_modules
+                        else [f"{core_model_lbl} {rem.model}"],
                     }
                 )
             for vc in changes.view_changes:
@@ -519,7 +575,9 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
 
             db_from = _get_v4(from_ver)
             db_to = _get_v4(to_ver)
-            probe_model = _detect_target_model(body.prompt, default="sale.order.line") if body.prompt else "sale.order.line"
+            probe_model = (
+                _detect_target_model(body.prompt, default="sale.order.line") if body.prompt else "sale.order.line"
+            )
             if db_from is not None and db_to is not None:
                 t_diff = time.perf_counter()
                 old_m = db_from.get_model(probe_model)
@@ -637,9 +695,33 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                     # 2. Fall back to specific field names mentioned in the prompt, skipping generic nouns
                     #    and skipping the new field being requested (e.g. "siret" when adding a field)
                     generic_words = {
-                        "the", "and", "for", "with", "use", "add", "set", "new", "day", "per",
-                        "name", "type", "date", "state", "active", "notes", "email", "phone",
-                        "color", "lang", "city", "street", "title", "ref", "code", "text", "user",
+                        "the",
+                        "and",
+                        "for",
+                        "with",
+                        "use",
+                        "add",
+                        "set",
+                        "new",
+                        "day",
+                        "per",
+                        "name",
+                        "type",
+                        "date",
+                        "state",
+                        "active",
+                        "notes",
+                        "email",
+                        "phone",
+                        "color",
+                        "lang",
+                        "city",
+                        "street",
+                        "title",
+                        "ref",
+                        "code",
+                        "text",
+                        "user",
                     }
                     clean_requested = field_name[2:] if field_name.startswith("x_") else field_name
                     for fname in fdict:
@@ -737,19 +819,27 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
             )
             view_content = (
                 "<odoo>\n"
-                f"    <record id=\"view_{model_stem}_form_{clean_field}\" model=\"ir.ui.view\">\n"
-                f"        <field name=\"name\">{target_model}.form.{clean_field}</field>\n"
-                f"        <field name=\"model\">{target_model}</field>\n"
-                f"        <field name=\"inherit_id\" ref=\"{parent_view_ref}\"/>\n"
-                "        <field name=\"arch\" type=\"xml\">\n"
-                f"            <xpath expr=\"//field[@name='{anchor_field}']\" position=\"after\">\n"
-                f"                <field name=\"{clean_field}\"/>\n"
+                f'    <record id="view_{model_stem}_form_{clean_field}" model="ir.ui.view">\n'
+                f'        <field name="name">{target_model}.form.{clean_field}</field>\n'
+                f'        <field name="model">{target_model}</field>\n'
+                f'        <field name="inherit_id" ref="{parent_view_ref}"/>\n'
+                '        <field name="arch" type="xml">\n'
+                f'            <xpath expr="//field[@name=\'{anchor_field}\']" position="after">\n'
+                f'                <field name="{clean_field}"/>\n'
                 "            </xpath>\n"
                 "        </field>\n"
                 "    </record>\n"
                 "</odoo>\n"
             )
-            test_val = "5" if field_type == "Integer" else "'option_b'" if field_type == "Selection" else "True" if field_type == "Boolean" else "'ref-001'"
+            test_val = (
+                "5"
+                if field_type == "Integer"
+                else "'option_b'"
+                if field_type == "Selection"
+                else "True"
+                if field_type == "Boolean"
+                else "'ref-001'"
+            )
             test_content = (
                 "from odoo.tests.common import TransactionCase\n\n\n"
                 f"class Test{''.join(p.title() for p in target_model.split('.'))}Extension(TransactionCase):\n"
@@ -765,10 +855,20 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                 _make_new_file_diff(f"{mod_pkg}/__manifest__.py", manifest_content, f"Odoo {to_ver} addon manifest"),
                 _make_new_file_diff(f"{mod_pkg}/__init__.py", init_content, "Module package init"),
                 _make_new_file_diff(f"{mod_pkg}/models/__init__.py", models_init_content, "Models package init"),
-                _make_new_file_diff(f"{mod_pkg}/models/{model_stem}.py", model_content, f"Odoo {to_ver} model extension for {target_model}"),
-                _make_new_file_diff(f"{mod_pkg}/views/{model_stem}_views.xml", view_content, f"Verified xpath anchor `{anchor_field}` in Odoo {to_ver}"),
+                _make_new_file_diff(
+                    f"{mod_pkg}/models/{model_stem}.py",
+                    model_content,
+                    f"Odoo {to_ver} model extension for {target_model}",
+                ),
+                _make_new_file_diff(
+                    f"{mod_pkg}/views/{model_stem}_views.xml",
+                    view_content,
+                    f"Verified xpath anchor `{anchor_field}` in Odoo {to_ver}",
+                ),
                 _make_new_file_diff(f"{mod_pkg}/tests/__init__.py", tests_init_content, "Tests package init"),
-                _make_new_file_diff(f"{mod_pkg}/tests/test_{model_stem}.py", test_content, f"TransactionCase test for {clean_field}"),
+                _make_new_file_diff(
+                    f"{mod_pkg}/tests/test_{model_stem}.py", test_content, f"TransactionCase test for {clean_field}"
+                ),
             ]
 
         total_ms = max(1, int((time.perf_counter() - t0) * 1000))

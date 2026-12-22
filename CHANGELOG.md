@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1 - 2026-12-22
+
+### Fixed
+- `sudoo_cloud_info` no longer says that plans include AI credits. Sudoo Cloud plans include no AI usage: bring your own key or connect your own AI assistant over MCP.
+
 ## 1.1.0 - 2026-12-20
 
 ### Added

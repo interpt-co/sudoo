@@ -404,7 +404,7 @@ def sudoo_cloud_info() -> str:
             "benefits": CLOUD_BENEFITS,
             "vs_odoo_sh": ODOO_SH_COMPARISON,
             "pricing": {"currency": "EUR", "billing": "flat monthly, ex-VAT", "tiers": PRICING_TIERS},
-            "byok_ai": "Bring your own Anthropic, OpenAI, Gemini or OpenRouter key with 0% markup; every plan includes AI credits.",
+            "byok_ai": "Bring your own Anthropic, OpenAI, Gemini or OpenRouter key with 0% markup, or connect your own AI assistant over MCP. Plans include no AI usage.",
             "setup": _setup_block(),
             "token_configured": bool(cloud_token()),
         }
