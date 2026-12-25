@@ -51,19 +51,29 @@ class ViewCollector:
             if node.tag == "record" and node.get("model") != "ir.ui.view":
                 continue
             values = read_view(node, module)
-            if "arch" in values:
-                values.update(file_path=file_path, line_no=node.sourceline or 0)
+            place = {"file_path": file_path, "line_no": node.sourceline or 0}
             xml_id = qualify_xml_id(bare_id, module)
             view = self._views.setdefault(
-                xml_id, {"xml_id": xml_id, "bare_id": bare_id, "source_module": module, "load_rank": load_rank}
+                xml_id,
+                {"xml_id": xml_id, "bare_id": bare_id, "source_module": module, "load_rank": load_rank, **place},
             )
             view.update(values)
+            if "arch" in values:
+                view.update(place)
 
     def rows(self) -> list[tuple[Any, ...]]:
-        defaults = {"model": "", "inherit_id": "", "priority": 16, "field_refs_json": "[]", "name": "", "active": 1}
+        defaults = {
+            "model": "",
+            "inherit_id": "",
+            "priority": 16,
+            "field_refs_json": "[]",
+            "name": "",
+            "active": 1,
+            "arch": "<data/>",  # a separate copy that is the same as the original has no XML of its own
+        }
         rows: list[tuple[Any, ...]] = []
         for view in self._views.values():
-            if "arch" not in view:
+            if "arch" not in view and not view["xml_id"].startswith(f"{view['source_module']}."):
                 continue  # a change to a record of a module that is not part of this source tree
             row = {**defaults, **view, "view_type": self._type_of(view), "seq": len(rows)}
             if not row["inherit_id"]:

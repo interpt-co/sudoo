@@ -62,6 +62,47 @@ def test_a_separate_copy_does_not_change_the_original(source: Source):
     assert "`project.simple_more` is a change to this screen" in changed
 
 
+def test_a_copy_without_changes_of_its_own_is_a_screen_too(source: Source):
+    parent = '<field name="inherit_id" ref="sale.order_form"/><field name="mode">primary</field>'
+    source.module(
+        "export",
+        ["sale"],
+        {
+            "views/v.xml": f'<record id="copy" model="ir.ui.view"><field name="model">order.export</field>{parent}</record>'
+            + view("copy_more", after("partner", "bank"), "copy", model="order.export")
+            # A record of a module that is not in this source tree is not a view of its own.
+            + '<record id="elsewhere.form" model="ir.ui.view"><field name="active" eval="False"/></record>'
+        },
+    )
+    db = source.build()
+    copy = db.resolve_view("order.export")
+    assert copy["xml_id"] == "export.copy"
+    assert fields_of(copy) == ["partner", "bank", "date"]
+    assert copy["unreadable"] == [] and copy["refused"] == []
+    assert copy["file_path"].endswith("export/views/v.xml")
+    assert db.get_view_row("elsewhere.form") is None
+    assert "**Not included" not in source.ask("odoo_view", target="export.copy_more", version="19.0")
+
+
+def test_a_file_that_the_manifest_does_not_list_is_not_loaded(source: Source):
+    source.module("stock", ["sale"], {"views/v.xml": view("form_stock", after("date", "delivery"), "sale.order_form")})
+    leftover = source.root / "tree" / "odoo" / "addons" / "stock" / "views" / "old.xml"
+    leftover.write_text(f"<odoo>{view('old', after('date', 'never'), 'sale.order_form')}</odoo>")
+    db = source.build()
+    assert fields_of(db.resolve_view("sale.order_form")) == ["partner", "date", "delivery"]
+    assert db.get_view_row("stock.old") is None
+
+
+def test_expressions_look_as_in_the_version_that_is_asked_for(source: Source):
+    base = view("partner_form", """<form><field name="abn" invisible="country != 'AU'"/></form>""", model="partner")
+    change = """<field name="abn" position="attributes">
+        <attribute name="invisible" add="country != 'NZ'" separator=" and "/></field>"""
+    source.module("l10n", ["base"], {"views/v.xml": base + view("more", change, "partner_form", model="partner")})
+    arch = {version: source.build(version).resolve_view("partner")["arch"] for version in ("17.0", "19.0")}
+    assert "invisible=\"country != 'AU' and country != 'NZ'\"" in arch["17.0"]
+    assert "invisible=\"(country != 'AU') and (country != 'NZ')\"" in arch["19.0"]
+
+
 def test_views_that_are_switched_off_are_not_applied(source: Source):
     off = '<field name="active" eval="False"/>'
     source.module(

@@ -2,7 +2,7 @@
 
 Indexes EVERY Odoo layer with per-module provenance and topological load order:
 - Python models (models/, wizard/, report/), fields, methods, constraints (models.Constraint & _sql_constraints)
-- XML views (<record model="ir.ui.view"> AND <template>) across views/, data/, report/, wizard/
+- XML views (<record model="ir.ui.view"> AND <template>) in the files that the manifest lists
 - OWL/JS components, registries, services, patches, static QWeb templates, manifest assets bundles
 - Security: ir.model.access.csv, ir.rule, res.groups, res.groups.privilege
 - Controllers/HTTP routes (including route type http/json/jsonrpc, auth, methods, csrf)
@@ -92,7 +92,6 @@ def _parse_manifest_full(addon_dir: Path) -> dict[str, Any] | None:
         "summary": str(raw.get("summary") or "")[:300],
         "depends": [str(x) for x in (raw.get("depends") or []) if isinstance(x, str)],
         "data": [str(x) for x in (raw.get("data") or []) if isinstance(x, str)],
-        "demo": [str(x) for x in (raw.get("demo") or []) if isinstance(x, str)],
         "assets": raw.get("assets") if isinstance(raw.get("assets"), dict) else {},
         "auto_install": 1 if raw.get("auto_install") else 0,
     }
@@ -401,14 +400,8 @@ def _parse_addon_routes(addon_dir: Path, rel_addon_root: str, module_name: str) 
 
 
 def _xml_files(addon_dir: Path, manifest: dict[str, Any]) -> list[Path]:
-    """The XML files of a module in the order in which Odoo loads them, without its demo data."""
-    listed = [addon_dir / name for name in manifest["data"] if name.endswith(".xml")]
-    others: list[Path] = []
-    for sub in ("views", "view", "data", "security", "report", "reports", "wizard", "wizards"):
-        others.extend(sorted((addon_dir / sub).glob("**/*.xml")))
-    others.extend(sorted(addon_dir.glob("*.xml")))
-    demo = {addon_dir / name for name in manifest["demo"]}
-    return [path for path in dict.fromkeys(listed + others) if path not in demo or path in listed]
+    """The XML files that Odoo loads when it installs a module, in this order. It does not look at any other file."""
+    return [addon_dir / name for name in dict.fromkeys(manifest["data"]) if name.endswith(".xml")]
 
 
 def _parse_addon_xml_and_security(

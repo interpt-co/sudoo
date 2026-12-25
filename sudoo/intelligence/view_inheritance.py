@@ -22,6 +22,8 @@ from lxml import etree
 
 # Attributes that hold a Python expression: `add` and `remove` join them with "and" or "or".
 _EXPRESSION_ATTRIBUTES = frozenset({"readonly", "required", "invisible", "column_invisible", "t-if", "t-elif"})
+# These versions treat an expression like any other list of values, so they write no parentheses.
+_VERSIONS_WITHOUT_EXPRESSIONS = ("16.0", "17.0")
 
 # %(module.xml_id)d stands for the id of another record. Without a module it means the module of the view.
 _SHORT_REFERENCE = re.compile(r"(?<!%)%\((\w+)\)([ds])")
@@ -145,8 +147,8 @@ def find_target(root: etree._Element, change: etree._Element) -> etree._Element 
     return None
 
 
-def apply_changes(root: etree._Element, changes: etree._Element) -> tuple[etree._Element, list[str]]:
-    """Apply all changes of one view to a screen.
+def apply_changes(root: etree._Element, changes: etree._Element, version: str = "") -> tuple[etree._Element, list[str]]:
+    """Apply all changes of one view to a screen, as the given Odoo version does it (without one: the newest).
 
     Returns the root of the changed screen (a change can replace it) and one message for every change
     that Odoo would refuse. Those are left out and the others still apply.
@@ -161,20 +163,22 @@ def apply_changes(root: etree._Element, changes: etree._Element) -> tuple[etree.
             pending.extend(change)
             continue
         label = describe_change(change)
+        # An element to move can turn out to be missing halfway, so such a change works on a copy of the screen.
+        moves = change.find("*[@position='move']") is not None
         try:
-            root = _apply_change(root, change)
+            root = _apply_change(copy.deepcopy(root) if moves else root, change, version)
         except ViewChangeError as exc:
             problems.append(f"{label}: {exc}")
     return root, problems
 
 
-def _apply_change(root: etree._Element, change: etree._Element) -> etree._Element:
+def _apply_change(root: etree._Element, change: etree._Element, version: str) -> etree._Element:
     target = find_target(root, change)
     if target is None:
         raise ViewChangeError("the screen has no such element")
     position = change.get("position") or "inside"
     if position == "attributes":
-        _change_attributes(target, change)
+        _change_attributes(target, change, version)
     elif position == "inside":
         _insert_at_end(root, target, change)
     elif position == "replace" and change.get("mode") == "inner":
@@ -210,24 +214,18 @@ def _insert_beside(root: etree._Element, target: etree._Element, content: etree.
 def _insert_before(root: etree._Element, marker: etree._Element, content: etree._Element) -> None:
     """Put the text and the elements of ``content`` right before ``marker``."""
     _add_text_before(marker, content.text)
-    missing: list[str] = []
     for child in list(content):
-        tail = child.tail
-        node: etree._Element | None = child
+        node, tail = child, child.tail
         if child.get("position") == "move":
-            node = find_target(root, child)
-            if node is None or node.getparent() is None or node in marker.iterancestors():
-                missing.append(describe_change(child))
-                node = None
-            elif node is not marker:
+            found = find_target(root, child)
+            if found is None or found.getparent() is None or found in marker.iterancestors():
+                raise ViewChangeError(f"the screen has no element to move for {describe_change(child)}")
+            node = found
+            if node is not marker:
                 _take_out(node)
-        if node is None:
-            _add_text_before(marker, tail)
-        elif node is not marker:
+        if node is not marker:
             node.tail = tail
             marker.addprevious(node)
-    if missing:
-        raise ViewChangeError(f"the screen has no element to move for {', '.join(missing)}")
 
 
 def _replace(root: etree._Element, target: etree._Element, content: etree._Element) -> etree._Element:
@@ -282,16 +280,20 @@ def _take_out(node: etree._Element) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _change_attributes(target: etree._Element, change: etree._Element) -> None:
-    for item in change.iter("attribute"):
-        name = item.get("name")
-        if not name:
-            raise ViewChangeError("an <attribute> without a name")
+def _change_attributes(target: etree._Element, change: etree._Element, version: str) -> None:
+    items = list(change.iter("attribute"))
+    if not all(item.get("name") for item in items):
+        raise ViewChangeError("an <attribute> without a name")
+    for item in items:
+        name = item.get("name") or ""
         add, remove = item.get("add") or "", item.get("remove") or ""
         separator = item.get("separator") or ","
+        is_expression = version not in _VERSIONS_WITHOUT_EXPRESSIONS and (
+            name in _EXPRESSION_ATTRIBUTES or name.startswith("decoration-")
+        )
         if not add and not remove:
             value = item.text or ""
-        elif (name in _EXPRESSION_ATTRIBUTES or name.startswith("decoration-")) and separator.strip() in ("and", "or"):
+        elif is_expression and separator.strip() in ("and", "or"):
             value = _edit_expression(target.get(name) or "", add, remove, separator.strip())
         else:
             value = _edit_list(target.get(name) or "", add, remove, separator)
@@ -353,11 +355,13 @@ class CombinedView:
 def combine_views(
     lineage: Iterable[dict[str, Any]],
     changes_of: Callable[[dict[str, Any]], Iterable[dict[str, Any]]],
+    version: str = "",
 ) -> CombinedView:
     """Build a screen from its lineage: the original view first, then every separate copy down to the screen.
 
     ``changes_of`` returns the views that inherit directly from a view, in the order Odoo loads them.
     Each view is followed by the changes made to it, before the next change of the same parent.
+    ``version`` is the Odoo version of the views, for the few rules that differ between versions.
     """
     result = CombinedView()
     lineage = list(lineage)
@@ -368,7 +372,7 @@ def combine_views(
         pending = [screen]
         while pending:
             view = pending.pop()
-            _apply_view(result, view)
+            _apply_view(result, view, version)
             changes = []
             for child in changes_of(view):
                 if child["xml_id"] in seen or (
@@ -386,7 +390,7 @@ def combine_views(
     return result
 
 
-def _apply_view(result: CombinedView, view: dict[str, Any]) -> None:
+def _apply_view(result: CombinedView, view: dict[str, Any], version: str) -> None:
     result.applied.append(view)
     arch = parse_arch(view["arch"], view["xml_id"])
     if arch is None:
@@ -394,5 +398,5 @@ def _apply_view(result: CombinedView, view: dict[str, Any]) -> None:
     elif len(result.applied) == 1:
         result.root = arch
     elif result.root is not None:
-        result.root, problems = apply_changes(result.root, arch)
+        result.root, problems = apply_changes(result.root, arch, version)
         result.refused.extend((view, problem) for problem in problems)

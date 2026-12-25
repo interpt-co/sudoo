@@ -131,10 +131,33 @@ def test_python_expressions(old: str, attribute: str, new: str | None):
     assert root.get("invisible") == new
 
 
+def test_older_versions_join_expressions_without_parentheses():
+    change = '<field name="f" position="attributes"><attribute name="invisible" add="b" remove="x" separator=" or "/></field>'
+    for version, expected in (("16.0", "a or b"), ("17.0", "a or b"), ("18.0", "(a) or (b)"), ("20.0", "(a) or (b)")):
+        root, problems = apply_changes(
+            etree.Element("field", name="f", invisible="x or a"), parse_arch(change), version
+        )
+        assert problems == []
+        assert root.get("invisible") == expected
+
+
+@pytest.mark.parametrize("position", ["inside", "before", "after", "replace", "replace' mode='inner"])
+def test_a_change_that_moves_a_missing_element_leaves_the_screen_as_it_was(position: str):
+    root = parse_arch("<form><group><field name='a'/></group><field name='b'/></form>")
+    before = format_arch(root)
+    moves = "<field name='x'/><field name='b' position='move'/><field name='missing' position='move'/>"
+    change = f"<xpath expr='//group' position='{position}'>{moves}</xpath>"
+    root, problems = apply_changes(root, parse_arch(change))
+    assert len(problems) == 1
+    assert '<field name="missing" position="move">' in problems[0]
+    assert format_arch(root) == before
+
+
 @pytest.mark.parametrize(
     "change",
     [
         "<field name='missing' position='after'><field name='x'/></field>",
+        "<field name='a' position='attributes'><attribute name='name'>x</attribute><attribute>y</attribute></field>",
         "<xpath expr='//field[' position='after'><field name='x'/></xpath>",
         "<field name='a' position='somewhere'/>",
         "<form position='after'><field name='x'/></form>",

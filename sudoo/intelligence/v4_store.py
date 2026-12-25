@@ -609,7 +609,7 @@ class V4SnapshotDB:
             changes = self.get_view_changes(parent["xml_id"])
             return [c for c in changes if installed is None or c["source_module"] in installed]
 
-        result = combine_views(lineage, changes_of)
+        result = combine_views(lineage, changes_of, self.version)
         return {
             "xml_id": screen["xml_id"],
             "requested": view["xml_id"],

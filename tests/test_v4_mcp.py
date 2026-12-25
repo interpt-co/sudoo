@@ -51,7 +51,9 @@ def _make_mini_odoo_tree(root: Path, version: str = "19.0") -> Path:
 
     # Core base module
     base = vroot / "odoo" / "odoo" / "addons" / "base"
-    (base / "__manifest__.py").write_text('{"name": "Base", "version": "19.0.1.0", "depends": []}', encoding="utf-8")
+    (base / "__manifest__.py").write_text(
+        '{"name": "Base", "version": "19.0.1.0", "depends": [], "data": ["security/base_groups.xml"]}', encoding="utf-8"
+    )
     (base / "security").mkdir(parents=True, exist_ok=True)
     (base / "security" / "base_groups.xml").write_text(
         """<odoo>
@@ -76,7 +78,9 @@ def _make_mini_odoo_tree(root: Path, version: str = "19.0") -> Path:
     (sale / "static" / "src" / "components").mkdir(parents=True, exist_ok=True)
 
     (sale / "__manifest__.py").write_text(
-        '{"name": "Sales", "version": "19.0.1.0", "depends": ["base"], "assets": {"web.assets_backend": ["sale/static/src/**/*"]}}',
+        '{"name": "Sales", "version": "19.0.1.0", "depends": ["base"], '
+        '"data": ["security/ir.model.access.csv", "security/sale_rules.xml", "views/sale_views.xml"], '
+        '"assets": {"web.assets_backend": ["sale/static/src/**/*"]}}',
         encoding="utf-8",
     )
     (sale / "models" / "sale_order.py").write_text(
@@ -177,7 +181,8 @@ patch(FormController.prototype, { setup() { super.setup(); } });
     (sale_stock / "models").mkdir(parents=True, exist_ok=True)
     (sale_stock / "views").mkdir(parents=True, exist_ok=True)
     (sale_stock / "__manifest__.py").write_text(
-        '{"name": "Sales Stock", "version": "19.0.1.0", "depends": ["sale"]}', encoding="utf-8"
+        '{"name": "Sales Stock", "version": "19.0.1.0", "depends": ["sale"], "data": ["views/sale_stock_views.xml"]}',
+        encoding="utf-8",
     )
     (sale_stock / "models" / "sale_order.py").write_text(
         """from odoo import fields, models

@@ -17,7 +17,8 @@ if TYPE_CHECKING:
 class ViewResolver:
     """Resolve view inheritance chains to produce final computed views."""
 
-    def __init__(self, views: list[ViewDef]) -> None:
+    def __init__(self, views: list[ViewDef], version: str = "") -> None:
+        self._version = version
         self._views_by_id: dict[str, ViewDef] = {}
         self._children: dict[str, list[ViewDef]] = {}  # parent_id -> [child views]
         self._bare_to_full: dict[str, str] = {}  # bare id -> full prefixed id
@@ -73,7 +74,10 @@ class ViewResolver:
             mode = "extension" if item.inherit_id else "primary"
             return {"xml_id": item.xml_id, "arch": item.arch, "model": item.model, "mode": mode, "active": True}
 
-        return combine_views([as_row(view)], lambda row: [as_row(child) for child in self.get_children(row["xml_id"])])
+        def changes_of(row: dict[str, Any]) -> list[dict[str, Any]]:
+            return [as_row(child) for child in self.get_children(row["xml_id"])]
+
+        return combine_views([as_row(view)], changes_of, self._version)
 
     def resolve(self, xml_id: str) -> str:
         """Resolve a view to its final arch by applying all inherit views.
