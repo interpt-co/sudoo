@@ -388,6 +388,8 @@ def _parse_field_call(field_name: str, call: ast.Call) -> FieldDef | None:
             attrs[kw.arg] = kw.value.value if isinstance(kw.value, ast.Constant) else kw.value.s
         elif kw.arg and isinstance(kw.value, (ast.NameConstant if hasattr(ast, "NameConstant") else ast.Constant)):
             attrs[kw.arg] = kw.value.value
+        elif kw.arg in ("compute", "inverse", "domain"):
+            attrs[kw.arg] = ast.unparse(kw.value)  # not a text but code: `domain=[("type", "=", "bank")]`
 
     # First positional arg: comodel_name for relational fields, string label for others
     comodel_name = attrs.get("comodel_name", "")
@@ -398,12 +400,19 @@ def _parse_field_call(field_name: str, call: ast.Call) -> FieldDef | None:
         first_arg = call.args[0].value if isinstance(call.args[0], ast.Constant) else call.args[0].s
         if field_type in relational_types:
             comodel_name = comodel_name or first_arg
-        else:
+        elif field_type != "Selection":
             string = first_arg
+    if field_type == "One2many" and len(call.args) > 1 and isinstance(call.args[1], ast.Constant):
+        attrs.setdefault("inverse_name", call.args[1].value)
 
     # Extract selection keys for Selection fields
     if field_type == "Selection":
-        selection_keys = _extract_selection_keys(call)
+        given = {kw.arg: kw.value for kw in call.keywords}
+        base, added = call.args[0] if call.args else given.get("selection"), given.get("selection_add")
+        if base is not None:
+            attrs["selection"] = _read_selection(base)
+            selection_keys = attrs["selection"] if isinstance(attrs["selection"], list) else []
+        attrs["selection_add"] = [] if added is None else _read_selection(added)
 
     # Extract store value
     store = None
@@ -427,34 +436,16 @@ def _parse_field_call(field_name: str, call: ast.Call) -> FieldDef | None:
     )
 
 
-def _extract_selection_keys(call: ast.Call) -> list[str]:
-    """Extract selection option keys from fields.Selection([('key', 'label'), ...])."""
-    keys: list[str] = []
-    # Check first positional arg for a list of tuples
-    if not call.args:
-        # Check keyword arg 'selection'
-        for kw in call.keywords:
-            if kw.arg == "selection" and isinstance(kw.value, ast.List):
-                return _extract_keys_from_list(kw.value)
-        return keys
-
-    first_arg = call.args[0]
-    if isinstance(first_arg, ast.List):
-        return _extract_keys_from_list(first_arg)
-    return keys
-
-
-def _extract_keys_from_list(list_node: ast.List) -> list[str]:
-    """Extract string keys from a list of tuples."""
-    keys: list[str] = []
-    for elt in list_node.elts:
-        if isinstance(elt, ast.Tuple) and elt.elts:
-            first = elt.elts[0]
-            if isinstance(first, (ast.Constant, ast.Str)):
-                val = first.value if isinstance(first, ast.Constant) else first.s
-                if isinstance(val, str):
-                    keys.append(val)
-    return keys
+def _read_selection(node: ast.expr) -> list[str] | str:
+    """The values of a selection when every one of them is written there, else the code that sets them."""
+    if isinstance(node, (ast.List, ast.Tuple)):
+        values = [option.elts[0] for option in node.elts if isinstance(option, (ast.Tuple, ast.List)) and option.elts]
+        keys = [v.value for v in values if isinstance(v, ast.Constant) and isinstance(v.value, str)]
+        if len(keys) == len(node.elts):
+            return keys
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value  # the name of a method
+    return " ".join(ast.unparse(node).split())[:100]
 
 
 def _parse_inherits_dict(node: ast.Dict) -> dict[str, str]:

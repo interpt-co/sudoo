@@ -279,7 +279,7 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
     # Private tool server: same v2 tool code as the MCP server, bound to the bridge's snapshot cache.
     tool_registry = _V4_REG if cache_dir is None else V4Registry(cache_dir=resolved_cache)
     tool_server = FastMCP("sudoo-http-bridge")
-    register_v2_tools(tool_server, registry=tool_registry)
+    register_v2_tools(tool_server, registry=tool_registry, reads_source=False)
     bridge_tools = {name: tool_server._tool_manager.get_tool(name) for name in BRIDGE_TOOL_NAMES}
 
     def _get_v4(version: str) -> V4SnapshotDB | None:

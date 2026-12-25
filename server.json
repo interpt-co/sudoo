@@ -17,15 +17,7 @@
       "packageArguments": [
         {
           "type": "positional",
-          "value": "--from"
-        },
-        {
-          "type": "positional",
-          "value": "sudoo"
-        },
-        {
-          "type": "positional",
-          "value": "sudoo-mcp"
+          "value": "mcp"
         }
       ],
       "transport": {
