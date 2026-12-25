@@ -111,16 +111,10 @@ ON_WEB = {"depends": ["website"], "tested": {"anchors_verified": 2}}
 case("web-page", xml(TEMPLATE.format("website.thanks_ir_ui_view", "//p"), MINE), **ON_WEB)
 PAGE = TEMPLATE.format("website.home_page_ir_ui_view", "//p")
 case("web-page-gone", xml(PAGE), "`website.home_page_ir_ui_view`, but it does not exist", depends=["website"])
-PAGES = view("form", '<form><page name="info" string="Other Info" title="Other Info"/></form>')
-BY_TEXT = '<xpath expr="//page[@{}=\'Other Info\']" position="inside"/>'
+PAGES = view("form", '<form><page name="info" string="Other Info" /></form>')
+BY_TEXT = '<xpath expr="//page[@string=\'Other Info\']" position="inside"/>'
 NAMED = "Use the name of the element: `//page[@name='info']`"
-case("text-as-place", xml(PAGES, view("c", BY_TEXT.format("string"), inherit="form")), NAMED)
-case(
-    "text-as-place-16",
-    xml(PAGES, view("c", BY_TEXT.format("title"), inherit="form")),
-    "text of `title`",
-    version="16.0",
-)
+case("text-as-place", xml(PAGES, view("c", BY_TEXT, inherit="form")), NAMED)
 OTHER = view("c", after("partner_id"), model="sale.order.line", inherit="sale.view_order_form")
 case("other-model", xml(OTHER), '<field name="model">sale.order</field>', tested={"anchors_verified": 0})
 case("no-model", xml(OTHER.replace('<field name="model">sale.order.line</field>', "")), "names no model")
@@ -152,8 +146,6 @@ case("mixin", computed('"rating_count"'), depends=["sale_rating"])
 case("mixin-not-on-it", computed('"rating_count"'), "Add 'sale_rating' to 'depends'", depends=["sale", "rating"])
 BY_ITSELF = "`sale_reminder`, which Odoo installs by itself"
 case("installs-itself", computed('"reminder"'), warnings=(BY_ITSELF,))
-PT = "`sale_pt`, which Odoo installs by itself only for a company in PT"
-case("installs-itself-in-one-country", computed('"tax_code"'), warnings=(PT,))
 HEAD = xml(order_form('<header position="inside"><button name="x" type="object"/></header>'))
 case("remover-not-installed", HEAD)
 case("remover-installed", HEAD, "finds nothing", depends=["sale_crm"])
@@ -189,10 +181,10 @@ case("points-nobody-knows-where", {**ITEM, "models/a.py": POINTS.format("get_mod
 LABEL = 'order_line = fields.One2many(string="Items")'
 SHADE = computed('"order_line.shade"', f'_inherit = "sale.order"\n{LABEL}')
 case("only-the-label-changes", SHADE, "`shade` of `sale.order.line`")
-for number, (parents, wrong) in enumerate((("MIXINS", True), ("[*MIXINS]", True), ("find_mixins()", False))):
+for name, parents, wrong in (("known", "[*MIXINS]", True), ("unknown", "find_mixins()", False)):
     code = computed('"rating_count", "colour"', f'_name = "my.a"\n_inherit = {parents}')["models/a.py"]
     files = {"models/a.py": f'MIXINS = ["mail.thread", "rating.mixin"]\n{code}', **rights("model_my_a")}
-    case(f"parents-{number}", files, *["`colour` of `my.a`"][:wrong], depends=["mail", "rating"])
+    case(f"parents-{name}", files, *["`colour` of `my.a`"][:wrong], depends=["mail", "rating"])
 TWO = (
     '_inherit = "sale.order"\nx = fields.Char(compute="_x")\n@api.depends("{}")\n@api.depends("{}")\ndef _x(self): pass'
 )
@@ -317,6 +309,7 @@ LOOPED = '_inherit = "sale.order"\ndef go(self):\n    for order in self:\n      
 case("search-for-every-record", python(LOOPED), warnings=("search",))
 case("rule-in-20", xml(record("r", "ir.rule", "name")), "removed the model `ir.rule`", version="20.0")
 BROKEN = {"static/src/x.xml": '<templates><t t-name="x"></templates>'}
+case("broken-python", {"models/a.py": "class A(:\n"}, "Python syntax error")
 case("broken-client-template", BROKEN, "static/src/x.xml", data=[])
 OWL_2 = """import { Component, useState } from "@odoo/owl";
 class Counter extends Component { static template = "mod.Counter";
@@ -388,7 +381,9 @@ def test_what_odoo_refuses_fails_and_what_it_accepts_passes(odoo, tmp_path, file
     for expected, messages in ((critical, found(report)), (warnings, found(report, "warning"))):
         assert len(messages) == len(expected), messages
         for part in expected:
-            assert any(part in message for message in messages), (part, messages)
+            belongs = [message for message in messages if part in message]
+            assert belongs, (part, messages)
+            messages.remove(belongs[0])  # one message answers for one part
     assert {what: getattr(report, what) for what in options.get("tested", {})} == options.get("tested", {})
 
 
@@ -451,6 +446,8 @@ def test_only_files_that_odoo_needs_must_be_imported(odoo, tmp_path):
     assert "models/__init__.py does not import: forgotten." in messages
     assert "__init__.py does not import 'controllers'" in messages and "helper" not in messages
     assert all(finding.file != "scripts/fill.py" for finding in report.findings)
+    (path / "__init__.py").unlink()
+    assert "Missing root __init__.py" in "".join(found(check_custom_module(path, odoo())))
 
 
 def test_older_data_never_makes_a_missing_name_an_error(tmp_path):

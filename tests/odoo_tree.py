@@ -80,6 +80,7 @@ def make_snapshot(
     addons = root / "odoo" / "addons"
     list_tag = "list" if float(version) >= 18 else "tree"
     tax = "tax_ids" if float(version) >= 19 else "tax_id"
+    unique = '_name_uniq = models.Constraint("unique(name)", "Twice")' if float(version) >= 19 else ""
     _write_base(root)
     schemas = {"common.rng": _COMMON_RNG, "search_view.rng": _SEARCH_RNG}
     schemas[f"{list_tag}_view.rng"] = _LIST_RNG.replace("LIST", list_tag)
@@ -121,6 +122,7 @@ def make_snapshot(
                 name = fields.Char()
                 partner_id = fields.Many2one("res.partner")
                 order_line = fields.One2many("sale.order.line", "order_id")
+                {unique}
                 def action_confirm(self):
                     return True
             class SaleOrderLine(models.Model):
@@ -304,33 +306,6 @@ def make_snapshot(
     write_module(addons, "sms")
     write_module(
         addons,
-        "sale_pt",
-        {
-            "models/sale.py": """
-            from odoo import fields, models
-            class SaleOrder(models.Model):
-                _inherit = "sale.order"
-                tax_code = fields.Char()
-            """
-        },
-        depends=["sale", "vat"],
-        auto_install=["sale"],
-        countries=["pt"],
-    )
-    write_module(
-        addons,
-        "vat",
-        {
-            "models/partner.py": """
-            from odoo import fields, models
-            class Partner(models.Model):
-                _inherit = "res.partner"
-                vat_checked = fields.Boolean()
-            """
-        },
-    )
-    write_module(
-        addons,
         "sale_plan",
         {
             "__init__.py": "from .model import plan",
@@ -386,6 +361,7 @@ def make_revision_1(path: Path) -> None:
 def _write_base(root: Path) -> None:
     version = float(root.name)
     group_field = "group_ids" if version >= 19 else "groups_id"
+    roles = '<record id="roles" model="res.groups.privilege"><field name="name">Roles</field></record>'
     # A model that later versions do not have.
     old_model = 'class Old(models.Model):\n                _name = "ir.old"' if version < 19 else ""
     write_module(
@@ -441,7 +417,8 @@ def _write_base(root: Path) -> None:
             {old_model}
             """,
             "security/groups.xml": odoo_file(
-                '<record id="group_user" model="res.groups"><field name="name">User</field></record>'
+                '<record id="group_user" model="res.groups"><field name="name">User</field></record>',
+                roles if version >= 19 else "",
             ),
         },
         depends=[],

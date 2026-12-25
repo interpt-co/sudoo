@@ -18,7 +18,7 @@ QUESTIONS = [
     (
         "odoo_model",
         {"model": "sale.order"},
-        ["- `opportunity_id`: **Many2one** (-> crm.lead) [sale_crm]", "message_ids"],
+        ["- `opportunity_id`: **Many2one** (-> crm.lead) [sale_crm]", "message_ids", "`_name_uniq`", "unique(name)"],
     ),
     ("odoo_model", {"model": "sale.order", "filter_text": "partner"}, ["`partner_id`: **Many2one** (-> res.partner)"]),
     ("odoo_method", {"model": "sale.order", "method": "action_confirm"}, ["sale -> sale_crm. The last one is called"]),
@@ -29,6 +29,7 @@ QUESTIONS = [
         ["`BadgePill`", "value", "category('fields').add('badge_pill'", "badge.xml:"],
     ),
     ("odoo_security", {"target": "sale_doc.document.type"}, ["group=`base.group_user` perms=`R`"]),
+    ("odoo_security", {"target": "base.roles"}, ["(`res.groups.privilege`, 1)", "`base.roles`: **Roles**"]),
     (
         "odoo_artifacts",
         {"kind": "route", "query": "ping"},

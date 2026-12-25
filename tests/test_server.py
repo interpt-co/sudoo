@@ -63,6 +63,7 @@ def served(monkeypatch):
     monkeypatch.setattr(sudoo_server, "mcp", server)
     monkeypatch.setattr(server, "run", lambda: None)
     monkeypatch.setattr(sudoo_server, "rag_is_installed", lambda: False)
+    monkeypatch.setattr(sudoo_server._V4_REG, "renew_old_data", lambda: None)
     monkeypatch.setattr(sudoo_server, "serve", lambda app, host, port, password: calls.append((host, port, password)))
     return calls
 
@@ -108,12 +109,14 @@ def test_it_listens_on_this_computer_only_and_not_without_a_password(served, mon
         with pytest.raises(SystemExit):
             sudoo_server.main(["--transport", transport])
     assert served == [] and "Set SUDOO_MCP_PASSWORD" in capsys.readouterr().err
-    # The bridge has only the lookups in public Odoo data. In Sudoo Cloud nothing else can reach it.
+    # The bridge has only the lookups in public Odoo data, so it may start without one. It keeps the one it is given.
     sudoo_server.main(["--transport", "http-bridge"])
     monkeypatch.setenv("SUDOO_MCP_PASSWORD", "right horse")
+    sudoo_server.main(["--transport", "http-bridge"])
     sudoo_server.main(["--transport", "streamable-http"])
     sudoo_server.main(["--transport", "streamable-http", "--host", "10.0.0.5", "--port", "9000"])
-    assert served == [("127.0.0.1", 8765, ""), ("127.0.0.1", 8765, "right horse"), ("10.0.0.5", 9000, "right horse")]
+    here = ("127.0.0.1", 8765, "right horse")
+    assert served == [("127.0.0.1", 8765, ""), here, here, ("10.0.0.5", 9000, "right horse")]
 
 
 async def test_during_a_long_answer_the_server_still_talks_to_its_client(monkeypatch):
