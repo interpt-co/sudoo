@@ -108,7 +108,7 @@ When done, call `submit_analysis(report_json=...)` with the complete JSON report
 | `customizations` | Look at `_inherit` and `inherit_id` in parse results |
 | `code_quality` | `validate_module` for LSP diagnostics |
 | `deprecations` | `query_version_changes` for the current version |
-| `migration_readiness` | `analyze_module` + `query_version_changes` for next version |
+| `migration_readiness` | `odoo_check_module` + `query_version_changes` for next version |
 | `recommendations` | Synthesise findings from all sections |
 
 ---

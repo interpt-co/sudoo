@@ -40,6 +40,11 @@
 - An access right that another module changes says so. In 20.0 a record without a group is shown as a limit for everyone and no longer as a permission, and a permission with a domain says that it is only for some records. Groups that are linked with `implied_by_ids` (19.0 and later) and rules in a CSV file (16.0 and 17.0) are read. `odoo_check_module` counts only a record with a group as an access right in 20.0.
 - Routes of controllers that extend another controller are found, for example `/shop` and `/my/orders`. A handler that only changes another one shows the address, type and access that it keeps. The pages of mail, discuss and live chat in 20.0 (`@mail_route`) are there, and so are addresses that a loop or a function makes, such as `/events`.
 - `odoo_frontend` lists all settings (props) that a component declares and says which can be left out, in every way that Odoo 16.0 to 20.0 writes them. In 20.0 that includes the ones declared one by one (`menuRef = useProps.static("menuRef", ...)`). A list that comes from another file is named (`...standardFieldProps`), and so is the parent when it can take more. It no longer mixes in the next class of the file.
+- `sudoo migrate analyze` finds what a newer Odoo version refuses. It searched only `related=` strings, so it said that a module had no problems while its code and views used fields that are gone. It is now the same check as `odoo_check_module`, with the file and the line.
+- `odoo_check_module` reports a version such as `18.0.1.0.0` in the manifest of a module for 19.0, because Odoo does not install that module.
+- The guide to a test copy uses `odoo-bin neutralize`. The SQL that it gave before left the copy able to send real emails and to charge cards.
+- The reference of the upgrade-util helpers lists only functions that exist, with their real arguments, and the examples run.
+- `sudoo migrate` uses the change lists that come with sudoo. It tried to download the complete Odoo source instead, and stopped for people without access to Odoo Enterprise.
 
 ### Added
 - "Not found" answers from a Community snapshot say that Enterprise and custom modules are not covered, also when a filter, a route, a view type or one side of a comparison finds nothing. Every answer names the edition it is about. In `odoo_check_module` everything that such a module could bring along is a warning that says so, never a critical finding.
@@ -49,6 +54,11 @@
 - `sudoo snapshot pull` says when it could only get older data. `--require-current` makes it fail then, and the Docker image is built that way.
 - The Sudoo Cloud plans and the Odoo.sh comparison are read from one file, `sudoo/mcp/plan_catalog.json`. The comparison is now worked out from the public Odoo.sh list prices for the same workers, storage and staging branches: 139, 282 and 580 EUR a month.
 - Every Sudoo Cloud price says that VAT is excluded.
+
+### Removed
+- `sudoo migrate generate` and `sudoo migrate scripts`. They wrote scripts for the fields of Odoo itself, which Odoo's own upgrade already changes, and SQL that stopped the upgrade. The code of the module stayed as it was, but its version said that it was ready. Your assistant changes the code, with `sudoo migrate analyze` or `odoo_check_module` to check it. The guides say when a module needs a script and how to write it.
+- `sudoo scaffold`. It reported success for modules that Odoo could not install, for files that Odoo never loaded and for screens of another version, and it wrote over files that were there. Your assistant writes these files, and `odoo_check_module` finds what is missing.
+- The older tools `analyze_module`, `get_migration_plan`, `generate_migration_script` and `get_upgrade_protocol` of the `upgrade` and `all` profiles. Use `odoo_diff`, `odoo_guide` and `odoo_check_module`.
 
 ## 1.1.1 - 2026-12-22
 

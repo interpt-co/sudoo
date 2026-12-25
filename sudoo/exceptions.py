@@ -16,8 +16,6 @@ class ExitCode(IntEnum):
     GIT_ERROR = 7
     VENV_ERROR = 8
     LLM_ERROR = 9
-    MIGRATION_ERROR = 10
-    SCAFFOLD_ERROR = 11
     KNOWLEDGE_ERROR = 12
     WORKSPACE_ERROR = 13
 
@@ -111,18 +109,6 @@ class LLMError(SudooError):
     """LLM/Claude API errors."""
 
     exit_code = ExitCode.LLM_ERROR
-
-
-class MigrationError(SudooError):
-    """Migration generation errors."""
-
-    exit_code = ExitCode.MIGRATION_ERROR
-
-
-class ScaffoldError(SudooError):
-    """Module scaffolding errors."""
-
-    exit_code = ExitCode.SCAFFOLD_ERROR
 
 
 class KnowledgeError(SudooError):

@@ -42,7 +42,6 @@ from sudoo.mcp.formatters import (
     format_compound_summary,
     format_diff_summaries,
     format_field_diff,
-    format_migration_report,
     format_model_diff,
     format_model_snapshot,
     format_module_info,
@@ -55,64 +54,6 @@ from sudoo.mcp.formatters import (
     format_studio_simplifications,
     format_view_diff,
 )
-from sudoo.migration.analyzer import MigrationImpact, MigrationReport
-
-# ---------------------------------------------------------------------------
-# format_migration_report
-# ---------------------------------------------------------------------------
-
-
-class TestFormatMigrationReport:
-    def test_empty_report(self):
-        report = MigrationReport(module_name="my_module", from_version="18.0", to_version="19.0")
-        result = format_migration_report(report)
-        assert "my_module" in result
-        assert "18.0" in result
-        assert "19.0" in result
-        assert "No migration impacts detected" in result
-
-    def test_report_with_impacts(self):
-        report = MigrationReport(
-            module_name="sale_custom",
-            from_version="17.0",
-            to_version="18.0",
-            impacts=[
-                MigrationImpact(
-                    category="field_rename",
-                    severity="high",
-                    description="Field sale.order.old_field renamed to new_field",
-                    file="models/sale.py",
-                    line=42,
-                    auto_fixable=True,
-                    fix_description="Update reference",
-                ),
-                MigrationImpact(
-                    category="view_change",
-                    severity="medium",
-                    description="View uses deprecated <tree> tag",
-                    file="views/sale.xml",
-                    auto_fixable=True,
-                    fix_description="Replace <tree> with <list>",
-                ),
-                MigrationImpact(
-                    category="manifest",
-                    severity="low",
-                    description="Version needs update",
-                    auto_fixable=False,
-                ),
-            ],
-        )
-        result = format_migration_report(report)
-        assert "HIGH (1)" in result
-        assert "MEDIUM (1)" in result
-        assert "LOW (1)" in result
-        assert "[auto-fix]" in result
-        assert "[manual]" in result
-        assert "field_rename" in result
-        assert "models/sale.py:42" in result
-        assert "3 impacts" in result
-        assert "2 auto-fixable" in result
-
 
 # ---------------------------------------------------------------------------
 # format_model_diff
@@ -968,94 +909,3 @@ class TestSnapshotHealthFormatter:
         assert "10 views with empty arch" in result
         assert "5 orphaned inherit views" in result
         assert "v1 (legacy)" in result
-
-
-# format_migration_plan
-# ---------------------------------------------------------------------------
-
-
-class TestMigrationPlanFormatter:
-    def test_format_with_actions(self):
-        from sudoo.mcp.formatters import format_migration_plan
-
-        actions = [
-            {
-                "severity": "critical",
-                "category": "field_rename",
-                "summary": "sale.order.line.tax_id renamed to tax_ids",
-                "locations": ["models/sale.py:45"],
-                "action": "Update all references from tax_id to tax_ids",
-                "script_hint": "code-only",
-            },
-            {
-                "severity": "info",
-                "category": "element_rename",
-                "summary": "<tree> should be <list>",
-                "locations": ["views/order_list.xml:10"],
-                "action": "Rename <tree> to <list>",
-                "script_hint": "none",
-            },
-        ]
-        result = format_migration_plan("my_module", "17.0", "18.0", actions)
-        assert "Migration Plan: `my_module`" in result
-        assert "tax_id" in result
-        assert "Critical" in result
-        assert "models/sale.py:45" in result
-        assert "Total: 2 actions" in result
-
-    def test_format_no_actions(self):
-        from sudoo.mcp.formatters import format_migration_plan
-
-        result = format_migration_plan("clean_module", "18.0", "19.0", [])
-        assert "No migration actions detected" in result
-
-    def test_format_severity_grouping(self):
-        from sudoo.mcp.formatters import format_migration_plan
-
-        actions = [
-            {
-                "severity": "warning",
-                "category": "field_attribute_change",
-                "summary": "field attrs changed",
-                "locations": [],
-                "action": "Review field",
-                "script_hint": "code-only",
-            },
-            {
-                "severity": "critical",
-                "category": "field_removal",
-                "summary": "field removed",
-                "locations": ["models/res_partner.py:12"],
-                "action": "Remove field usage",
-                "script_hint": "post-migrate",
-            },
-        ]
-        result = format_migration_plan("test_module", "16.0", "17.0", actions)
-        # critical should appear before warning in output
-        assert result.index("Critical") < result.index("Warning")
-        assert "Total: 2 actions" in result
-        assert "1 critical" in result
-        assert "1 warning" in result
-
-    def test_format_script_hint_none_not_shown(self):
-        from sudoo.mcp.formatters import format_migration_plan
-
-        actions = [
-            {
-                "severity": "info",
-                "category": "element_rename",
-                "summary": "<tree> renamed to <list>",
-                "locations": [],
-                "action": "Rename element",
-                "script_hint": "none",
-            },
-        ]
-        result = format_migration_plan("mod", "18.0", "19.0", actions)
-        assert "Migration script:" not in result
-
-    def test_format_next_steps_footer(self):
-        from sudoo.mcp.formatters import format_migration_plan
-
-        result = format_migration_plan("mod", "18.0", "19.0", [])
-        assert "generate_migration_script" in result
-        assert "diff_model" in result

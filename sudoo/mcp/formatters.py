@@ -17,7 +17,6 @@ if TYPE_CHECKING:
     from sudoo.intelligence.snapshot import ModelSnapshot
     from sudoo.intelligence.studio_analyzer import StudioAnalysisReport
     from sudoo.intelligence.summarizer import BusinessSummary, CompoundSummary
-    from sudoo.migration.analyzer import MigrationReport
 
 # ORM fields that every model has — omit from output to reduce noise
 TRIVIAL_FIELDS = frozenset(
@@ -46,50 +45,6 @@ def _cap_list(items: list[str], limit: int = MAX_LIST_ITEMS) -> list[str]:
 def _non_trivial(names: list[str] | set[str]) -> list[str]:
     """Filter out trivial ORM fields and sort."""
     return sorted(n for n in names if n not in TRIVIAL_FIELDS)
-
-
-# ---------------------------------------------------------------------------
-# Migration report
-# ---------------------------------------------------------------------------
-
-
-def format_migration_report(report: MigrationReport) -> str:
-    """Format a MigrationReport as concise markdown."""
-    lines = [
-        f"# Migration Analysis: {report.module_name}",
-        f"**{report.from_version} → {report.to_version}**",
-        "",
-    ]
-
-    if not report.impacts:
-        lines.append("No migration impacts detected.")
-        return "\n".join(lines)
-
-    # Group by severity
-    by_severity: dict[str, list] = {"high": [], "medium": [], "low": []}
-    for impact in report.impacts:
-        by_severity.setdefault(impact.severity, []).append(impact)
-
-    for severity in ("high", "medium", "low"):
-        impacts = by_severity.get(severity, [])
-        if not impacts:
-            continue
-
-        label = {"high": "HIGH", "medium": "MEDIUM", "low": "LOW"}[severity]
-        lines.append(f"## {label} ({len(impacts)})")
-        lines.append("")
-        for imp in impacts:
-            prefix = "[auto-fix]" if imp.auto_fixable else "[manual]"
-            loc = f" `{imp.file}:{imp.line}`" if imp.file else ""
-            lines.append(f"- {prefix} **{imp.category}**: {imp.description}{loc}")
-            if imp.fix_description:
-                lines.append(f"  - Fix: {imp.fix_description}")
-        lines.append("")
-
-    auto = sum(1 for i in report.impacts if i.auto_fixable)
-    lines.append(f"**Total: {len(report.impacts)} impacts ({auto} auto-fixable)**")
-
-    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -1456,64 +1411,4 @@ def format_snapshot_health(
             lines.append("- **Source available:** No (no source path configured)")
     lines.append("")
 
-    return "\n".join(lines)
-
-
-# ---------------------------------------------------------------------------
-# Migration plan
-# ---------------------------------------------------------------------------
-
-
-def format_migration_plan(
-    module_name: str,
-    from_version: str,
-    to_version: str,
-    actions: list[dict],
-) -> str:
-    """Format migration action plan as markdown.
-
-    Each action dict: severity, category, summary, locations (list[str]), action, script_hint
-    """
-    lines = [f"# Migration Plan: `{module_name}` ({from_version} → {to_version})", ""]
-
-    by_severity: dict[str, list[dict]] = {"critical": [], "warning": [], "info": []}
-    for a in actions:
-        by_severity.setdefault(a.get("severity", "info"), []).append(a)
-
-    idx = 0
-    for sev, label in [
-        ("critical", "Critical (will break on upgrade)"),
-        ("warning", "Warning (may break)"),
-        ("info", "Info (conventions)"),
-    ]:
-        items = by_severity.get(sev, [])
-        if not items:
-            continue
-        lines.append(f"### {label}")
-        lines.append("")
-        for a in items:
-            idx += 1
-            lines.append(f"{idx}. **{a['category']}** — {a['summary']}")
-            if a.get("locations"):
-                for loc in a["locations"]:
-                    lines.append(f"   - Found in: `{loc}`")
-            lines.append(f"   - **Action:** {a['action']}")
-            if a.get("script_hint") and a["script_hint"] != "none":
-                lines.append(f"   - Migration script: {a['script_hint']}")
-            lines.append("")
-
-    if idx == 0:
-        lines.append("No migration actions detected. The module appears compatible.")
-        lines.append("")
-
-    lines.append("---")
-    lines.append(
-        f"**Total: {idx} actions** ({len(by_severity.get('critical', []))} critical, "
-        f"{len(by_severity.get('warning', []))} warning, {len(by_severity.get('info', []))} info)"
-    )
-    lines.append("")
-    lines.append(
-        "**Next steps:** Use `generate_migration_script` to create migration scripts, "
-        "or `diff_model` to drill into specific model changes."
-    )
     return "\n".join(lines)

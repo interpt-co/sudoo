@@ -16,7 +16,7 @@ from sudoo.intelligence.snapshot import ModelSnapshot, ModuleManifest, SnapshotS
 from sudoo.intelligence.sqlite_store import SQLiteSnapshotStore, compile_json_to_sqlite
 from sudoo.knowledge.loader import KnowledgeLoader
 from sudoo.mcp.http_bridge import create_http_bridge_app
-from sudoo.mcp.server import AppContext, apply_tool_profile, diff_field, get_migration_plan
+from sudoo.mcp.server import AppContext, apply_tool_profile, diff_field
 from sudoo.workspace.agent.providers import (
     anthropic_history_to_openai,
     anthropic_tools_to_openai,
@@ -98,7 +98,7 @@ def test_sqlite_snapshot_roundtrip_and_indexed_queries(tmp_path: Path):
     assert stats["methods"] == 1
 
 
-async def test_get_migration_plan_detects_field_renames_and_diff_field_compute_change(tmp_path: Path):
+async def test_diff_field_shows_a_changed_compute_method(tmp_path: Path):
     old_snap = _sample_snapshot(
         "18.0",
         renamed=False,
@@ -123,27 +123,9 @@ async def test_get_migration_plan_detects_field_renames_and_diff_field_compute_c
 
     fake_ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=app_ctx))
 
-    # 1. diff_field must surface compute method body change
     field_report = await diff_field(fake_ctx, "sale.order.line", "price_subtotal", "18.0", "19.0")
     assert "Compute method changed" in field_report
     assert "_compute_amount" in field_report
-
-    # 2. get_migration_plan must not drop FieldRenameDiff (.old / .new)
-    mod_dir = tmp_path / "custom_sale_uom"
-    (mod_dir / "models").mkdir(parents=True)
-    (mod_dir / "__manifest__.py").write_text("{'name': 'Custom', 'version': '18.0.1.0.0', 'depends': ['sale']}\n")
-    (mod_dir / "__init__.py").write_text("from . import models\n")
-    (mod_dir / "models" / "__init__.py").write_text("from . import sale_order_line\n")
-    (mod_dir / "models" / "sale_order_line.py").write_text(
-        "from odoo import models\n"
-        "class SaleOrderLine(models.Model):\n"
-        "    _inherit = 'sale.order.line'\n"
-        "    def _custom(self):\n"
-        "        return self.product_uom\n"
-    )
-    plan_report = await get_migration_plan(fake_ctx, str(mod_dir), "18.0", "19.0")
-    assert "product_uom" in plan_report
-    assert "product_uom_id" in plan_report
 
 
 def test_curated_yaml_knowledge_base_is_factually_accurate():
@@ -177,7 +159,6 @@ def test_task_scoped_mcp_profiles_prune_unused_and_rag_tools():
     for name in (
         "get_model",
         "diff_model",
-        "analyze_module",
         "install_module",
         "rag_search",
         "rag_status",
@@ -186,7 +167,7 @@ def test_task_scoped_mcp_profiles_prune_unused_and_rag_tools():
         server.tool(name=name)(lambda n=name: n)
 
     active = apply_tool_profile(server, "upgrade", include_rag=False)
-    assert active == ["analyze_module", "diff_model", "get_model"]
+    assert active == ["diff_model", "get_model"]
     assert "rag_search" not in active
     assert "install_module" not in active
 

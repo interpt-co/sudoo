@@ -49,9 +49,6 @@ class SudooConfig:
     kb_path: Path = field(default_factory=lambda: SUDOO_CONFIG_DIR / "knowledge")
     odoo_source_path: Path = field(default_factory=lambda: Path("~/odoo").expanduser())
 
-    # Migration settings
-    migration_util: str = "custom"  # "custom" or "standard" (upgrade utils)
-
     # Workspace settings
     workspace_db_port: int = 5433
     workspace_screencast_port: int = 6080
@@ -104,7 +101,6 @@ class SudooConfig:
             llm_model=parser.get("llm", "model", fallback="claude-sonnet-4-5-20250929"),
             kb_path=Path(parser.get("knowledge", "path", fallback=str(SUDOO_CONFIG_DIR / "knowledge"))).expanduser(),
             odoo_source_path=Path(parser.get("knowledge", "odoo_source", fallback="~/odoo")).expanduser(),
-            migration_util=parser.get("migration", "util", fallback="custom"),
         )
 
     def save(self) -> None:
@@ -152,10 +148,6 @@ class SudooConfig:
         parser["knowledge"] = {
             "path": str(self.kb_path),
             "odoo_source": str(self.odoo_source_path),
-        }
-
-        parser["migration"] = {
-            "util": self.migration_util,
         }
 
         with open(config_file, "w") as f:
