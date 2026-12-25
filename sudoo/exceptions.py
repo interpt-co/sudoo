@@ -14,7 +14,6 @@ class ExitCode(IntEnum):
     VERSION_ERROR = 6
     GIT_ERROR = 7
     VENV_ERROR = 8
-    MIGRATION_ERROR = 10
     KNOWLEDGE_ERROR = 12
 
 
@@ -87,12 +86,6 @@ class VenvError(SudooError):
 
 class PyenvNotFound(VenvError):
     """Pyenv is not installed or not in PATH."""
-
-
-class MigrationError(SudooError):
-    """Migration generation errors."""
-
-    exit_code = ExitCode.MIGRATION_ERROR
 
 
 class SnapshotError(SudooError):

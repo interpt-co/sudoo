@@ -542,7 +542,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         module: str | None = None,
         limit: int = 15,
     ) -> str:
-        """Query OWL 2 components, JS registries (fields, services, systray, views, actions), patch() usages, static QWeb XML templates, and manifest asset bundles.
+        """Query OWL components (OWL 2 in 16.0 to 19.0, OWL 3 in 20.0), JS registries (fields, services, systray, views, actions), patch() usages, static QWeb XML templates, and manifest asset bundles.
 
         Args:
             query: Component, widget, service, registry key, template, or bundle name (e.g. 'badge', 'FormController', 'systray', 'orm', 'web.assets_backend').
@@ -608,7 +608,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         installed_modules: list[str] | None = None,
         part: int = 1,
     ) -> str:
-        """Inspect ir.model.access.csv ACLs, ir.rule record rules (domains & multi-company rules), res.groups hierarchy, and res.groups.privilege (19.0+/20.0+).
+        """Inspect access rights and record rules (ir.model.access and ir.rule, one list ir.access in 20.0), res.groups hierarchy, and res.groups.privilege (from 19.0).
 
         Args:
             target: Model name (e.g. 'sale.order'), group xml_id (e.g. 'stock.group_stock_user'), or module name (e.g. 'project').
@@ -803,38 +803,9 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             return f"Error: Directory not found: {p}"
         try:
             db = reg.get_db(version)
-            rep = check_custom_module(p, db, from_version=from_version)
+            return check_custom_module(p, db, from_version=from_version).text(db.label)
         except Exception as exc:
             return f"Error checking module: {exc}"
-
-        verdict = "PASS" if rep.critical_count == 0 else "FAIL"
-        lines = [
-            f"# Module Check: `{rep.module_name}` (Odoo {rep.target_version}) -> "
-            f"**{verdict} ({rep.critical_count} critical, {rep.warning_count} warnings)**",
-            f"Compared with {db.label}: {rep.views_checked} view(s), {rep.anchors_verified} change(s) to other views, "
-            f"{rep.fields_verified} field name(s) in views, {rep.rng_validated} view(s) against Odoo's official format.",
-        ]
-        if rep.unseen_modules:
-            names = ", ".join(f"`{name}`" for name in rep.unseen_modules)
-            lines.append(f"Not checked: everything that comes from {names}, because this snapshot does not have it.")
-        for module, files in rep.unreadable_files.items():
-            more = f" and {len(files) - 5} more" if len(files) > 5 else ""
-            lines.append(
-                f"Not checked: what `{module}` defines in {', '.join(f'`{file}`' for file in files[:5])}{more}. This check "
-                "cannot read that, because it is broken, encrypted, compiled or not there. Odoo cannot load a broken or "
-                "missing file either."
-            )
-        lines.append("")
-        if not rep.findings:
-            lines.append("No problems found by these checks. An install on a test database is still the final proof.")
-            return "\n".join(lines)
-
-        order = {"critical": 0, "warning": 1, "info": 2}
-        for f in sorted(rep.findings, key=lambda x: (order.get(x.severity, 9), x.file, x.line)):
-            lines.append(f"- **[{f.severity.upper()} / {f.category}]** `{f.file}:{f.line}`: {f.message}")
-            if f.fix:
-                lines.append(f"  - Fix: {f.fix}")
-        return "\n".join(lines)
 
     if not reads_source:
         return

@@ -11,7 +11,7 @@
 `sudoo` gives Claude Code, Cursor, Windsurf, Gemini CLI, and other MCP clients instant, verified knowledge of **Odoo 16.0, 17.0, 18.0, 19.0, and 20.0** without grepping gigabytes of Odoo source files:
 
 - **12 focused MCP tools** backed by direct-query **SQLite v4 + FTS5** snapshots (<25 MB RAM, most answers take a few milliseconds)
-- **Full-stack coverage**: Python models/fields/methods/constraints, XML view inheritance resolution, live **XPath testing**, official Odoo **RelaxNG (`*.rng`) validation**, **OWL 2 / JS** components/registries/services/patches/assets, security (**`ir.model.access`/`ir.rule`** in 16-19 and unified **`ir.access.csv`** in 20.0), HTTP/JSON-RPC routes, crons, mail templates, and version-to-version diffs
+- **Full-stack coverage**: Python models/fields/methods/constraints, XML view inheritance resolution, live **XPath testing**, official Odoo **RelaxNG (`*.rng`) validation**, **OWL / JS** (OWL 2 in 16-19, OWL 3 in 20.0) components/registries/services/patches/assets, security (**`ir.model.access`/`ir.rule`** in 16-19 and unified **`ir.access.csv`** in 20.0), HTTP/JSON-RPC routes, crons, mail templates, and version-to-version diffs
 - **Zero-config Community snapshots**: pre-built LGPL-3 Odoo Community snapshots (`16.0`-`20.0`) download automatically on first use from GitHub Releases (or before that with `sudoo snapshot pull`)
 - **BYO Enterprise support**: build local Enterprise-aware snapshots directly from your own licensed Odoo checkout with `sudoo snapshot build-v4`
 - **Built-in static + snapshot validator (`odoo_check_module`)**: catches missing `__init__.py` imports, broken XPaths, RelaxNG schema violations, fields that do not exist, removed APIs (`<tree>`, `attrs=`, `_sql_constraints`, `numbercall`, `category_id`, `tax_id`), files missing from the manifest, security ordering bugs, and N+1 ORM loops before you ever touch `odoo-bin`. Only the modules your manifest depends on count as installed, and what the snapshot cannot see (Enterprise, other custom modules) is reported as a warning that says so
@@ -21,20 +21,28 @@
 
 ## Real-Odoo Benchmark Results
 
-Evaluated across **178 real-Odoo runs** (12 Community + 6 Enterprise tasks across Odoo `18.0`, `19.0`, and `20.0`, graded via live `odoo-bin -i <module> --test-tags` inside fresh PostgreSQL databases):
+The agent writes a module, and a real Odoo installs it in an empty database and runs hidden tests on it (`odoo-bin -i <module> --test-tags`). The table has ten hard tasks for Odoo `18.0`, `19.0` and `20.0`, with the first run of each task:
 
-| Model | Arm | Pass@1 (12 Hard Tasks) | Avg Score | Avg Time | Avg Cost | Tokens |
+| Model | Arm | Passed | Avg Score | Avg Time | Avg Cost | Tokens |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| `Claude Haiku` | `no_tools` | 67% | 73.4 | 60.0s | $0.210 | 176k |
-| `Claude Haiku` | `raw_source` (grep Odoo) | 100% | 97.8 | 105.1s | $0.279 | 876k |
-| **`Claude Haiku`** | **`sudoo` (v2 MCP)** | **100%** | **98.1** | **61.1s** | **$0.158** | **464k** |
-| `Claude Sonnet` | `raw_source` (grep Odoo) | 100% | 97.8 | 107.4s | $0.637 | 642k |
-| `Gemini 3.5 Flash-Lite` | `no_tools` | 50% | 59.9 | 32.8s | $0.032 | 240k |
-| **`Gemini 3.5 Flash-Lite`** | **`sudoo` (v2 MCP)** | **83%** | **90.2** | **51.8s** | **$0.055** | **730k** |
-| `Gemini 3.1 Pro Preview` | `no_tools` | 50% | 60.1 | 68.4s | $0.178 | 110k |
-| **`Gemini 3.1 Pro Preview`** | **`sudoo` (v2 MCP)** | **83%** *(100% Ent)* | **87.3** | **100.8s** | **$0.288** | **454k** |
+| `Claude Haiku` | `no_tools` | 7 of 10 | 76.1 | 62s | $0.216 | 181k |
+| `Claude Haiku` | `raw_source` (grep Odoo) | 10 of 10 | 98.2 | 91s | $0.227 | 743k |
+| `Claude Haiku` | `sudoo` | 10 of 10 | 98.2 | 60s | $0.144 | 468k |
+| `Claude Sonnet` | `raw_source` (grep Odoo) | 10 of 10 | 98.2 | 100s | $0.576 | 542k |
+| `Claude Sonnet` | `sudoo` | 9 of 10 | 97.6 | 95s | $0.588 | 624k |
+| `Gemini 3.1 Pro Preview` | `no_tools` | 5 of 10 | 60.4 | 73s | $0.143 | 121k |
+| `Gemini 3.1 Pro Preview` | `sudoo` | 9 of 10 | 89.8 | 92s | $0.179 | 416k |
+| `Gemini 3 Flash Preview` | `no_tools` | 2 of 10 | 50.7 | 36s | $0.027 | 96k |
+| `Gemini 3 Flash Preview` | `sudoo` | 5 of 10 | 68.1 | 53s | $0.045 | 411k |
+| `Gemini 3.5 Flash-Lite` | `no_tools` | 5 of 9 | 64.1 | 33s | $0.011 | 229k |
+| `Gemini 3.5 Flash-Lite` | `sudoo` | 5 of 9 | 75.0 | 52s | $0.019 | 690k |
 
-`Claude Haiku + sudoo` achieves **100% Pass@1** (18/18 overall) while running **1.76x faster** and **4x cheaper** than `Claude Sonnet` reading raw Odoo source.
+What to know before you compare:
+
+- These runs are from December 2026 with sudoo 1.0. The `sudoo` arm had more than a new installation has: snapshots that included Odoo Enterprise, and the full Odoo source behind `odoo_read_source` and `odoo_search_source`. Agents used those two tools in 29 of its 49 runs.
+- Six of the ten tasks need Odoo Enterprise. They are private, so nobody else can repeat that part. The other four are `t02`, `t03`, `t06` and `t10` in [`evals/tasks`](evals/tasks).
+- `Gemini 3.5 Flash-Lite` was run on nine of the ten tasks.
+- `t04` and `t08` are not counted. At the time, one named a file that Odoo 20.0 no longer has, and the other accepted a screen that did not open in 20.0. Both are corrected, and `python -m evals run` now gives the `sudoo` arm only what a new installation has. The new form has not been run with agents yet.
 
 ---
 
@@ -74,7 +82,7 @@ uvx --from https://github.com/interpt-co/sudoo/archive/refs/heads/main.zip sudoo
 
 Then add sudoo to your assistant, as shown [below](#configure-your-ai-coding-client), and close and open the app again.
 
-**The app says `spawn uvx ENOENT`, "server disconnected" or that it cannot find `uvx`?** Apps on the desktop often do not know the folder of `uvx`, even when it works in the terminal. Ask the terminal where it is, with `which uvx` (Mac, Linux) or `where uvx` (Windows), and put that whole path in the place of `uvx`:
+**The app says `spawn uvx ENOENT`, "server disconnected" or that it cannot find `uvx`?** Apps on the desktop often do not know the folder of `uvx`, even when it works in the terminal. Ask the terminal where it is, with `which uvx` (Mac, Linux) or `where.exe uvx` (Windows), and put that whole path in the place of `uvx`:
 
 ```json
 "command": "/Users/you/.local/bin/uvx"
@@ -164,7 +172,7 @@ claude mcp add sudoo --scope user -- uvx --from https://github.com/interpt-co/su
 | `odoo_method` | One method's signature, `super()` override chain across modules, mixins and Odoo's own base code, complete source code and source location |
 | `odoo_model` | Full model schema with per-module provenance, own and inherited fields (types, relations, compute, values), method override stack (`super()`), constraints, and inline gotchas |
 | `odoo_view` | Resolve full inherited XML view architecture (`inherit_id` chain) and live-test XPath expressions + RelaxNG validity |
-| `odoo_frontend` | Inspect OWL 2 components, `registry.category(...)` entries, JS services, `patch()` targets, static QWeb templates, and manifest `assets` bundles |
+| `odoo_frontend` | Inspect OWL components (OWL 2 in 16.0-19.0, OWL 3 in 20.0), `registry.category(...)` entries, JS services, `patch()` targets, static QWeb templates, and manifest `assets` bundles |
 | `odoo_security` | Inspect `ir.model.access`, `ir.rule`, `res.groups`, `res.groups.privilege` (19.0+), and unified `ir.access.csv` (20.0+) |
 | `odoo_artifacts` | Search HTTP routes (with the handler that a route changes), `ir.actions.*`, `ir.ui.menu`, `ir.cron`, `mail.template`, `ir.sequence`, and XMLIDs |
 | `odoo_diff` | Compare a model or a view between any two Odoo versions (e.g. `18.0 -> 19.0`, `19.0 -> 20.0`): what was removed or is new, what changed about each field, method signatures, and curated breaking changes |
@@ -200,7 +208,8 @@ Use `--profile cloud` (or `SUDOO_MCP_PROFILE=cloud`) to expose only these tools.
 - Develop locally in Claude Code, Cursor or Codex with the `odoo_*` tools, then build on an isolated staging or dev branch, read the live logs, take a backup and promote, all from the same MCP session.
 - Managed Odoo 16.0 to 19.0 hosted in the EU (GDPR), Community or your own Enterprise licence.
 - Git staging and dev branches get sanitized (neutralized) database copies, with outgoing mail caught by Mailpit.
-- Browser and CLI shell, automatic daily backups, and bring-your-own-key AI with no markup.
+- Browser and CLI shell, and automatic daily backups.
+- Your own AI assistant does the work over MCP: no AI key to set up, and nothing to pay us for AI.
 
 | Plan | EUR / month, excluding VAT | Workers | Storage | Branches |
 | :--- | ---: | ---: | ---: | :--- |
@@ -294,7 +303,7 @@ docker run --rm -p 127.0.0.1:8765:8765 \
   sudoo
 
 # Connect Claude Code to it
-claude mcp add --transport http --scope user sudoo http://127.0.0.1:8765/mcp \
+claude mcp add --transport http --scope user sudoo-docker http://127.0.0.1:8765/mcp \
   --header "Authorization: Bearer $SUDOO_MCP_PASSWORD"
 ```
 

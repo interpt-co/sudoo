@@ -12,7 +12,7 @@ expected_min_tests: 4
 gotchas_tested:
   - "res.groups uses privilege_id (res.groups.privilege) in 19.0/20.0; category_id on res.groups was removed"
   - "res.groups uses user_ids (not users) and res.users uses group_ids (not groups_id) in 19.0/20.0"
-  - "Multi-company ir.rule must use ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]"
+  - "Rights and record rules are rows of security/ir.access.csv in 20.0; the row for companies has no group and uses company_ids"
   - "http.route uses type='jsonrpc' (not deprecated type='json')"
   - "odoo.osv is completely removed in 20.0"
 prompt: |
@@ -21,7 +21,7 @@ prompt: |
   Requirements:
   1. Manifest (`__manifest__.py`):
      - `name`: `"Eval Vault Security"`, `version`: `"20.0.1.0.0"`, `depends`: `["base", "web"]`, `license`: `"LGPL-3"`, `installable`: `True`.
-     - Ensure `data` loads security XML BEFORE `security/ir.model.access.csv`.
+     - Ensure `data` loads the security XML BEFORE the file with the access rights.
   2. Model `eval.vault.secret` (`models/vault_secret.py`):
      - `name = fields.Char(required=True)`
      - `secret_value = fields.Char(required=True)`

@@ -412,6 +412,7 @@ def _write_base(root: Path) -> None:
                 _name = "ir.actions.act_window"
                 name = fields.Char()
                 res_model = fields.Char()
+                domain = fields.Char()
                 {group_field} = fields.Many2many("res.groups")
             class ReportAction(models.Model):
                 _name = "ir.actions.report"
