@@ -21,7 +21,7 @@ from sudoo.intelligence.deep_diff import DeepDiffEngine
 from sudoo.intelligence.snapshot import SnapshotBuilder, SnapshotStore, VersionSnapshot
 from sudoo.intelligence.sqlite_store import SQLiteSnapshotStore
 from sudoo.intelligence.summarizer import BusinessSummarizer
-from sudoo.knowledge.loader import KnowledgeLoader, VersionChanges
+from sudoo.knowledge.loader import KnowledgeLoader
 from sudoo.mcp.cloud_tools import CLOUD_TOOL_NAMES
 from sudoo.mcp.formatters import (
     format_business_summary,
@@ -330,36 +330,6 @@ async def analyze_module(
 # ---------------------------------------------------------------------------
 
 
-def _changed_dependencies(depends: list[str], knowledge: VersionChanges, to_version: str) -> list[dict]:
-    """What to do about modules in `depends` that Odoo merged or dropped."""
-    merged = {m.old: m for m in knowledge.module_merges}
-    gone = {m.module: m for m in knowledge.module_removals}
-    actions = []
-    for module in depends:
-        if module in merged:
-            new = merged[module].new
-            summary = f"Dependency `{module}` was merged into `{new}` before {to_version}"
-            action = f"Replace `{module}` with `{new}` in the depends list."
-        elif module in gone:
-            summary = f"Dependency `{module}` does not exist in {to_version} any more"
-            action = (
-                f"{gone[module].note or 'Look for another module that does the same'}. Take it out of the depends list."
-            )
-        else:
-            continue
-        actions.append(
-            {
-                "severity": "critical",
-                "category": "dependency_merged" if module in merged else "dependency_missing",
-                "summary": summary,
-                "locations": ["__manifest__.py"],
-                "action": action,
-                "script_hint": "code-only",
-            }
-        )
-    return actions
-
-
 @mcp.tool()
 async def get_migration_plan(
     ctx: Context,
@@ -406,10 +376,12 @@ async def get_migration_plan(
     script_hint_map = {
         "field_rename": "pre-migrate",
         "field_removal": "post-migrate",
+        "field_in_xml": "code-only",
+        "known_change": "code-only",
+        "dependency": "code-only",
         "selection_change": "post-migrate",
         "method_rename": "code-only",
         "method_signature_change": "code-only",
-        "view_change": "code-only",
         "view_arch_change": "code-only",
         "manifest_version": "code-only",
         "controller_change": "code-only",
@@ -446,7 +418,6 @@ async def get_migration_plan(
 
     knowledge = report.knowledge
     gaps = [knowledge.gap_note] if knowledge.gap_note else []  # what this plan could not look at
-    actions.extend(_changed_dependencies(report.module_info.manifest.depends, knowledge, tv))
 
     # Augment with deep snapshot diffs for inherited models
     try:

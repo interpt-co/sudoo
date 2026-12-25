@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from sudoo.migration.analyzer import next_step
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -67,10 +69,7 @@ def format_migration_report(report: MigrationReport) -> str:
     if report.knowledge and report.knowledge.gap_note:
         lines.extend([f"**Not complete:** {report.knowledge.gap_note}", ""])
     if not report.impacts:
-        lines.append(
-            "No migration impacts detected in the change list. "
-            f"Run odoo_check_module for {report.to_version} as well, it reads all code."
-        )
+        lines.append(f"No migration impacts detected. {next_step(report.to_version)}")
         return "\n".join(lines)
 
     # Group by severity
@@ -96,6 +95,7 @@ def format_migration_report(report: MigrationReport) -> str:
 
     auto = sum(1 for i in report.impacts if i.auto_fixable)
     lines.append(f"**Total: {len(report.impacts)} impacts ({auto} auto-fixable)**")
+    lines.append(next_step(report.to_version))
 
     return "\n".join(lines)
 
@@ -1463,11 +1463,7 @@ def format_migration_plan(
 
     if idx == 0:
         where = " in the part that could be checked" if gaps else ""
-        lines.append(
-            f"No migration actions detected{where}. "
-            f"Run odoo_check_module for {to_version} before you upgrade, it reads all code of the module."
-        )
-        lines.append("")
+        lines.extend([f"No migration actions detected{where}.", ""])
 
     lines.append("---")
     lines.append(
@@ -1476,7 +1472,7 @@ def format_migration_plan(
     )
     lines.append("")
     lines.append(
-        "**Next steps:** Use `generate_migration_script` to create migration scripts, "
-        "or `diff_model` to drill into specific model changes."
+        f"**Next steps:** {next_step(to_version)} `generate_migration_script` creates migration scripts, "
+        "and `diff_model` shows what changed about one model."
     )
     return "\n".join(lines)

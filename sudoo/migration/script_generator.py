@@ -114,10 +114,9 @@ class ScriptGenerator:
     def _generate_pre_body(self, report: MigrationReport) -> str:
         """Generate pre-migration script body.
 
-        Based on patterns from 826 real Odoo PS migration scripts:
-        - Field renames use util.rename_field() or raw SQL ALTER
-        - Broken view inherits use util.remove_view() or util.rename_xmlid()
-        - View element renames use SQL REPLACE on arch_db
+        The database changes of Odoo's own fields come with Odoo's upgrade, which runs first. So a rename goes only
+        through util.rename_field(), which does nothing when the old column is gone. The views of a module need no
+        script: Odoo reads them again from the files.
         """
         lines = []
         has_util = False
@@ -134,11 +133,6 @@ class ScriptGenerator:
                 if model and old_name and new_name:
                     lines.append("    if util:")
                     lines.append(f"        util.rename_field(cr, '{model}', '{old_name}', '{new_name}')")
-                    lines.append("    else:")
-                    table = model.replace(".", "_")
-                    lines.append(
-                        f'        cr.execute(\'ALTER TABLE {table} RENAME COLUMN "{old_name}" TO "{new_name}"\')'
-                    )
                 else:
                     lines.append(f"    # {impact.description}")
             lines.append("")
@@ -163,20 +157,6 @@ class ScriptGenerator:
                 else:
                     lines.append(f"    # {impact.description}")
                     lines.append("    # util.remove_view(cr, 'module.view_xml_id')")
-            lines.append("")
-
-        # View element renames (<tree> -> <list>)
-        view_changes = [i for i in report.impacts if i.category == "view_change" and "tree" in i.description.lower()]
-        if view_changes:
-            lines.append("    # Rename <tree> to <list> in module views")
-            lines.append('    cr.execute("""')
-            lines.append("        UPDATE ir_ui_view SET arch_db = REPLACE(arch_db, '<tree', '<list')")
-            lines.append("        WHERE arch_db LIKE '%%<tree%%'")
-            lines.append("        AND id IN (")
-            lines.append("            SELECT res_id FROM ir_model_data")
-            lines.append(f"            WHERE module = '{report.module_name}' AND model = 'ir.ui.view'")
-            lines.append("        )")
-            lines.append('    """)')
             lines.append("")
 
         if not lines:
