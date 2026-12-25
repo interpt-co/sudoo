@@ -74,7 +74,7 @@ uvx --from https://github.com/interpt-co/sudoo/archive/refs/heads/main.zip sudoo
 
 Then add sudoo to your assistant, as shown [below](#configure-your-ai-coding-client), and close and open the app again.
 
-**The app says `spawn uvx ENOENT`, "server disconnected" or that it cannot find `uvx`?** Apps on the desktop often do not know the folder of `uvx`, even when it works in the terminal. Ask the terminal where it is, with `which uvx` (Mac, Linux) or `where uvx` (Windows), and put that whole path in the place of `uvx`:
+**The app says `spawn uvx ENOENT`, "server disconnected" or that it cannot find `uvx`?** Apps on the desktop often do not know the folder of `uvx`, even when it works in the terminal. Ask the terminal where it is, with `which uvx` (Mac, Linux) or `where.exe uvx` (Windows), and put that whole path in the place of `uvx`:
 
 ```json
 "command": "/Users/you/.local/bin/uvx"
@@ -294,7 +294,7 @@ docker run --rm -p 127.0.0.1:8765:8765 \
   sudoo
 
 # Connect Claude Code to it
-claude mcp add --transport http --scope user sudoo http://127.0.0.1:8765/mcp \
+claude mcp add --transport http --scope user sudoo-docker http://127.0.0.1:8765/mcp \
   --header "Authorization: Bearer $SUDOO_MCP_PASSWORD"
 ```
 
