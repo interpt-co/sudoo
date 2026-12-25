@@ -317,7 +317,7 @@ The REST bridge serves:
 | `GET /healthz`, `GET /health` | Liveness and snapshot availability |
 | `GET /v1/profiles` | Tool profile definitions |
 | `POST /v1/analyze` | Upgrade and development analysis used by Sudoo Cloud. With `files` (path to text) an upgrade plan names what it found in them, by file and line. Without them it lists the known changes and says that no code was read |
-| `POST /v1/check` | Run the module check on the files in the request: `{"version": "19.0", "files": {"my_module/__manifest__.py": "..."}}`. Send whole modules. `modules` limits the answer to some of them. With `from_version` it says what the step from that version breaks. A check ends after about half a minute: `not_checked` names the modules that there was no time for |
+| `POST /v1/check` | Run the module check on the files in the request: `{"version": "19.0", "files": {"my_module/__manifest__.py": "..."}}`. Send whole modules. `modules` limits the answer to some of them. With `from_version` it says what the step from that version breaks. A check ends after about half a minute: `not_checked` names the modules that there was no time for. In each module `not_read` names the files that could not be read (encrypted, broken or not there), and `not_here` the modules it builds on that the check cannot see |
 | `GET /v1/tools` | Names, descriptions and JSON input schemas of the read-only `odoo_*` tools |
 | `POST /v1/tool/{tool_name}` | Run one of those tools; the body is the arguments object (or `{"arguments": {...}}`). Returns `{"ok": true, "result": "..."}` |
 

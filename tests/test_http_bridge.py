@@ -291,6 +291,16 @@ def test_a_plan_gives_the_real_file_and_line_once(bridge: TestClient):
     assert plan["counts"]["critical"] == sum(1 for i in plan["items"] if i["severity"] == "critical")
 
 
+def test_a_plan_never_calls_a_module_fine_that_it_could_not_read(bridge: TestClient):
+    locked = {
+        "locked/__manifest__.py": REPORT["my_report/__manifest__.py"].replace('"report/label.xml"', ""),
+        "locked/__init__.py": "from pyarmor_runtime import __pyarmor__\n__pyarmor__(__name__, __file__, b'x')\n",
+    }
+    summary = upgrade(bridge, {**REPORT, **locked})["summary"]
+    assert "code of my_report (files: 3). Nothing in it is known to break" in summary
+    assert "Not everything could be read: locked (__init__.py)." in summary
+
+
 # the facts for a new feature
 
 

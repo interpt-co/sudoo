@@ -17,9 +17,12 @@ from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.knowledge.loader import VersionChanges, ViewChange
 from sudoo.knowledge.playbooks import _ver_num, get_matching_gotchas
 from sudoo.mcp.sent_modules import Checked, Finding, ModuleFindings, SentModules
+from sudoo.mcp.upgrade_rule_texts import new_form, rule_text
 from sudoo.mcp.upgrade_texts import text
+from sudoo.mcp.upgrade_wording import in_language
 
 MAX_LOCATIONS = 20
+MAX_UNREAD = 3  # files of one module that the summary names
 MAX_ITEMS = 100
 _ORDER = {"critical": 0, "warning": 1, "info": 2}
 _READ = (".py", ".xml", ".csv", ".js")
@@ -27,6 +30,8 @@ _COMMENT_LINE = {"py": ("#",), "js": ("//", "/*", "*")}
 _XML_COMMENT = re.compile(r"<!--.*?-->", re.S)
 # A model name as code, records and access files write it: in quotes, or alone between two tags.
 _MODEL_NAME = re.compile(r"""["'>]([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)["'<]""")
+# The check tells some problems once for a view, with every line in the text.
+_LINES = re.compile(r"\(line ([\d, ]+)\)")
 
 
 @dataclass(frozen=True)
@@ -38,6 +43,17 @@ class KnownChange:
     where: tuple[str, ...]  # the part of Odoo that changed
     field_of: tuple[str, ...] = ()  # the models that lost the field, when `code` is the name of a field
 
+    def is_named_in(self, finding: Finding) -> bool:
+        """Whether a finding of the module check speaks of the old form."""
+        words = (re.search(r"\w[\w.-]+", code) for code in self.code)
+        names = "|".join(re.escape(word.group()) for word in words if word)
+        return re.search(rf"(?<![\w-])({names})(?!\w)", f"{finding.message} {finding.fix}") is not None
+
+    def is_told_by(self, finding: Finding) -> bool:
+        """Whether a finding that names the old form says the same. A field of that name can be one of another model."""
+        named = any(f"`{model}`" in finding.message for model in self.field_of)
+        return named or not self.field_of or finding.message.startswith("This uses the name ")
+
 
 def known_changes(changes: VersionChanges, lang: str) -> list[KnownChange]:
     """The curated changes between two versions. What two sources tell about the same code is listed once."""
@@ -48,8 +64,13 @@ def known_changes(changes: VersionChanges, lang: str) -> list[KnownChange]:
         *(
             KnownChange(
                 "info" if rule.severity == "tip" else rule.severity,
-                f"[{rule.min_version}] {rule.title}",
-                f"{rule.summary} Instead: {rule.right}" if rule.right and "\n" not in rule.right else rule.summary,
+                *rule_text(
+                    lang,
+                    rule.code,
+                    rule.min_version,
+                    rule.title,
+                    f"{rule.summary} Instead: {rule.right}" if rule.right and "\n" not in rule.right else rule.summary,
+                ),
                 rule.code,
                 where=rule.models,
             )
@@ -59,8 +80,7 @@ def known_changes(changes: VersionChanges, lang: str) -> list[KnownChange]:
         *(
             KnownChange(
                 g.severity,
-                f"[{g.since or to}] {g.area}",
-                f"{g.description} {g.migration}",
+                *rule_text(lang, g.code, g.since or to, g.area, f"{g.description} {g.migration}"),
                 tuple(g.code),
                 where=tuple(g.models),
             )
@@ -78,12 +98,12 @@ def known_changes(changes: VersionChanges, lang: str) -> list[KnownChange]:
 
 
 def _view_change(vc: ViewChange, to: str, lang: str) -> KnownChange:
-    old = vc.old or vc.attribute
+    old, new = vc.old or vc.attribute, new_form(lang, vc.new)
     detail = vc.note if lang == "en" else ""
     return KnownChange(
         "warning",
-        text(lang, "view_change", old=old, new=vc.new or text(lang, "removed")),
-        detail or text(lang, "view_detail" if vc.new else "view_gone", old=old, new=vc.new, to=to),
+        text(lang, "view_change", old=old, new=new or text(lang, "removed")),
+        detail or text(lang, "view_detail" if new else "view_gone", old=old, new=new, to=to),
         tuple(vc.code),
         where=(text(lang, "views", to=to),),
     )
@@ -199,37 +219,58 @@ class UpgradeCheck:
         lang: str = "en",
     ) -> None:
         self.sent, self.db_from, self.db_to, self.lang = sent, db_from, db_to, lang
+        self.to = changes.to_version
         self.known = known_changes(changes, lang)
         self.fields = _Fields(db_to)
 
     def check(self, name: str) -> ModuleFindings:
         module = self._newly_refused(name)
         files = self.sent.files[name]
-        told = {(f.path, f.line) for f in module.findings}
+        told: dict[tuple[str, int], list[Finding]] = {}
+        for finding in module.findings:
+            lines = _LINES.search(finding.message)
+            for line in map(int, lines.group(1).split(",")) if lines else (finding.line,):
+                told.setdefault((finding.path, line), []).append(finding)
+        about: dict[Finding, KnownChange] = {}
+        known: list[Finding] = []
+        reworded: set[Finding] = set()
         found = _find(files, {code for change in self.known for code in change.code})
         for change in self.known:
-            hits = dict.fromkeys(hit for code in change.code for hit in found.get(code, []) if hit not in told)
-            for path, line in hits:
-                severity, detail = change.severity, change.detail
-                if change.field_of and not self.fields.certain(change, files[path]):
+            for path, line in dict.fromkeys(hit for code in change.code for hit in found.get(code, [])):
+                same = [f for f in told.get((path, line), ()) if change.is_named_in(f)]
+                sure = [f for f in same if change.is_told_by(f)] if self.lang != "en" else []
+                if same and not sure:
+                    about.update(dict.fromkeys(same, change))
+                    continue
+                severity = sure[0].severity if sure else change.severity
+                detail = change.detail
+                if change.field_of and (
+                    severity == "warning" if sure else not self.fields.certain(change, files[path])
+                ):
                     severity, detail = "warning", f"{detail} {text(self.lang, 'unsure', old=change.code[0])}"
-                module.findings.append(Finding(severity, "upgrade", path, line, change.title, detail))
-        module.findings.sort(key=lambda f: _ORDER.get(f.severity, 2))
+                known.append(Finding(severity, "upgrade", path, line, change.title, detail))
+                reworded.update(sure)
+        rest = [f for f in module.findings if f not in reworded]
+        if self.lang != "en":
+            rest = [in_language(self.lang, f, self.to, about[f].detail if f in about else "") for f in rest]
+        module.findings = sorted([*rest, *known], key=lambda f: _ORDER.get(f.severity, 2))
         return module
 
     def _newly_refused(self, name: str) -> ModuleFindings:
-        if self.db_to is None:
-            return self.sent.findings(name)
-
         def key(f: Finding) -> tuple[str, int, str, str]:
             return f.path, f.line, f.category, re.sub(r"\d\d\.0\+?", "", f.message)
 
         module = self.sent.check(name, self.db_to)
-        if any(f.severity != "info" for f in module.findings) and self.db_from:
+        if self.db_to and self.db_from and any(f.severity != "info" for f in module.findings):
             before = {key(f) for f in self.sent.check(name, self.db_from).findings}
             module.findings = [f for f in module.findings if key(f) not in before]
         module.findings = [f for f in module.findings if f.severity != "info"]
         return module
+
+
+def first_of(names: list[str], limit: int) -> list[str]:
+    """The first names of a list, with how many more there are."""
+    return names[:limit] + ([f"+{len(names) - limit}"] if names[limit:] else [])
 
 
 def _as_items(modules: list[ModuleFindings]) -> list[dict[str, Any]]:
@@ -242,10 +283,16 @@ def _as_items(modules: list[ModuleFindings]) -> list[dict[str, Any]]:
             "severity": severity,
             "title": title,
             "detail": detail,
-            "locations": where[:MAX_LOCATIONS] + ([f"+{len(where) - MAX_LOCATIONS}"] if where[MAX_LOCATIONS:] else []),
+            "locations": first_of(where, MAX_LOCATIONS),
         }
         for (severity, title, detail), where in places.items()
     ]
+
+
+def _unread(module: ModuleFindings) -> str:
+    """The module with the files that could not be read, or only its name when that is all of them."""
+    files = [path.removeprefix(f"{module.folder}/") for path in module.unread if path != module.folder]
+    return f"{module.name} ({', '.join(first_of(files, MAX_UNREAD))})" if files else module.name
 
 
 def build_plan(
@@ -255,28 +302,38 @@ def build_plan(
 
     ``left_out`` says that there are modules, but they could not be read."""
     from_version, to = changes.from_version, changes.to_version
-    names = ", ".join(sorted(module.name for module in checked.modules)) if checked else ""
-    if checked and names:
-        items = _as_items(checked.modules)
+    modules = sorted(checked.modules, key=lambda module: module.name) if checked else []
+    if modules:
+        items = _as_items(modules)
     else:
         items = [
             {"severity": c.severity, "title": c.title, "detail": c.detail, "locations": list(c.where)}
             for c in known_changes(changes, lang)
         ]
     counts = {severity: sum(1 for i in items if i["severity"] == severity) for severity in _ORDER}
-    sentence = "not_read" if not names else "read" if items else "nothing_found"
-    read = sum(module.files for module in checked.modules) if checked else 0
-    summary = text(lang, sentence, modules=names, files=read, old=from_version, to=to, **counts)
+    # Nothing is said about a module that could not be read, except where something was found in it all the same.
+    read = [module for module in modules if module.findings or not module.unread]
+    said = []
+    if read or not modules:
+        sentence = "not_read" if not modules else "read" if items else "nothing_found"
+        names, files = ", ".join(module.name for module in read), sum(module.files for module in read)
+        said.append(text(lang, sentence, modules=names, files=files, old=from_version, to=to, **counts))
     if len(items) > MAX_ITEMS:
-        summary += " " + text(lang, "first_ones", shown=MAX_ITEMS)
+        said.append(text(lang, "first_ones", shown=MAX_ITEMS))
+    if not modules and changes.missing_steps:
+        said.append(text(lang, "no_list", steps=", ".join(f"{old} -> {new}" for old, new in changes.missing_steps)))
     if left_out:
-        summary += " " + text(lang, "left_out")
-    if checked and names and checked.not_checked:
-        summary += " " + text(lang, "no_time", modules=", ".join(checked.not_checked))
+        said.append(text(lang, "left_out"))
+    if unread := ", ".join(_unread(module) for module in modules if module.unread):
+        said.append(text(lang, "unread", files=unread, to=to))
+    if unseen := sorted({name for module in modules for name in module.unseen}):
+        said.append(text(lang, "unseen", modules=", ".join(unseen)))
+    if checked and checked.not_checked:
+        said.append(text(lang, "no_time", modules=", ".join(checked.not_checked)))
     return {
-        "summary": summary,
+        "summary": " ".join(said),
         "plan": {
-            "module": names or text(lang, "core"),
+            "module": ", ".join(module.name for module in modules) or text(lang, "core"),
             "from_version": from_version,
             "to_version": to,
             "counts": counts,

@@ -42,7 +42,7 @@ from sudoo.mcp.check_process import TooMuch, check_apart
 from sudoo.mcp.request_facts import detect_field, detect_model, place_for_field, screen_to_extend
 from sudoo.mcp.sent_modules import Checked, RefusedFiles
 from sudoo.mcp.server import TOOL_PROFILES
-from sudoo.mcp.upgrade_plan import build_plan
+from sudoo.mcp.upgrade_plan import build_plan, first_of
 from sudoo.mcp.v2_tools import _V4_REG, V2_SUPPORTED_VERSIONS, V4Registry, register_v2_tools
 from sudoo.utils.local_data import snapshot_folder
 
@@ -359,6 +359,8 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                     "folder": module.folder,
                     "critical": module.count("critical"),
                     "warnings": module.count("warning"),
+                    "not_read": first_of(module.unread, 20),
+                    "not_here": module.unseen,
                     "findings": [
                         {"severity": f.severity, "where": f.where, "message": f.message, "fix": f.fix}
                         for f in module.findings

@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from sudoo.intelligence.module_source import ModuleSource
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.intelligence.v4_validator import check_custom_module
 
@@ -47,8 +48,11 @@ class Finding:
 class ModuleFindings:
     name: str
     folder: str
-    files: int = 0
+    files: int = 0  # how many were read
     findings: list[Finding] = field(default_factory=list)
+    # What could not be read, by path: encrypted, broken or not there. The folder of the module stands for all of it.
+    unread: list[str] = field(default_factory=list)
+    unseen: list[str] = field(default_factory=list)  # modules it builds on that are neither here nor in the data
 
     def count(self, severity: str) -> int:
         return sum(1 for f in self.findings if f.severity == severity)
@@ -127,25 +131,33 @@ class SentModules:
         except OSError as exc:
             raise RefusedFiles(f"{path[:200]!r} cannot be written: {exc.strerror}.") from exc
 
-    def check(self, name: str, db: V4SnapshotDB) -> ModuleFindings:
-        """Check one module against one Odoo version."""
-        folder, module = self.folders[name], self.root / name
+    def check(self, name: str, db: V4SnapshotDB | None) -> ModuleFindings:
+        """Check one module against one Odoo version. Without its data, only tell what could not be read."""
+        folder = self.folders[name]
+        checked = ModuleFindings(name, folder, len(self.files[name]))
         try:
-            report = check_custom_module(module, db)
+            module = ModuleSource(self.root / name)
+            report = check_custom_module(module.path, db) if db else None
+            unread = report.unreadable_files.get(name, []) if report else module.unreadable
         except Exception:  # code that nobody foresaw must not take the answer about the other modules along
             logger.exception("The check of a sent module failed")
-            unread = "This module could not be checked, so nothing is known about it."
-            return self.findings(name, [Finding("warning", "check", f"{folder}/__manifest__.py", 1, unread)])
+            checked.unread = [folder]
+            return checked
+        if module.manifest_error:
+            unread = ["__manifest__.py", *unread]
+        checked.unread = [f"{folder}/{rel}" for rel in unread]
+        checked.files -= len(self.files[name].keys() & checked.unread)
+        if report is None:
+            return checked
+        checked.unseen = report.unseen_modules
         here = f"{self.root}/"
         order = {"critical": 0, "warning": 1}
         found = [
             Finding(f.severity, f.category, f"{folder}/{f.file}", f.line, f.message.replace(here, ""), f.fix)
             for f in report.findings
         ]
-        return self.findings(name, sorted(found, key=lambda f: (order.get(f.severity, 2), f.path, f.line, f.message)))
-
-    def findings(self, name: str, found: Iterable[Finding] = ()) -> ModuleFindings:
-        return ModuleFindings(name, self.folders[name], len(self.files[name]), list(found))
+        checked.findings = sorted(found, key=lambda f: (order.get(f.severity, 2), f.path, f.line, f.message))
+        return checked
 
 
 @contextmanager
