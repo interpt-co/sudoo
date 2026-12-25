@@ -36,9 +36,7 @@ class WorkspaceContext:
     workspace_dir: Path = field(default_factory=lambda: Path.cwd() / ".sudoo-workspace")
 
     # Auth
-    anthropic_api_key: str = field(
-        default_factory=lambda: os.environ.get("ANTHROPIC_API_KEY", "") or get_config().anthropic_api_key
-    )
+    anthropic_api_key: str = field(default_factory=lambda: os.environ.get("ANTHROPIC_API_KEY", ""))
     session_token: str = field(default_factory=lambda: secrets.token_urlsafe(32))
 
     # Agent model

@@ -16,7 +16,6 @@ def mock_config():
 
     cfg = SudooConfig(
         odoo_source_path=Path("/tmp/fake-odoo"),
-        anthropic_api_key="test-key",
     )
     with patch("sudoo.workspace.context.get_config", return_value=cfg):
         yield cfg

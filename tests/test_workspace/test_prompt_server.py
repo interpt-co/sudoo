@@ -137,10 +137,7 @@ class TestAuthContext:
 
         with patch(
             "sudoo.workspace.context.get_config",
-            return_value=SudooConfig(
-                odoo_source_path=Path("/tmp/fake"),
-                anthropic_api_key="test",
-            ),
+            return_value=SudooConfig(odoo_source_path=Path("/tmp/fake")),
         ):
             from sudoo.workspace.context import WorkspaceContext
 
@@ -160,10 +157,7 @@ class TestAuthContext:
 
         with patch(
             "sudoo.workspace.context.get_config",
-            return_value=SudooConfig(
-                odoo_source_path=Path("/tmp/fake"),
-                anthropic_api_key="test",
-            ),
+            return_value=SudooConfig(odoo_source_path=Path("/tmp/fake")),
         ):
             from sudoo.workspace.context import WorkspaceContext
 
