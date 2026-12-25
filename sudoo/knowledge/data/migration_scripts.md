@@ -109,8 +109,10 @@ util.rename_model(cr, "old.model", "new.model")
 
 ### Edit a View
 Only for views that live in the database, such as Studio views. The views of your module are read again from its XML files.
+Without `skip_if_not_noupdate=False`, `edit_view` skips most Studio views without a word.
 ```python
-with util.skippable_cm(), util.edit_view(cr, "studio_customization.my_view") as arch:
+view = "studio_customization.my_view"
+with util.skippable_cm(), util.edit_view(cr, view, skip_if_not_noupdate=False) as arch:
     for node in arch.xpath("//field[@name='old_field']"):
         node.set("name", "new_field")
     for node in arch.xpath("//field[@name='removed_field']"):

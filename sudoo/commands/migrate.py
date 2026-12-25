@@ -35,8 +35,9 @@ def analyze(
         raise typer.Exit(1)
 
     from_version = from_version or _version_of(module)
-    if not to_version and from_version:
-        to_version = f"{int(from_version.split('.')[0]) + 1}.0"
+    major = from_version.partition(".")[0]
+    if not to_version and major.isdigit():
+        to_version = f"{int(major) + 1}.0"
     if not to_version:
         error("The manifest does not say for which Odoo version this module is. Name the new version with --to")
         raise typer.Exit(1)

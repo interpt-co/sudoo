@@ -181,7 +181,7 @@ Example: `sale_subscription` → `sale` in 17.0.
 
 ### 3. Raw SQL on View Arch
 **Wrong**: `cr.execute("UPDATE ir_ui_view SET arch_db = ... WHERE id = ...")`
-**Right**: `with util.skippable_cm(), util.edit_view(cr, 'module.view_id') as arch:` and change `arch`. It keeps the JSON format and the translations of the column.
+**Right**: `with util.skippable_cm(), util.edit_view(cr, 'module.view_id', skip_if_not_noupdate=False) as arch:` and change `arch`. It keeps the JSON format and the translations of the column.
 
 ### 4. Hardcoding Database IDs
 **Wrong**: `cr.execute("DELETE FROM ir_ui_view WHERE id = 3128")`
@@ -284,15 +284,17 @@ from odoo.upgrade import util
 
 
 def migrate(cr, version):
-    with util.skippable_cm(), util.edit_view(cr, "studio_customization.my_view") as arch:
+    view = "studio_customization.my_view"
+    with util.skippable_cm(), util.edit_view(cr, view, skip_if_not_noupdate=False) as arch:
         for node in arch.xpath("//field[@name='old_field']"):
             node.set("name", "new_field")
         for node in arch.xpath("//field[@name='removed_field']"):
             node.getparent().remove(node)
 ```
 
-This is for views that live only in the database, such as Studio views, and for records marked `noupdate`. A view that
-your module writes comes back from its XML file with every update, so change the file instead.
+This is for views that live only in the database, such as Studio views. Without `skip_if_not_noupdate=False`, `edit_view`
+skips every view that is not marked `noupdate`, and most Studio views are not. A view that your module writes comes back
+from its XML file with every update, so change the file instead.
 
 **CRITICAL**: Never raw SQL on `ir_ui_view.arch_db`. Since 16.0 it is a JSON column with one text per language, so a text
 function such as `REPLACE` stops the upgrade. `util.edit_view` changes one view. It does not follow to child views or to

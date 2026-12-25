@@ -33,16 +33,18 @@ def migrate(cr, version):
 in every language. It takes no list of operations.
 
 ```python
-with util.skippable_cm(), util.edit_view(cr, "my_module.my_view") as arch:
+view = "studio_customization.my_view"
+with util.skippable_cm(), util.edit_view(cr, view, skip_if_not_noupdate=False) as arch:
     for node in arch.xpath("//field[@name='old_name']"):
         node.set("name", "new_name")
     for node in arch.xpath("//field[@name='removed_name']"):
         node.getparent().remove(node)
 ```
 
-- A view that the module writes itself comes back from its XML file with every update, so fix the file. `edit_view` skips
-  such a view unless it is marked `noupdate`, and `util.skippable_cm()` is what makes that possible without an error. Pass
-  `skip_if_not_noupdate=False` to change it all the same.
+- A view of your module comes back from its XML file with every update, so fix the file. This is why `edit_view` skips every
+  view that is not marked `noupdate`, without a word.
+- Studio does not mark a view when it makes it. Always pass `skip_if_not_noupdate=False` for a Studio view.
+- `util.skippable_cm()` prevents an error when the view is skipped or does not exist.
 - `lxml` keeps the text behind an element in `node.tail`, and `remove()` drops it too. In a QWeb template, keep that text.
 - `edit_view` turns the view on when you name it by `xmlid`. Pass `active=None` to leave it as it is.
 

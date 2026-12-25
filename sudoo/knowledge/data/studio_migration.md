@@ -70,7 +70,7 @@ If `date_order` is renamed to `date`, the automation stops triggering.
 5. **Run standard upgrade** -- Submit dump to upgrade.odoo.com
 6. **Write custom migration scripts** -- For Studio records that need fixing:
    - Fields that Studio made: `util.rename_field()`, which also changes domains and related fields
-   - Views: `with util.skippable_cm(), util.edit_view(cr, xmlid) as arch:` and change `arch`
+   - Views: `with util.skippable_cm(), util.edit_view(cr, xmlid, skip_if_not_noupdate=False) as arch:` and change `arch`
    - Code of server actions: by hand
 
 ### Post-Upgrade
@@ -87,24 +87,16 @@ When migrating from Odoo SaaS to SH (self-hosted), Studio customizations undergo
 - Views need to be separated into proper module files
 - `ir_model_data` module references change from `studio_customization` to the custom module name
 
-## Studio Records Handled by Standard Upgrade
+## What Odoo's Upgrade Does with Studio Records
 
-Some Studio-created records ARE handled by the standard upgrade:
-- **Field column renames**: If a standard field that a Studio `related` field points to gets renamed, the upgrade script renames the column. But the Studio field's `related` attribute string is NOT updated.
-- **Model renames**: `ir_model` and `ir_model_fields` records are updated, but Studio views targeting the old model name are NOT.
+When Odoo renames one of its own fields or models, its upgrade scripts also change the Studio records that point to it:
+- The `related` path and the `depends` list of Studio fields
+- Domains in filters, actions, record rules, automations and views
+- Saved filters, exports and dashboards
 
-## Key Distinction: `handled_by_upgrade`
+They do not change:
+- `<field name="old_field"/>` and xpaths in Studio views
+- Python code of server actions and computed fields. The upgrade report lists the ones that name the old field
+- Field names in mail templates
 
-A Studio impact is marked `handled_by_upgrade=True` ONLY when:
-- The standard upgrade script completely resolves the issue
-- No manual intervention is needed
-- The Studio record will work correctly after upgrade without changes
-
-Examples of `handled_by_upgrade=True`:
-- A Studio custom field on a model that doesn't change -- nothing breaks
-- A Studio field whose underlying column is correctly renamed by standard scripts AND the field definition is updated
-
-Examples of `handled_by_upgrade=False`:
-- A Studio view xpath targeting a restructured element -- scripts don't fix view xpaths
-- A Studio field with `related='old_field_name.value'` -- scripts rename the column but not the related path string
-- A domain expression using a renamed field -- scripts don't update domain strings in arbitrary records
+A field that Odoo removes without a new one leaves work in all of these places.
