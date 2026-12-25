@@ -32,20 +32,29 @@ Odoo provides `UpgradeCase` for writing upgrade-specific tests:
 from odoo.upgrade.testing import UpgradeCase
 
 
-class TestSaleUpgrade(UpgradeCase):
-    def prepare(self, cr):
-        """Set up test data BEFORE upgrade (runs on source version)."""
-        cr.execute("INSERT INTO sale_order ...")
+class TestOrderUpgrade(UpgradeCase):
+    def prepare(self):
+        """Runs before your modules are updated."""
+        order = self.env["my.order"].create({"name": "Upgrade test"})
+        return order.id
 
-    def check(self, cr):
-        """Verify data AFTER upgrade (runs on target version)."""
-        cr.execute("SELECT state FROM sale_order WHERE ...")
-        assert cr.fetchone()[0] == "expected_value"
+    def check(self, order_id):
+        """Runs after it, with what prepare() returned."""
+        self.assertEqual(self.env["my.order"].browse(order_id).state, "draft")
 ```
 
-- `prepare()`: Runs on the SOURCE version database, sets up known test data
-- `check()`: Runs on the TARGET version database, verifies migration correctness
-- Tests are discovered and run automatically during upgrade testing
+- What `prepare()` returns is kept for `check()` and has to fit in JSON, so return ids and not records
+- The test file is `my_module/migrations/tests/test_<name>.py`, with an `__init__.py` beside it
+- `prepare()` leaves test records behind, so never run it on a database that goes to the real upgrade. `IntegrityCase` with
+  one method `invariant()` only compares a value before and after
+
+On a copy that Odoo already upgraded to the new version, with the Odoo of the new version:
+
+```bash
+odoo-bin -d <copy> --upgrade-path=/path/to/upgrade-util/src --test-tags=upgrade.test_prepare --stop-after-init
+odoo-bin -d <copy> --upgrade-path=/path/to/upgrade-util/src -u my_module --stop-after-init
+odoo-bin -d <copy> --upgrade-path=/path/to/upgrade-util/src --test-tags=upgrade.test_check --stop-after-init
+```
 
 ## SH Upgrade Mode
 
@@ -57,27 +66,25 @@ On Odoo.sh, upgrades can be tested via:
 
 ## Neutralization
 
-Before testing, neutralize the database to prevent:
-- Outgoing emails to real customers
-- Cron jobs running against test data
-- External API calls
-- Payment processing
+A copy of a real database still sends emails to real customers, charges cards and calls other services. Neutralize the
+copy before anybody starts Odoo with it:
 
-```sql
--- Standard neutralization
-UPDATE ir_config_parameter SET value = 'true'
-WHERE key = 'database.is_neutralized';
-
--- Disable mail servers
-DELETE FROM ir_mail_server;
-DELETE FROM fetchmail_server;
-
--- Disable crons
-UPDATE ir_cron SET active = false;
-
--- Disable OAuth
-UPDATE auth_oauth_provider SET enabled = false;
+```bash
+odoo-bin neutralize -c /path/to/odoo.conf -d <copy>
 ```
+
+It has to find the same modules as the server, so use the same `addons_path`. A module that it cannot find is skipped
+without a word.
+
+Every Odoo version from 16.0 has this command. Each installed Odoo module switches off its own part: mail servers,
+scheduled actions, payment providers, delivery services, invoicing portals and, from 18.0, webhooks. In 17.0, switch off
+the automation rules that send a webhook by hand. Odoo then shows a banner that the database is neutralized.
+
+- Do not write this SQL yourself. If you only delete or switch off the mail servers, Odoo uses the one from `odoo.conf` or
+  the command line, and the emails go out. `neutralize` adds a mail server that does not exist to prevent that.
+- Your own modules need a file `data/neutralize.sql` for every service that they call. Without it, that connection stays live.
+- Work on the copy, never on the live database: switching these things on again is manual work.
+- Check it before the first test: Settings > Technical > Outgoing Mail Servers shows one active server, with the host `invalid`.
 
 ## CLOC Checks
 
