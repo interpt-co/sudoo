@@ -43,9 +43,14 @@
 - `odoo_guide` gives only advice that is right for the version you ask for. Before, 16.0 got rules of newer versions such as `<list>` and `patch()` with two arguments, and 20.0 was told to write `ir.model.access.csv`.
 - For Odoo 20.0 the guide teaches OWL 3. The code it taught before (`useState`, `static props`) does not open in 20.0.
 - The change lists are checked against real Odoo: every renamed or removed model, field and module. Wrong entries are gone, for example that `sale_subscription` was merged into `sale`, and `quantity_done` leads to `quantity`.
+- A module that Odoo renamed or merged leads to its new name, for example `membership` to `partnership` and `payment_ogone` to `payment_worldline`. Before, such modules were called gone.
+- An upgrade over several versions is right at its end: a new name that a later version removed is no longer advised, and a field that is there again is not called removed.
 - The upgrade tools and `sudoo kb show` name every step that has no change list, and say when the two versions could not be compared. They no longer call a module compatible.
+- `sudoo migrate analyze` and the upgrade plan look for every known change in the Python, XML, JavaScript and CSV files of the module and name the file and line, for example `ir.model.access.csv`, `@api.returns` or `publicWidget`. Modules in `depends` that are gone are part of it. A field is only reported where it is the field that changed, and no longer because its name is a part of another text.
+- `sudoo migrate generate` no longer writes SQL that renames columns of Odoo itself or replaces text in stored views. Both could stop an upgrade.
 - An upgrade from 16.0 to 17.0 is no longer told to use `<list>`.
 - `odoo_check_module` refuses components written for OWL 2 in a module for 20.0: `useState`, `useRef`, `static props`, `t-slot`, and `state.` or `props.` without `this.` in a template. Its advice comes from the same change lists as the guide, so both say the same.
+- `odoo_check_module` reports code that a version removed also where a module would not even load: `@api.returns`, `odoo.registry()`, `SavepointCase`, `toggle_active()`, `registry.clear_cache()`, `useService("rpc")` and the others from the change lists. For 16.0 and 17.0 it advises the calls that these versions have.
 
 ### Added
 - The change list from Odoo 19.0 to 20.0.
