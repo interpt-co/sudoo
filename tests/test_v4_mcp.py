@@ -15,16 +15,24 @@ def _make_mini_odoo_tree(root: Path, version: str = "19.0") -> Path:
     vroot = root / version
     rng_dir = vroot / "odoo" / "odoo" / "addons" / "base" / "rng"
     rng_dir.mkdir(parents=True, exist_ok=True)
-    # Minimal search_view.rng enforcing Odoo 19.0 bare <group> inside <search>
+    # Minimal schemas enforcing Odoo 19.0 bare <group> inside <search>. As in Odoo, they share common.rng.
+    (rng_dir / "common.rng").write_text(
+        """<rng:grammar xmlns:rng="http://relaxng.org/ns/structure/1.0">
+  <rng:define name="field"><rng:element name="field"><rng:attribute name="name"/></rng:element></rng:define>
+</rng:grammar>
+""",
+        encoding="utf-8",
+    )
     (rng_dir / "search_view.rng").write_text(
         """<?xml version="1.0" encoding="UTF-8"?>
 <rng:grammar xmlns:rng="http://relaxng.org/ns/structure/1.0">
+  <rng:include href="common.rng"/>
   <rng:start>
     <rng:element name="search">
       <rng:optional><rng:attribute name="string"/></rng:optional>
       <rng:zeroOrMore>
         <rng:choice>
-          <rng:element name="field"><rng:attribute name="name"/></rng:element>
+          <rng:ref name="field"/>
           <rng:element name="filter">
             <rng:attribute name="name"/>
             <rng:optional><rng:attribute name="string"/></rng:optional>
@@ -53,6 +61,23 @@ def _make_mini_odoo_tree(root: Path, version: str = "19.0") -> Path:
     base = vroot / "odoo" / "odoo" / "addons" / "base"
     (base / "__manifest__.py").write_text(
         '{"name": "Base", "version": "19.0.1.0", "depends": [], "data": ["security/base_groups.xml"]}', encoding="utf-8"
+    )
+    (base / "models").mkdir()
+    (base / "models" / "ir.py").write_text(
+        """from odoo import fields, models
+
+class View(models.Model):
+    _name = "ir.ui.view"
+    name = fields.Char()
+    model = fields.Char()
+    arch = fields.Text()
+    inherit_id = fields.Many2one("ir.ui.view")
+
+class Groups(models.Model):
+    _name = "res.groups"
+    name = fields.Char()
+""",
+        encoding="utf-8",
     )
     (base / "security").mkdir(parents=True, exist_ok=True)
     (base / "security" / "base_groups.xml").write_text(
@@ -221,11 +246,11 @@ def test_v4_build_query_provenance_and_xpath(tmp_path: Path):
     db_path = tmp_path / "19.0.sqlite"
     stats = build_v4_snapshot(vroot, "19.0", db_path)
     assert stats["modules"] == 3
-    assert stats["models"] == 2
+    assert stats["models"] == 4
     assert stats["js_components"] == 1
     assert stats["security_access"] == 1
     assert stats["security_privileges"] == 1
-    assert stats["rng_schemas"] == 1
+    assert stats["rng_schemas"] == 2
 
     db = V4SnapshotDB(db_path)
     try:

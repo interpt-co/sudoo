@@ -32,6 +32,10 @@ VIEW_COLUMNS = (
     "seq",
 )
 
+# Records of these models come with a view of their own, and Odoo derives its external id from theirs.
+_PAGE_MODELS = ("website.page", "website.controller.page")
+
+_RE_LITERAL = re.compile(r"\s*['\"]([\w. -]+)['\"]\s*")
 _RE_REF = re.compile(r"ref\(\s*['\"]([^'\"]+)['\"]\s*\)")
 
 
@@ -43,12 +47,10 @@ class ViewCollector:
 
     def add_file(self, root: etree._Element, module: str, load_rank: int, file_path: str) -> None:
         """Add the views of one XML file, in the order in which they are written."""
-        for node in root.iter("template", "record"):
+        for node in view_nodes(root):
             parent = node.getparent()
-            bare_id = (node.get("id") or "").strip()
+            bare_id = view_id(node)
             if not bare_id or parent is None or parent.tag not in ("odoo", "openerp", "data"):
-                continue
-            if node.tag == "record" and node.get("model") != "ir.ui.view":
                 continue
             values = read_view(node, module)
             place = {"file_path": file_path, "line_no": node.sourceline or 0}
@@ -96,9 +98,35 @@ class ViewCollector:
         return ""
 
 
+def view_nodes(root: etree._Element) -> list[etree._Element]:
+    """The elements of a file that make or change a view, in the order in which they are written."""
+    return [
+        node
+        for node in root.iter("template", "record")
+        if node.tag == "template" or node.get("model") == "ir.ui.view" or _brings_own_view(node)
+    ]
+
+
+def _brings_own_view(record: etree._Element) -> bool:
+    """A web page has its content in a view. Odoo creates that view when the page does not name one."""
+    if record.get("model") not in _PAGE_MODELS:
+        return False
+    names = {item.get("name") for item in record.findall("field")}
+    return "arch" in names and "view_id" not in names
+
+
+def view_id(node: etree._Element) -> str:
+    """The external id of the view an element makes, as it is written, so perhaps without the module."""
+    written = (node.get("id") or "").strip()
+    return f"{written}_ir_ui_view" if written and node.get("model") in _PAGE_MODELS else written
+
+
 def read_view(node: etree._Element, module: str) -> dict[str, Any]:
-    """The values that a `<template>` or a `<record model="ir.ui.view">` sets. What it leaves out is not in the result."""
-    return _template_values(node, module) if node.tag == "template" else _record_values(node, module)
+    """The values that an element from `view_nodes` sets. What it leaves out is not in the result."""
+    if node.tag == "template":
+        return _template_values(node, module)
+    values = _record_values(node, module)
+    return {"view_type": "qweb", **values} if node.get("model") in _PAGE_MODELS else values
 
 
 def qualify_xml_id(xml_id: str, module: str) -> str:
@@ -139,7 +167,11 @@ def _record_values(record: etree._Element, module: str) -> dict[str, Any]:
         # A plain value is written as text or as eval="...", and both are common.
         text = (item.get("eval") or item.text or "").strip()
         if name in ("name", "model"):
-            values[name] = (item.text or "").strip()
+            literal = _RE_LITERAL.fullmatch(item.get("eval") or "")
+            values[name] = literal.group(1) if literal else (item.text or "").strip()
+            if name == "model":
+                # Only Odoo itself can work out something like eval="obj().model".
+                values["has_computed_model"] = bool(item.get("eval")) and not literal
         elif name == "type":
             values["view_type"] = text.strip("'\"")
         elif name == "mode":

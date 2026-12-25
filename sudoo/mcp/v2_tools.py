@@ -129,6 +129,11 @@ class V4Registry:
 _V4_REG = V4Registry()
 
 
+def _not_found(db: V4SnapshotDB, text: str) -> str:
+    """A "not found" answer, with what this snapshot does not cover: missing there is not missing in Odoo."""
+    return f"{text}\n\n{db.coverage_note}" if db.coverage_note else text
+
+
 def _view_not_found(db: V4SnapshotDB, target: str, view_type: str | None, installed: frozenset[str] | None) -> str:
     """Say which views the model does have, when the one that was asked for does not exist."""
     by_type: dict[str, list[str]] = {}
@@ -138,10 +143,11 @@ def _view_not_found(db: V4SnapshotDB, target: str, view_type: str | None, instal
     if not by_type and installed is not None and db.get_view_row(target):
         return f"View `{target}` needs a module that is not in installed_modules (nor needed by one of them)."
     if not by_type:
-        return f"View `{target}` not found in Odoo {db.version}. Try `odoo_search('{target}', '{db.version}', kind='view')`."
-    lines = [f"`{target}` has no {view_type or 'form'} view in Odoo {db.version}. It has these:"]
+        hint = f"Try `odoo_search('{target}', '{db.version}', kind='view')`."
+        return _not_found(db, f"View `{target}` not found in {db.label}. {hint}")
+    lines = [f"`{target}` has no {view_type or 'form'} view in {db.label}. It has these:"]
     lines.extend(f"- **{kind}**: {first_few(ids)}" for kind, ids in by_type.items())
-    return "\n".join(lines)
+    return _not_found(db, "\n".join(lines))
 
 
 def _view_notes(db: V4SnapshotDB, resolved: dict[str, Any]) -> list[str]:
@@ -290,7 +296,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
 
         count = f"the first {shown} hits" if len(rows) > shown else f"{len(rows)} hits"
         limits = f"kind={kind}, module={module}" if module else f"kind={kind}"
-        lines = [f"# Search `{query}` in Odoo {db.version} ({limits}, {count})", ""]
+        lines = [f"# Search `{query}` in {db.label} ({limits}, {count})", ""]
         elsewhere = [] if rows or (kind == "all" and not module) else db.search(query, limit=6)
         if rows:
             lines.extend(map(_symbol_line, rows[:shown]))
@@ -301,6 +307,8 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             lines.extend(map(_symbol_line, elsewhere[:5]))
             if len(elsewhere) > 5:
                 lines.append("- ... there are more.")
+            if db.coverage_note:
+                lines.extend(["", db.coverage_note])
         else:
             hint = (
                 f"No matches found.{_unknown_module(db, module)} Every word of the query has to be part of the name, "
@@ -308,7 +316,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             )
             if can_use("odoo_search_source", version):
                 hint += " `odoo_search_source` searches the source files."
-            lines.append(hint)
+            lines.append(_not_found(db, hint))
 
         gotchas = get_matching_gotchas(db.version, query=query, limit=2)
         if gotchas:
@@ -343,9 +351,8 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
 
         if info is None:
             sug = db.suggest_models(model)
-            return (
-                f"Model `{model}` not found in Odoo {db.version}. Similar: {', '.join(f'`{s}`' for s in sug) or 'none'}"
-            )
+            similar = ", ".join(f"`{s}`" for s in sug) or "none"
+            return _not_found(db, f"Model `{model}` not found in {db.label}. Similar: {similar}")
 
         flt = (filter_text or "").strip().lower()
         # The summary gives a first impression. With a detail or a filter nothing is left out.
@@ -359,7 +366,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             methods_map = {k: v for k, v in methods_map.items() if flt in k.lower()}
 
         lines = [
-            f"# Model `{info['name']}` (Odoo {db.version}, {info['model_type']})",
+            f"# Model `{info['name']}` ({db.label}, {info['model_type']})",
             f"- **Description**: {info['description'] or 'n/a'}",
             f"- **Modules ({len(info['source_modules'])})**: {first_few(info['source_modules'], 999 if detail == 'full' else 15)}",
         ]
@@ -422,6 +429,11 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
                     f"- ... ({len(methods_map) - limit_m} more: pass `detail='methods'` or `filter_text='...'`)"
                 )
 
+        # With detail='methods' nobody asked for fields, and the other way round.
+        looked_at = {"fields": [fields_map], "methods": [methods_map]}.get(detail, [fields_map, methods_map])
+        if flt and not any(looked_at):
+            lines.extend(["", _not_found(db, f"Nothing on `{model}` matches `{flt}` in {db.label}.")])
+
         if detail in ("security", "full"):
             lines.extend(["", f"## Security ({len(sec['acls'])} ACLs, {len(sec['rules'])} rules)"])
             lines.extend(_access_line(a) for a in sec["acls"])
@@ -459,9 +471,9 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             return f"Error: {exc}"
 
         if not stack:
-            return f"Method `{model}.{method}` not found in Odoo {db.version}."
+            return _not_found(db, f"Method `{model}.{method}` not found in {db.label}.")
 
-        head = [f"# Method Stack: `{model}.{method}` (Odoo {db.version}, {len(stack)} definition(s))"]
+        head = [f"# Method Stack: `{model}.{method}` ({db.label}, {len(stack)} definition(s))"]
         if len(stack) > 1:
             head.append(f"- **Load order**: {' -> '.join(entry['source_module'] for entry in stack)}")
         lines = [""]
@@ -521,7 +533,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             return _view_not_found(db, target, view_type, inst)
 
         lines = [
-            f"# Resolved View `{resolved['xml_id']}` (Odoo {db.version})",
+            f"# Resolved View `{resolved['xml_id']}` ({db.label})",
             f"- **Model**: `{resolved['model']}` | **Type**: `{resolved['view_type']}` | **Source**: `{resolved['file_path']}:{resolved['line_no']}`",
             f"- **Inheritance chain ({len(resolved['chain'])})**: "
             + ", ".join(f"`{c['xml_id']}` [{c['source_module']}]" for c in resolved["chain"]),
@@ -535,6 +547,8 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             else:
                 status = f"FAILED: {xp_res['error']}" if xp_res.get("tested", True) else xp_res["error"]
             lines.extend(["", f"## XPath Live Test: `{xpath}` -> **{status}**"])
+            if not xp_res["valid"] and db.coverage_note:
+                lines.append(db.coverage_note)
             for m in xp_res.get("matches", []):
                 lines.append(f"- `{m}`")
             if xp_res.get("match_count", 0) > len(xp_res["matches"]):
@@ -608,7 +622,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
                 lambda b: f"- `{b['bundle_name']}` [{b['source_module']}] ({b['op']}): `{b['pattern']}`",
             ),
         }
-        lines = [f"# Frontend Query `{query}` (Odoo {db.version}, kind={kind})", ""]
+        lines = [f"# Frontend Query `{query}` ({db.label}, kind={kind})", ""]
         for key, (title, line) in sections.items():
             lines += listing(title, res.get(key) or [], shown, line, most=30)
 
@@ -616,7 +630,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             hint = "No frontend matches found. Try a shorter part of the name."
             if can_use("odoo_search_source", version):
                 hint += " `odoo_search_source` searches the source files."
-            lines.append(hint)
+            lines.append(_not_found(db, hint))
 
         gotchas = get_matching_gotchas(db.version, topics=["owl", "assets"], query=query, limit=3)
         if gotchas:
@@ -647,7 +661,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         except Exception as exc:
             return f"Error: {exc}"
 
-        head = [f"# Security Index for `{target}` (Odoo {db.version})"]
+        head = [f"# Security Index for `{target}` ({db.label})"]
         lines = [""]
         if sec["privileges"]:
             lines.append(f"## Group Privileges (`res.groups.privilege`, {len(sec['privileges'])})")
@@ -693,7 +707,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             lines.append("")
 
         if not any(sec.values()):
-            lines.append(f"No security records matched `{target}`.")
+            lines.append(_not_found(db, f"No security records matched `{target}`."))
 
         gotchas = get_matching_gotchas(
             db.version, models=[target, "res.groups", "ir.rule"], topics=["security"], limit=3
@@ -722,12 +736,12 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         try:
             db = reg.get_db(version)
             shown = min(max(limit, 1), 40)
-            lines = [f"# Odoo {db.version} Artifacts (kind={kind})", ""]
+            lines = [f"# {db.label} Artifacts (kind={kind})", ""]
 
             if kind == "module" and (module or query):
                 m = db.get_module(module or query)
                 if not m:
-                    return f"Module `{module or query}` not found in Odoo {db.version}."
+                    return _not_found(db, f"Module `{module or query}` not found in {db.label}.")
                 lines.extend(
                     [
                         f"## Module `{m['name']}` ({m['edition']})",
@@ -748,7 +762,8 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
                 else:
                     rows = db.query_artifacts(kind=kind, model=model, module=module, query=query, limit=shown + 1)
                     title, line = "Records", functools.partial(_record_line, whole=len(rows) == 1)
-                nothing = ["Nothing found. Try a shorter `query`, or leave out `model` or `module`."]
+                hint = "Nothing found. Try a shorter `query`, or leave out `model` or `module`."
+                nothing = [hint if kind == "upgrade_util" else _not_found(db, hint)]
                 lines += listing(title, rows, shown, line, most=40) or nothing
         except Exception as exc:
             return f"Error: {exc}"
@@ -815,9 +830,13 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         version: str,
         from_version: str | None = None,
     ) -> str:
-        """Validate a custom Odoo module in <50ms against the target version's snapshot: live RelaxNG view validation, live XPath checks, removed fields/imports, security load order, OWL/JS patch arity, N+1 loops, and migration idempotency.
+        """Validate a custom Odoo module against the target version's snapshot: official view format (RelaxNG), the places view changes point at, field and model names in views, records and decorators, removed syntax and imports, files missing from the manifest, access rights, OWL/JS patch arity, N+1 loops, and migration idempotency.
 
-        Always run this before finishing your edits to catch install/runtime errors early!
+        Always run this before finishing your edits to catch install/runtime errors early! Only the Odoo modules reachable
+        through `depends` count as installed. CRITICAL means that Odoo refuses the module or ignores that part of it: fix it.
+        A WARNING can also be something the check cannot see (Odoo Enterprise, another custom module, Studio fields):
+        verify it, and do not remove working code because of it. Other custom modules are read when they stand in the
+        same folder as this one.
 
         Args:
             module_path: Absolute path to the custom module directory containing __manifest__.py.
@@ -833,18 +852,19 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         except Exception as exc:
             return f"Error checking module: {exc}"
 
-        status = (
-            "PASS (0 critical issues)"
-            if rep.critical_count == 0
-            else f"FAIL ({rep.critical_count} critical, {rep.warning_count} warnings)"
-        )
+        verdict = "PASS" if rep.critical_count == 0 else "FAIL"
         lines = [
-            f"# Module Check: `{rep.module_name}` (Odoo {rep.target_version}) -> **{status}**",
-            f"Checked {rep.views_checked} view(s), {rep.rng_validated} RelaxNG schema(s), {rep.xpaths_verified} live XPath(s).",
-            "",
+            f"# Module Check: `{rep.module_name}` (Odoo {rep.target_version}) -> "
+            f"**{verdict} ({rep.critical_count} critical, {rep.warning_count} warnings)**",
+            f"Compared with {db.label}: {rep.views_checked} view(s), {rep.anchors_verified} change(s) to other views, "
+            f"{rep.fields_verified} field name(s) in views, {rep.rng_validated} view(s) against Odoo's official format.",
         ]
+        if rep.unseen_modules:
+            names = ", ".join(f"`{name}`" for name in rep.unseen_modules)
+            lines.append(f"Not checked: everything that comes from {names}, because this snapshot does not have it.")
+        lines.append("")
         if not rep.findings:
-            lines.append("All static, RelaxNG, XPath, security, OWL/JS, and version-compatibility checks passed!")
+            lines.append("No problems found by these checks. An install on a test database is still the final proof.")
             return "\n".join(lines)
 
         order = {"critical": 0, "warning": 1, "info": 2}

@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 from sudoo.cli import app
 from sudoo.intelligence import snapshot_downloader
 from sudoo.intelligence.v4_store import V4_DATA_REVISION, V4SnapshotDB
+from tests.odoo_tree import make_revision_1
 from tests.view_tree import Source, after, fields_of, view
 
 
@@ -23,17 +24,6 @@ def source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Source:
     return Source.with_sales(tmp_path)
 
 
-def _make_revision_1(path: Path) -> None:
-    """Turn a snapshot into one as the first release published it."""
-    old = "xml_id, bare_id, model, view_type, inherit_id, priority, source_module, load_rank, file_path, line_no, arch, field_refs_json"
-    with sqlite3.connect(path) as conn:
-        conn.executescript(
-            f"""CREATE TABLE old_views AS SELECT {old} FROM views ORDER BY seq; DROP TABLE views;
-            ALTER TABLE old_views RENAME TO views; DELETE FROM meta WHERE key = 'data_revision';"""
-        )
-    conn.close()
-
-
 def test_a_snapshot_of_the_first_revision_still_works(source: Source):
     page = '<template id="page"><p/></template><template id="more" inherit_id="page"><p position="after"><b/></p></template>'
     off = '<template id="off" inherit_id="page" active="False"><p position="after"><i/></p></template>'
@@ -41,7 +31,7 @@ def test_a_snapshot_of_the_first_revision_still_works(source: Source):
     changes = view("form_stock", after("partner", "a") + after("date", "b"), "sale.order_form")
     source.module("web", ["sale"], {"views/v.xml": page + off + copy + changes})
     source.build(community_only=True).close()
-    _make_revision_1(source.root / "cache" / "19.0.sqlite")
+    make_revision_1(source.root / "cache" / "19.0.sqlite")
     db = V4SnapshotDB(source.root / "cache" / "19.0.sqlite")
     assert fields_of(db.resolve_view("order")) == ["partner", "a", "date", "b"]
     arch = db.resolve_view("web.page")["arch"]
@@ -54,14 +44,14 @@ def test_the_note_about_old_data_names_the_command_that_helps(source: Source):
     """A download never replaces data that was built with Enterprise, so there only a new build helps."""
     path = source.root / "cache" / "19.0.sqlite"
     source.build(community_only=True).close()
-    _make_revision_1(path)
+    make_revision_1(path)
     assert f"run `sudoo snapshot pull 19.0 --output {path.parent}` and" in V4SnapshotDB(path).outdated_note
 
     # As the command does it: the versions stand next to each other in the source folder.
     (source.root / "tree").rename(source.root / "19.0")
     command = ["snapshot", "build-v4", "19.0", "--source", str(source.root), "--output", str(path.parent)]
     assert CliRunner().invoke(app, command).exit_code == 0
-    _make_revision_1(path)
+    make_revision_1(path)
     note = V4SnapshotDB(path).outdated_note
     assert f"run `sudoo {' '.join(command)}` and" in note
     assert "pull" not in note
@@ -76,7 +66,7 @@ def test_a_template_that_is_cut_in_old_data_is_not_called_wrong(source: Source):
     )
     source.build().close()
     path = source.root / "cache" / "19.0.sqlite"
-    _make_revision_1(path)
+    make_revision_1(path)
     with sqlite3.connect(path) as conn:
         conn.execute("UPDATE views SET arch = substr(arch, 1, 40) WHERE xml_id = 'account.invoice'")
     conn.close()
@@ -110,7 +100,7 @@ def published(source: Source, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     old = tmp_path / "old" / "19.0.sqlite"
     old.parent.mkdir()
     old.write_bytes(new.read_bytes())
-    _make_revision_1(old)
+    make_revision_1(old)
     release = Release(tmp_path, monkeypatch)
     release.publish(release.previous, old)
     return release, new, old
@@ -198,5 +188,5 @@ def test_data_built_with_enterprise_is_never_replaced_by_a_download(published, s
     release, new, _old = published
     release.publish(release.current, new)
     source.build().close()
-    _make_revision_1(tmp_path / "cache" / "19.0.sqlite")
+    make_revision_1(tmp_path / "cache" / "19.0.sqlite")
     assert _revision(snapshot_downloader.download_v4_snapshot("19.0", tmp_path / "cache")) == 1

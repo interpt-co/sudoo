@@ -229,8 +229,8 @@ def test_the_module_check_accepts_anchors_of_every_change(source: Source, tmp_pa
     custom.module("bad", ["stock"], {"views/v.xml": view("bad", good + old, "sale.order_form")})
     folder = custom.root / "tree" / "odoo" / "addons"
     answer = source.ask("odoo_check_module", module_path=str(folder / "good"), version="19.0")
-    assert "3 live XPath(s)" in answer
-    assert "matched 0 elements" not in answer
+    assert "3 change(s) to other views" in answer
+    assert "finds nothing" not in answer
     # Old syntax is found in the last change too.
     assert "`<tree>`" in source.ask("odoo_check_module", module_path=str(folder / "bad"), version="19.0")
 

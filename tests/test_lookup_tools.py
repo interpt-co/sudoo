@@ -16,7 +16,7 @@ from sudoo.intelligence.v4_indexer import build_v4_snapshot
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.mcp.v2_tools import V4Registry, register_v2_tools
 from sudoo.mcp.version_diff import compare_versions
-from tests.test_snapshot_revisions import _make_revision_1
+from tests.odoo_tree import make_revision_1
 from tests.test_v4_mcp import _make_mini_odoo_tree
 
 ACCESS_COLUMNS = "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n"
@@ -468,7 +468,7 @@ def test_older_data_does_not_know_the_values_of_a_field_with_a_later_definition(
         with sqlite3.connect(tmp_path / "cache" / f"{version}.sqlite") as db:
             db.execute("UPDATE model_fields SET attrs_json = json_remove(attrs_json, '$.selection', '$.selection_add')")
             db.execute("UPDATE model_fields SET domain = '' WHERE domain LIKE '[(''a'', %'")
-        _make_revision_1(tmp_path / "cache" / f"{version}.sqlite")
+        make_revision_1(tmp_path / "cache" / f"{version}.sqlite")
     answer = diff("item")
     assert "does not have the values of**: `kind`, `level`, `method`, `mood`, `only_added`" in answer
     assert "`kind`: " not in answer and "`method`: " not in answer and "`line_ids`" not in answer
@@ -488,7 +488,7 @@ def test_older_data_does_not_know_whether_a_field_is_calculated_by_code(diff, tm
             "INSERT INTO model_fields(model_name, field_name, source_module, load_rank, field_type) "
             "VALUES ('item', 'line_ids', 'item_stock', 999, 'One2many')"
         )
-    _make_revision_1(tmp_path / "cache" / "19.0.sqlite")
+    make_revision_1(tmp_path / "cache" / "19.0.sqlite")
     for versions in ({}, {"from_version": "19.0", "to_version": "18.0"}):
         answer = diff("item", **versions)
         assert "`total`: " not in answer and "does not have the compute of**: `total`\n" in answer
