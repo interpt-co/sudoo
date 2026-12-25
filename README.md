@@ -200,7 +200,8 @@ Use `--profile cloud` (or `SUDOO_MCP_PROFILE=cloud`) to expose only these tools.
 - Develop locally in Claude Code, Cursor or Codex with the `odoo_*` tools, then build on an isolated staging or dev branch, read the live logs, take a backup and promote, all from the same MCP session.
 - Managed Odoo 16.0 to 19.0 hosted in the EU (GDPR), Community or your own Enterprise licence.
 - Git staging and dev branches get sanitized (neutralized) database copies, with outgoing mail caught by Mailpit.
-- Browser and CLI shell, automatic daily backups, and bring-your-own-key AI with no markup.
+- Browser and CLI shell, and automatic daily backups.
+- Your own AI assistant does the work over MCP: no AI key to set up, and nothing to pay us for AI.
 
 | Plan | EUR / month, excluding VAT | Workers | Storage | Branches |
 | :--- | ---: | ---: | ---: | :--- |

@@ -150,7 +150,7 @@ def test_instructions_cover_tools_and_cloud():
     text = SUDOO_MCP_INSTRUCTIONS
     for tool in ("odoo_search", "odoo_model", "odoo_method", "odoo_view", "odoo_diff", "odoo_check_module"):
         assert tool in text
-    for fact in ("https://sudoo.io", "/api/v1/t/mcp", "EUR 49", "EUR 99", "EUR 249", "Odoo.sh", "GDPR", "BYOK"):
+    for fact in ("https://sudoo.io", "/api/v1/t/mcp", "EUR 49", "EUR 99", "EUR 249", "Odoo.sh", "GDPR"):
         assert fact in text
     assert "MIT" in text
     assert "SUDOO_CLOUD_TOKEN" in text
@@ -219,7 +219,6 @@ def test_cloud_info_works_without_token_or_network(no_token, monkeypatch):
     assert prices == {"Starter": 49, "Growth": 99, "Scale": 249}
     assert data["pricing"]["currency"] == "EUR"
     assert "pricing" in data["vs_odoo_sh"]
-    assert "BYOK" in data["byok_ai"] or "Bring your own" in data["byok_ai"]
     assert data["odoo_versions"] == ["16.0", "17.0", "18.0", "19.0"]
 
 

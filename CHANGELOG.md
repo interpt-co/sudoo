@@ -69,6 +69,7 @@
 - `anthropic` is only installed with the `mcp` extra.
 - The Sudoo Cloud plans and the Odoo.sh comparison are read from one file, `sudoo/mcp/plan_catalog.json`. The comparison is now worked out from the public Odoo.sh list prices for the same workers, storage and staging branches: 139, 282 and 580 EUR a month.
 - Every Sudoo Cloud price says that VAT is excluded.
+- The texts about Sudoo Cloud no longer offer AI with keys of your own. Your own assistant does the work there.
 
 ### Removed
 - The first generation of MCP tools, which needed data files in a format that is no longer published. The profiles `intelligence` and `upgrade` now give `v2`, and `dev` gives `v2_dev`. `--include-rag` has no effect any more: the profile `all` has the rag tools when `sudoo[rag]` is installed.
