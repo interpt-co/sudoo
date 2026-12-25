@@ -124,7 +124,7 @@ def check_access(module: ModuleSource, scope: ModuleScope, vnum: float, report: 
                 "security",
                 rel,
                 1,
-                "`ir.model.access` was REMOVED in Odoo 20.0 and replaced by unified `ir.access` (`security/ir.access.csv`).",
+                f"This file stops the install, because Odoo {one_list.min_version} removed the model `ir.model.access`.",
                 one_list.do,
             )
         try:

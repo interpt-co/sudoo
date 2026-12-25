@@ -13,6 +13,7 @@ from sudoo.intelligence.view_checks import ViewChecker
 from sudoo.intelligence.view_records import view_nodes
 from sudoo.knowledge.playbooks import changed_by
 from sudoo.knowledge.renamed_fields import renamed_field_hint
+from sudoo.knowledge.rules import GotchaRule
 
 _OWN_HELPER = re.compile(r"\bself\.(_\w+)\(")
 
@@ -30,7 +31,7 @@ def check_xml_files(module: ModuleSource, scope: ModuleScope, vnum: float, repor
                 model = node.get("model") or ""
                 if node in screens:
                     views.check(src.rel, node)
-                if model and scope.model(model) is None and not _is_replaced(model, vnum):
+                if model and scope.model(model) is None and not _replaced(model, vnum):
                     unknown.setdefault(model, []).append(node)
                 elif model:
                     _check_record(node, model, src.rel, scope, vnum, report)
@@ -49,9 +50,9 @@ def _read_by_create(model: str, name: str, scope: ModuleScope) -> bool:
     return any(f"'{name}'" in source for source in [create, *(m["source"] for m in helpers)])
 
 
-def _is_replaced(model: str, vnum: float) -> bool:
-    """Odoo 20.0 has one model for access rights and record rules in the place of these two."""
-    return model in ("ir.rule", "ir.model.access") and changed_by("sec_ir_access_20", vnum) is not None
+def _replaced(model: str, vnum: float) -> GotchaRule | None:
+    """Newer versions have one model for access rights and record rules in the place of these two."""
+    return changed_by("sec_ir_access_20", vnum) if model in ("ir.rule", "ir.model.access") else None
 
 
 def _report_unknown_model(
@@ -74,14 +75,14 @@ def _check_record(
     rec: etree._Element, model: str, rel: str, scope: ModuleScope, vnum: float, report: ModuleCheckReport
 ) -> None:
     rid = rec.get("id") or ""
-    if _is_replaced(model, vnum):
+    if one_list := _replaced(model, vnum):
         report.add(
             "critical",
             "security",
             rel,
             rec.sourceline,
-            f"`{model}` model was REMOVED in Odoo 20.0 (record `{rid}` will crash with KeyError: '{model}'!).",
-            changed_by("sec_ir_access_20", vnum).do,
+            f"Record `{rid}` stops the install, because Odoo {one_list.min_version} removed the model `{model}`.",
+            one_list.do,
         )
         return
 

@@ -41,6 +41,7 @@ What to know before you compare:
 
 - These runs are from December 2026 with sudoo 1.0. The `sudoo` arm had more than a new installation has: snapshots that included Odoo Enterprise, and the full Odoo source behind `odoo_read_source` and `odoo_search_source`. Agents used those two tools in 29 of its 49 runs.
 - Six of the ten tasks need Odoo Enterprise. They are private, so nobody else can repeat that part. The other four are `t02`, `t03`, `t06` and `t10` in [`evals/tasks`](evals/tasks).
+- `Gemini 3.5 Flash-Lite` was run on nine of the ten tasks.
 - `t04` and `t08` are not counted. At the time, one named a file that Odoo 20.0 no longer has, and the other accepted a screen that did not open in 20.0. Both are corrected, and `python -m evals run` now gives the `sudoo` arm only what a new installation has. The new form has not been run with agents yet.
 
 ---

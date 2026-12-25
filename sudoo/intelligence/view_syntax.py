@@ -7,7 +7,7 @@ import re
 from lxml import etree
 
 from sudoo.intelligence.check_report import ModuleCheckReport
-from sudoo.knowledge.playbooks import _ver_num, changed_by
+from sudoo.knowledge.playbooks import RULE_BY_ID, _ver_num, changed_by
 
 # Odoo translates these attributes, so a change cannot use them to say which element it means.
 _TRANSLATED = [
@@ -74,13 +74,14 @@ def check_syntax(rel: str, node: etree._Element, arch: etree._Element, version: 
     if lists := changed_by("views_list_not_tree_18", vnum):
         tell("tree", "critical", f"uses the old `<tree>` tag, which Odoo {version} rejects", lists.do)
     else:
-        text = f"uses the `<list>` tag, which exists only from Odoo 18.0 and not in {version}"
-        tell("list", "critical", text, "Replace `<list>` with `<tree>`.")
+        text = f"uses the `<list>` tag, which Odoo {version} does not know"
+        tell("list", "critical", text, RULE_BY_ID["views_list_not_tree_18"].before)
     if modifiers := changed_by("views_inline_modifiers_17", vnum):
-        tell("attrs", "critical", "uses `attrs` or `states`, which Odoo 17.0 removed", modifiers.do)
+        text = f"uses `attrs` or `states`, which Odoo {modifiers.min_version} removed"
+        tell("attrs", "critical", text, modifiers.do)
     if cards := changed_by("views_kanban_card_19", vnum):
-        text = 'uses `t-name="kanban-box"`, which Odoo 19.0 removed: the screen does not open'
+        text = f'uses `t-name="kanban-box"`, which Odoo {cards.min_version} removed: the screen does not open'
         tell("kanban-box", "critical", text, cards.do)
     elif cards := changed_by("views_kanban_card_18", vnum):
-        text = 'uses `t-name="kanban-box"`, which still works in Odoo 18.0 but not in 19.0'
+        text = f'uses `t-name="kanban-box"`, the old name of the template, which still works in Odoo {version}'
         tell("kanban-box", "warning", text, f"Nothing has to change now. {cards.do}")

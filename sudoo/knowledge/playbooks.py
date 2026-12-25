@@ -201,12 +201,12 @@ _PRACTICES: tuple[GotchaRule, ...] = (
 )
 
 GOTCHA_RULES: tuple[GotchaRule, ...] = (*bundled_rules(), *_PRACTICES)
-_BY_ID = {rule.id: rule for rule in GOTCHA_RULES}
+RULE_BY_ID = {rule.id: rule for rule in GOTCHA_RULES}
 
 
 def changed_by(rule_id: str, vnum: float) -> GotchaRule | None:
     """The rule when it holds in this version, or None when the old form is still right."""
-    rule = _BY_ID[rule_id]
+    rule = RULE_BY_ID[rule_id]
     return rule if _ver_num(rule.min_version) <= vnum <= _ver_num(rule.max_version) else None
 
 
