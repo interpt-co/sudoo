@@ -33,7 +33,10 @@ Building or upgrading Odoo modules:
 - odoo_guide: version-specific conventions and pitfalls (e.g. list vs tree, invisible= vs attrs).
 - odoo_diff: what changed for a model or view between two versions; start every upgrade here.
 - odoo_check_module: validate the module (RelaxNG, live XPath, imports, security, removed APIs). Run it before
-  you call the work done, and fix every critical finding.
+  you call the work done, and fix every critical finding. A warning can be something the snapshot cannot see:
+  verify it, and do not remove working code because of it.
+- The snapshots that download by themselves hold Odoo Community only. "Not found" says nothing about Enterprise
+  modules or about other custom modules.
 - The first question about an Odoo version downloads its data (about 20 MB, once). That can take a minute.
 
 Sudoo Cloud (https://sudoo.io), optional managed hosting that pairs natively with sudoo:
