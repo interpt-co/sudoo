@@ -354,7 +354,7 @@ class V4SnapshotDB:
         # The snapshots that download by themselves hold Odoo Community only.
         self.is_community: bool = "community" in (meta.get("edition"), self.source_root)
         self._depends_cache: dict[str, list[str]] | None = None
-        self._rng_cache: dict[str, etree.RelaxNG] = {}
+        self._rng_cache: dict[str, etree.RelaxNG | None] = {}
 
     def close(self) -> None:
         self._conn.close()
@@ -669,57 +669,49 @@ class V4SnapshotDB:
     # RelaxNG Validation using exact embedded Odoo *.rng schemas
     # ------------------------------------------------------------------
 
-    def validate_view_rng(self, arch_elem: etree._Element, view_type: str) -> list[str]:
-        """Validate a view root element against this Odoo version's official RelaxNG schema."""
-        vtype_map = {
-            "list": "list_view.rng",
-            "tree": "list_view.rng",
-            "search": "search_view.rng",
-            "calendar": "calendar_view.rng",
-            "pivot": "pivot_view.rng",
-            "graph": "graph_view.rng",
-            "activity": "activity_view.rng",
-        }
-        rng_name = vtype_map.get(view_type)
-        if not rng_name:
-            return []
+    def validate_view_rng(self, arch_elem: etree._Element) -> list[str] | None:
+        """Validate a view root element against this Odoo version's official RelaxNG schema.
 
-        rng = self._get_rng(rng_name)
+        Returns the schema errors (empty when the view is valid), or None when Odoo has no schema
+        for this kind of view in this version, or when the schema could not be loaded.
+        """
+        rng = self._get_rng(f"{arch_elem.tag}_view.rng")
         if rng is None:
-            return []
-
+            return None
         if rng.validate(arch_elem):
             return []
-        return [str(err) for err in rng.error_log][:8]
+        # The parser names the innermost problem first, the rest follows from it.
+        return list(dict.fromkeys(error.message for error in rng.error_log))[:4]
 
     def _get_rng(self, filename: str) -> etree.RelaxNG | None:
-        if filename in self._rng_cache:
-            return self._rng_cache[filename]
+        if filename not in self._rng_cache:
+            compiled = None
+            try:
+                doc = self._rng_document(filename)
+                compiled = etree.RelaxNG(doc) if doc is not None else None
+            except (etree.LxmlError, KeyError) as exc:
+                logger.warning("Could not load the view schema %s of Odoo %s: %s", filename, self.version, exc)
+            self._rng_cache[filename] = compiled
+        return self._rng_cache[filename]
+
+    def _rng_document(self, filename: str) -> etree._Element | None:
+        """Parse a stored schema with its includes written out.
+
+        libxml2 looks for an included file on disk, and the snapshot has none, so the definitions
+        of the included grammar take the place of the <include> node.
+        """
         row = self._conn.execute("SELECT content FROM rng_schemas WHERE filename = ?", (filename,)).fetchone()
         if row is None:
             return None
-        all_rngs = {
-            r["filename"]: r["content"]
-            for r in self._conn.execute("SELECT filename, content FROM rng_schemas").fetchall()
-        }
-
-        class _DBResolver(etree.Resolver):
-            def resolve(self, url, pubid, context):
-                fname = Path(url).name
-                if fname in all_rngs:
-                    return self.resolve_string(all_rngs[fname], context)
-                return None
-
-        parser = etree.XMLParser()
-        parser.resolvers.add(_DBResolver())
-        try:
-            doc = etree.fromstring(row["content"].encode("utf-8"), parser=parser)
-            compiled = etree.RelaxNG(doc)
-            self._rng_cache[filename] = compiled
-            return compiled
-        except Exception as exc:
-            logger.debug("Could not compile RNG %s: %s", filename, exc)
-            return None
+        root = etree.fromstring(row["content"].encode("utf-8"))
+        for include in list(root.iter("{*}include")):
+            grammar = self._rng_document(Path(include.get("href") or "").name)
+            if grammar is None:
+                raise KeyError(f"{include.get('href')} is not in the snapshot")
+            for definition in grammar:
+                include.addprevious(definition)
+            include.getparent().remove(include)
+        return root
 
     # ------------------------------------------------------------------
     # Frontend (OWL / JS / Registries / Patches / QWeb / Assets)

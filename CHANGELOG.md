@@ -10,6 +10,7 @@
 - `view_type` `list` and `tree` mean the same in every version, and when a model has no view of a type the answer lists what it has.
 - Modules are ordered as in Odoo, so `odoo_method` shows the override that wins last.
 - Two programs that download the same snapshot at the same moment no longer disturb each other.
+- `odoo_check_module` really validates list, search, calendar, pivot, graph and activity views with Odoo's RelaxNG schemas. Before, no schema could be loaded and the report still counted them.
 - Access rights, record rules and actions of models with an underscore in their name (such as `l10n_latam.document.type`) are found under the real name.
 - Relational fields of `res.partner` written with a type annotation (18.0 and later), models outside `models/`, `wizard/` and `report/`, and what a field with `delegate=True` brings along are in the index.
 

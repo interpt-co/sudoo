@@ -15,16 +15,24 @@ def _make_mini_odoo_tree(root: Path, version: str = "19.0") -> Path:
     vroot = root / version
     rng_dir = vroot / "odoo" / "odoo" / "addons" / "base" / "rng"
     rng_dir.mkdir(parents=True, exist_ok=True)
-    # Minimal search_view.rng enforcing Odoo 19.0 bare <group> inside <search>
+    # Minimal schemas enforcing Odoo 19.0 bare <group> inside <search>. As in Odoo, they share common.rng.
+    (rng_dir / "common.rng").write_text(
+        """<rng:grammar xmlns:rng="http://relaxng.org/ns/structure/1.0">
+  <rng:define name="field"><rng:element name="field"><rng:attribute name="name"/></rng:element></rng:define>
+</rng:grammar>
+""",
+        encoding="utf-8",
+    )
     (rng_dir / "search_view.rng").write_text(
         """<?xml version="1.0" encoding="UTF-8"?>
 <rng:grammar xmlns:rng="http://relaxng.org/ns/structure/1.0">
+  <rng:include href="common.rng"/>
   <rng:start>
     <rng:element name="search">
       <rng:optional><rng:attribute name="string"/></rng:optional>
       <rng:zeroOrMore>
         <rng:choice>
-          <rng:element name="field"><rng:attribute name="name"/></rng:element>
+          <rng:ref name="field"/>
           <rng:element name="filter">
             <rng:attribute name="name"/>
             <rng:optional><rng:attribute name="string"/></rng:optional>
@@ -225,7 +233,7 @@ def test_v4_build_query_provenance_and_xpath(tmp_path: Path):
     assert stats["js_components"] == 1
     assert stats["security_access"] == 1
     assert stats["security_privileges"] == 1
-    assert stats["rng_schemas"] == 1
+    assert stats["rng_schemas"] == 2
 
     db = V4SnapshotDB(db_path)
     try:

@@ -609,9 +609,9 @@ def _check_xml_files(
                     "graph",
                     "activity",
                 ):
-                    report.rng_validated += 1
-                    rng_errors = db.validate_view_rng(arch_root, arch_root.tag)
-                    for rerr in rng_errors:
+                    rng_errors = db.validate_view_rng(arch_root)
+                    report.rng_validated += rng_errors is not None
+                    for rerr in rng_errors or ():
                         fix_hint = ""
                         if arch_root.tag == "search" and "Invalid attribute" in rerr and "element group" in rerr:
                             fix_hint = "In Odoo 19.0+, `<group>` inside `<search>` must have NO `expand` or `string` attributes — use bare `<group>`!"
