@@ -117,13 +117,16 @@ class ViewChecker:
         view: View,
         installed: frozenset[str] | None = None,
         without: str = "",
+        only_lineage: bool = False,
     ) -> CombinedView | None:
-        """The screen a view belongs to with everything loaded so far, or None when its base cannot be read."""
+        """The screen a view belongs to with everything loaded so far, or None when its base cannot be read.
+
+        With `only_lineage` it has no other changes than the ones this view builds on.
+        """
         installed = installed or self.scope.installed
         lineage = self._lineage(view, installed)
         if not lineage:
             return None
-        # A view can change one that is switched off, such as an option of the web shop. It counts as switched on here.
         needed = {v["xml_id"] for v in lineage}
 
         def changes_of(parent: View) -> list[View]:
@@ -133,7 +136,8 @@ class ViewChecker:
                 if row["source_module"] in installed and row["xml_id"] not in self._own
             ]
             rows += [v for v in self._own.values() if v["inherit_id"] == parent["xml_id"] and v["xml_id"] != without]
-            rows = [{**row, "active": 1} if row["xml_id"] in needed else row for row in rows]
+            if only_lineage:
+                rows = [{**row, "active": 1} for row in rows if row["xml_id"] in needed]
             return sorted(rows, key=lambda row: row["priority"])
 
         lineage = [v for v in lineage if v["mode"] == "primary"]
@@ -160,8 +164,11 @@ class ViewChecker:
             return
 
         anchors = _changes(arch) if view["inherit_id"] else []
+        # Such as an option of the web shop. Odoo tests a change to it only when somebody switches the option on, and
+        # then switches off the ones it replaces. So it is tested here without any other change.
+        option = next((v["xml_id"] for v in self._lineage(view) if v["mode"] != "primary" and not v["active"]), "")
         self._own[view["xml_id"]] = {**view, "arch": _arch_with_lines(arch, anchors)}
-        screen = self._screen(self._own[view["xml_id"]])
+        screen = self._screen(self._own[view["xml_id"]], only_lineage=bool(option))
         self._own[view["xml_id"]] = view
         if screen is None:
             text = "the screen it belongs to cannot be read, so it was not checked"
@@ -171,7 +178,7 @@ class ViewChecker:
             return  # a view it builds on does not belong to the screen, and that one is reported
         if view["inherit_id"]:
             self.report.anchors_verified += len(anchors)
-            self._check_changes(rel, arch, view, screen)
+            self._check_changes(rel, arch, view, screen, option)
         if not _is_page(screen.applied[0]):
             self._check_fields(rel, node, view, screen)
             self._check_format(rel, node, view, screen)
@@ -217,7 +224,7 @@ class ViewChecker:
     def _check_model(self, rel: str, node: etree._Element, view: View) -> bool:
         """Whether the model of a view fits, so that it can be tested on its screen."""
         lineage = self._lineage(view)
-        if not lineage:
+        if not lineage or view.get("has_computed_model"):
             return True
         is_page = _is_page(lineage[0])  # a web page or a document has no model
         parent = lineage[-2] if len(lineage) > 1 else view
@@ -246,7 +253,10 @@ class ViewChecker:
     def _is_opened(self, xml_id: str) -> bool:
         """Whether the module names a view anywhere else than in the view itself and in the changes to it."""
         name = re.compile(rf"\b{re.escape(xml_id.partition('.')[2])}\b")
-        if any(name.search(src.text) for src in self.module.python_files):
+        scripts = (
+            path.read_text(encoding="utf-8", errors="replace") for path in self.module.path.glob("static/**/*.js")
+        )
+        if any(name.search(code) for code in (*(src.text for src in self.module.python_files), *scripts)):
             return True
         return any(
             name.search(value or "")
@@ -257,9 +267,13 @@ class ViewChecker:
             for value in (element.text, *(value for key, value in element.attrib.items() if key not in _ID_ATTRIBUTES))
         )
 
-    def _check_changes(self, rel: str, arch: etree._Element, view: View, screen: CombinedView) -> None:
+    def _check_changes(
+        self, rel: str, arch: etree._Element, view: View, screen: CombinedView, option: str = ""
+    ) -> None:
+        """Report every change that finds no place. `option` is a view it builds on that is switched off."""
         base = screen.applied[0]["xml_id"]
         reported = self._check_selectors(rel, arch, view, screen)
+        tried: dict[str, CombinedView | None] = {}
         for refusal in _refusals(screen, view, arch):
             if refusal.change in reported:
                 continue
@@ -268,12 +282,17 @@ class ViewChecker:
             if not refusal.nothing_found:
                 self.report.add("critical", "xpath", rel, refusal.line, f"{name}: {refusal.reason}.")
                 continue
+            look = f"Call `odoo_view('{base}', '{self.db.version}')` to see what is there."
+            if option:
+                text = f"{name} finds no place when the option `{option}`, which is off by default, is switched on."
+                self.report.add("warning", "xpath", rel, refusal.line, text, look)
+                continue
             fields = re.findall(r"(?:@name=|^<field name=)['\"](\w+)", change)
             custom = next((field for field in fields if field.startswith("x_")), "")
             missing = self.scope.missing(
                 custom,
-                self._modules_that_place(view, arch, refusal.change),
-                lambda source, change=refusal.change: self._is_placed_by(source, view, arch, change),
+                self._modules_that_place(view, arch, refusal.change, tried),
+                lambda source, change=refusal.change: self._is_placed_by(source, view, arch, change, screen),
             )
             self.report.add(
                 missing.severity,
@@ -281,9 +300,7 @@ class ViewChecker:
                 rel,
                 refusal.line,
                 f"{name} finds nothing in `{base}`: {missing.reason}.",
-                self._anchor_hint(view, screen, change, fields)
-                or missing.fix
-                or f"Call `odoo_view('{base}', '{self.db.version}')` to see what is there.",
+                self._anchor_hint(view, screen, change, fields) or missing.fix or look,
             )
 
     def _anchor_hint(self, view: View, screen: CombinedView, change: str, fields: list[str]) -> str:
@@ -296,28 +313,38 @@ class ViewChecker:
                     return f"`{name}`: {hint}"
         return ""
 
-    def _modules_that_place(self, view: View, arch: etree._Element, change: str) -> list[str]:
-        """The Odoo module outside `depends` that puts the element on the screen, if there is one."""
+    def _modules_that_place(
+        self, view: View, arch: etree._Element, change: str, tried: dict[str, CombinedView | None]
+    ) -> list[str]:
+        """The Odoo module outside `depends` that puts the element on the screen, if there is one.
+
+        `tried` keeps the screens for the next change of the same view.
+        """
         everywhere = None if self.db.outdated_note else self._screen(view, frozenset(self.db.module_depends()))
         changing = (
-            [v["source_module"] for v in everywhere.applied if v["xml_id"] not in self._own] if everywhere else []
+            [row["source_module"] for row in everywhere.applied if row["xml_id"] not in self._own] if everywhere else ()
         )
         for module in self.scope.nearest(name for name in changing if name not in self.scope.installed):
-            screen = self._screen(view, self.scope.installed_with(module))
-            if screen and not _refusals(screen, view, arch, change):
+            if module not in tried:
+                tried[module] = self._screen(view, self.scope.installed_with(module))
+            if tried[module] and not _refusals(tried[module], view, arch, change):
                 return [module]
         return []
 
-    def _is_placed_by(self, source: ModuleSource, view: View, arch: etree._Element, change: str) -> bool:
+    def _is_placed_by(
+        self, source: ModuleSource, view: View, arch: etree._Element, change: str, screen: CombinedView
+    ) -> bool:
         """Whether the views of another custom module put the element on the screen."""
         own = self._own
         self._own = {}
         for _, node in _view_nodes(source):
             self._load(node, source.name)
+        on_screen = {row["xml_id"] for row in screen.applied}
+        touches = any(other["inherit_id"] in on_screen for other in self._own.values())
         self._own |= own
-        screen = self._screen(view)
+        with_source = self._screen(view) if touches else None
         self._own = own
-        return screen is not None and not _refusals(screen, view, arch, change)
+        return with_source is not None and not _refusals(with_source, view, arch, change)
 
     def _check_selectors(self, rel: str, arch: etree._Element, view: View, screen: CombinedView) -> set[str]:
         """Report the changes that look for a translated text, and return them."""

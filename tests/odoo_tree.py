@@ -256,11 +256,13 @@ def make_snapshot(
             """,
             "views/pages.xml": odoo_file(
                 page("thanks", '<t t-name="website.thanks"><div id="wrap"><p>Thank you</p></div></t>'),
-                '<template id="home"><div id="wrap"/></template>',
+                '<template id="home"><main><div id="wrap"/></main></template>',
                 '<record id="home_page" model="website.page"><field name="url">/</field>'
                 '<field name="view_id" ref="home"/></record>',
+                # Two options of which only one can be on: both take the same place.
+                '<template id="default_option" inherit_id="home"><div id="wrap" position="replace"/></template>',
                 '<template id="option" inherit_id="home" active="False">'
-                '<div id="wrap" position="inside"><b id="extra"/></div></template>',
+                '<div id="wrap" position="replace"><b id="extra"/></div></template>',
             ),
         },
         data=["views/pages.xml"],

@@ -35,6 +35,7 @@ VIEW_COLUMNS = (
 # Records of these models come with a view of their own, and Odoo derives its external id from theirs.
 _PAGE_MODELS = ("website.page", "website.controller.page")
 
+_RE_LITERAL = re.compile(r"\s*['\"]([\w. -]+)['\"]\s*")
 _RE_REF = re.compile(r"ref\(\s*['\"]([^'\"]+)['\"]\s*\)")
 
 
@@ -166,7 +167,11 @@ def _record_values(record: etree._Element, module: str) -> dict[str, Any]:
         # A plain value is written as text or as eval="...", and both are common.
         text = (item.get("eval") or item.text or "").strip()
         if name in ("name", "model"):
-            values[name] = text.strip("'\"")
+            literal = _RE_LITERAL.fullmatch(item.get("eval") or "")
+            values[name] = literal.group(1) if literal else (item.text or "").strip()
+            if name == "model":
+                # Only Odoo itself can work out something like eval="obj().model".
+                values["has_computed_model"] = bool(item.get("eval")) and not literal
         elif name == "type":
             values["view_type"] = text.strip("'\"")
         elif name == "mode":

@@ -67,6 +67,7 @@ class ModuleScope:
         self.sources: list[ModuleSource] = []
         self.unseen: list[str] = []
         self._models: dict[str, KnownModel | None] = {}
+        self._need_this: set[str] = set()  # custom modules in the same folder that depend on this one
 
         self._odoo_modules = db.module_depends()
         self._seen_modules = {module.name}
@@ -118,10 +119,24 @@ class ModuleScope:
 
     @cached_property
     def beside(self) -> list[ModuleSource]:
-        """The custom modules in the same folder that `depends` does not bring in."""
+        """The custom modules in the same folder that `depends` does not bring in, the best advice first as well."""
         folders = sorted(path.parent for path in self.module.path.parent.glob("*/__manifest__.py"))
         names = self._seen_modules | self._odoo_modules.keys()
-        return [ModuleSource(folder) for folder in folders if folder.name not in names]
+        sources = {folder.name: ModuleSource(folder) for folder in folders if folder.name not in names}
+        needs = {name: self._needs(name, sources) for name in sources}
+        self._need_this = {name for name in sources if self.module.name in needs[name]}
+        return sorted(sources.values(), key=lambda source: (source.name in self._need_this, len(needs[source.name])))
+
+    def _needs(self, name: str, sources: dict[str, ModuleSource]) -> set[str]:
+        """Every module that a custom module in the same folder needs, directly or through another one."""
+        needed: set[str] = set()
+        todo = [name]
+        while todo:
+            current = todo.pop()
+            depends = sources[current].depends if current in sources else self._odoo_modules.get(current, [])
+            todo += [module for module in depends if module not in needed]
+            needed.update(depends)
+        return needed
 
     # ------------------------------------------------------------------
     # Models and fields
@@ -184,7 +199,9 @@ class ModuleScope:
     # ------------------------------------------------------------------
 
     def missing_model(self, name: str) -> Missing:
-        return self.missing(name, self.db.model_modules(name), lambda source: source.defines_model(name))
+        return self.missing(
+            name, self.db.model_modules(name), lambda source: source.mentions(name) and source.defines_model(name)
+        )
 
     def missing_field(self, model: str, field_name: str) -> Missing:
         family = self._family(model)
@@ -195,7 +212,9 @@ class ModuleScope:
         return self.missing(
             field_name,
             [home for home in homes if home not in self.installed],
-            lambda source: any(source.defines_field(current, field_name) for current in family),
+            lambda source: (
+                source.mentions(field_name) and any(source.defines_field(current, field_name) for current in family)
+            ),
         )
 
     def _field_homes(self, model: str, field_name: str, seen: tuple[str, ...] = ()) -> list[str]:
@@ -251,6 +270,12 @@ class ModuleScope:
         version, doubt = self.db.version, self._doubt
         severity = "warning" if doubt else "critical"
         beside = next((source.name for source in self.beside if brings and brings(source)), "") if not homes else ""
+        if beside in self._need_this:
+            return Missing(
+                severity,
+                f"it comes from the module `{beside}` in the same folder, which needs this one, so it loads later{doubt}",
+                f"Define it here, or move the part that uses it to '{beside}'.",
+            )
         if beside:
             return Missing(
                 severity,

@@ -156,6 +156,15 @@ class ModuleSource:
     def record_fields(self, model: str) -> dict[str, str]:
         return self._model_records[1].get(model.replace(".", "_"), {})
 
+    @cached_property
+    def _written(self) -> str:
+        paths = (path for pattern in ("**/*.py", "**/*.xml") for path in self.path.glob(pattern))
+        return "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in paths)
+
+    def mentions(self, name: str) -> bool:
+        """Whether a name is written anywhere in the module. Much faster than to read what the code defines."""
+        return name in self._written
+
     def defines_model(self, name: str) -> bool:
         return name in self.record_models or any(c.defines_model and c.name == name for c in self.model_classes)
 
@@ -197,8 +206,9 @@ def read_model_classes(tree: ast.Module) -> list[ModelClass]:
             constants.pop(name, None)
             if value is not None:
                 constants[name] = value
-        elif isinstance(node, ast.ClassDef) and (cls := _read_model_class(node, constants)):
-            classes.append(cls)
+        # A class can also stand inside a loop, a condition or a function that makes models.
+        inside = (part for part in ast.walk(node) if isinstance(part, ast.ClassDef))
+        classes += [cls for part in inside if (cls := _read_model_class(part, constants))]
     return classes
 
 

@@ -149,7 +149,8 @@ def test_change_to_a_view_that_is_switched_off(odoo19, tmp_path):
     good = check(odoo19, tmp_path / "good", {"views/v.xml": odoo_file(change.format("extra"))}, depends=["website"])
     assert (good.findings, good.anchors_verified) == ([], 1)
     bad = check(odoo19, tmp_path / "bad", {"views/v.xml": odoo_file(change.format("gone"))}, depends=["website"])
-    assert "finds nothing in `website.home`" in found(bad)[0]
+    assert found(bad) == []
+    assert "when the option `website.option`, which is off by default, is switched on" in found(bad, "warning")[0]
 
 
 def test_view_that_odoo_creates_for_a_web_page(odoo19, tmp_path):
@@ -201,6 +202,10 @@ def test_change_names_the_model_of_the_screen(odoo19, tmp_path):
     without = other.replace('<field name="model">sale.order.line</field>', "")
     [message] = found(check(odoo19, tmp_path / "without", {"views/v.xml": odoo_file(without)}))
     assert "names no model, so Odoo refuses it" in message
+    # Only Odoo can work out this one.
+    computed_model = other.replace('model">sale.order.line<', 'model" eval="obj().model_id.model"><')
+    computed_model = computed_model.replace("nonsense", "name")
+    assert check(odoo19, tmp_path / "computed", {"views/v.xml": odoo_file(computed_model)}).findings == []
     # A separate copy of a screen can show another model.
     fields = '<xpath expr="//field[@name=\'order_line\']" position="replace"/>'
     copy = view(
@@ -208,12 +213,14 @@ def test_change_names_the_model_of_the_screen(odoo19, tmp_path):
     )
     assert found(check(odoo19, tmp_path / "copy", {"views/v.xml": odoo_file(copy)}, depends=["sale_crm"])) == []
 
-    # Odoo shows it all the same when something opens it by its id.
+    # Odoo shows it all the same when something opens it by its id, in Python or in the browser.
     opened = view("lead_form", fields, model="crm.lead", inherit="sale.view_order_form")
     code = "class Order(models.Model):\n    _inherit = 'sale.order'\n    def go(self): return self.env.ref('my_module.lead_form')\n"
     files = {"views/v.xml": odoo_file(opened), "models/a.py": f"from odoo import models\n{code}"}
     report = check(odoo19, tmp_path / "opened", files, depends=["sale_crm"])
     assert (report.findings, report.anchors_verified) == ([], 1)
+    script = {"views/v.xml": odoo_file(opened), "static/src/a.js": "openView('my_module.lead_form');"}
+    assert check(odoo19, tmp_path / "script", script, depends=["sale_crm"]).findings == []
     files["views/v.xml"] = odoo_file(
         opened.replace('position="replace"/>', "position=\"replace\"><field name='gone'/></xpath>")
     )
@@ -362,6 +369,21 @@ def test_parents_that_are_not_written_as_a_plain_list(odoo19, tmp_path, inherit,
     files = {"models/a.py": code, "security/ir.model.access.csv": HEADER + "a,a,model_my_a,,1,1,1,1\n"}
     report = check(odoo19, tmp_path, files, depends=["mail", "rating"])
     assert (len(found(report)), found(report, "warning")) == (wrong, [])
+
+
+def test_models_that_are_made_in_a_loop(odoo19, tmp_path):
+    code = """
+    from odoo import fields, models
+    for name in ("a", "b"):
+        class Exported(models.Model):
+            _name = "my." + name
+    class Order(models.Model):
+        _inherit = "sale.order"
+        exported_id = fields.Many2one("my.b")
+    """
+    report = check(odoo19, tmp_path, {"models/a.py": code})
+    assert found(report) == []
+    assert "cannot tell which model the class `Exported` changes" in found(report, "warning")[0]
 
 
 def test_class_that_does_not_say_which_model_it_changes(odoo19, tmp_path):
@@ -542,6 +564,22 @@ def test_custom_module_beside_this_one_that_depends_forgets(odoo19, tmp_path):
     assert len(messages) == 5
     assert all("comes from the module `crew` in the same folder" in m for m in messages), messages
     assert all("Add 'crew' to 'depends'" in m for m in messages)
+
+
+def test_custom_module_beside_this_one_that_is_the_right_one_to_add(odoo19, tmp_path):
+    field = '_inherit = "sale.order"\ncrew = fields.Char({})'
+    addons = tmp_path / "addons"
+    write_module(addons, "crew", {"models/a.py": model(field.format(""))}, depends=["sale"])
+    write_module(addons, "arrival", {"models/a.py": model(field.format('string="Crew"'))}, depends=["crew"])
+    files = {"models/a.py": computed('"crew"')}
+    assert "Add 'crew' to 'depends'" in found(check(odoo19, tmp_path, files))[0]
+
+    # A module that needs this one cannot be a dependency of it.
+    write_module(
+        addons, "extra", {"models/a.py": model('_inherit = "sale.order"\nlate = fields.Char()')}, depends=["mine"]
+    )
+    [message] = found(check(odoo19, tmp_path, {"models/a.py": computed('"late"')}, name="mine"))
+    assert "`extra` in the same folder, which needs this one" in message
 
 
 def test_custom_field_made_in_the_database_is_never_an_error(odoo19, tmp_path):
