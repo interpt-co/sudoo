@@ -76,6 +76,16 @@ def test_only_a_complete_backup_takes_the_place_of_a_database(databases, tmp_pat
     assert (databases(), db.get_database_version("shop"), file.exists()) == (["shop"], "19.0", False)
 
 
+def test_a_new_name_takes_the_files_along_and_never_the_place_of_another_database(databases):
+    db.create_database("other")
+    with pytest.raises(DatabaseExists):
+        db.rename_database("shop", "other")
+    db.rename_database("shop", "store")
+    db.run_queries("store", ["SELECT * FROM precious"])
+    file = db.get_filestore_path("store") / "ab" / "abcd"
+    assert (sorted(databases()), file.read_text()) == (["other", "store"], "invoice")
+
+
 def test_a_copy_that_odoo_could_not_make_safe_is_not_there(databases, tmp_path):
     (tmp_path / "backup.sql").write_text(BACKUP)
     with (
