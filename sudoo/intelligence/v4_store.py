@@ -9,6 +9,7 @@ from __future__ import annotations
 import difflib
 import json
 import logging
+import os
 import sqlite3
 import threading
 from pathlib import Path
@@ -446,11 +447,15 @@ class V4SnapshotDB:
         """What to add to a "not found" answer, or "" when the snapshot holds every edition."""
         if not self.is_community:
             return ""
-        return (
+        note = (
             "This index covers Odoo Community only. If this belongs to Odoo Enterprise or to a custom module, it can "
-            "exist and is only not visible here, so do not conclude that it was removed. With an Enterprise source "
-            f"checkout, `sudoo snapshot build-v4 {self.version}` builds an index that includes it."
+            "exist and is only not visible here, so do not conclude that it was removed."
         )
+        folder = self.path.parent
+        if os.access(folder, os.W_OK):  # not in our own servers, where nobody can put other data
+            build = data_command("build-v4", self.version, folder)
+            note += f" With an Enterprise source checkout, `{build}` builds an index that includes it."
+        return note
 
     # ------------------------------------------------------------------
     # Which module brings what (used by the module check)
