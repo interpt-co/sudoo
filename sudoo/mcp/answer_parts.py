@@ -1,8 +1,31 @@
-"""Give long answers in parts, so nothing is cut without a way to read on."""
+"""Give long answers in parts, and say how much a short list leaves out, so nothing is cut without a word."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 PART_CHARS = 10_000
+
+
+def first_few(items: list[str], limit: int = 8) -> str:
+    shown = ", ".join(items[:limit])
+    return f"{shown} and {len(items) - limit} more" if len(items) > limit else shown
+
+
+def listing(title: str, rows: list[Any], limit: int, line: Callable[[Any], str], *, most: int) -> list[str]:
+    """A section of an answer. The rows are asked for with one more than `limit`, to see whether there are more."""
+    if not rows:
+        return []
+    if len(rows) <= limit:
+        return [f"## {title} ({len(rows)})", *map(line, rows), ""]
+    higher = f", or a higher `limit` (at most {most})" if limit < most else ""
+    return [
+        f"## {title} (the first {limit})",
+        *map(line, rows[:limit]),
+        f"- ... there are more. Narrow it with `query` or `module`{higher}.",
+        "",
+    ]
 
 
 def in_parts(head: list[str], body: list[str], part: int = 1, *, first_part_only: str = "") -> str:

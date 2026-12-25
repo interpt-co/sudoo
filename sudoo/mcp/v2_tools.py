@@ -7,10 +7,12 @@ source-reading escape hatches.
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +23,7 @@ from sudoo.intelligence.symbol_search import SEARCH_KINDS
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.intelligence.v4_validator import check_custom_module
 from sudoo.knowledge.playbooks import format_inline_gotchas, get_matching_gotchas, render_guide
-from sudoo.mcp.answer_parts import in_parts
+from sudoo.mcp.answer_parts import first_few, in_parts, listing
 from sudoo.mcp.odoo_source import read_source, search_source
 from sudoo.mcp.version_diff import compare_versions
 
@@ -138,7 +140,7 @@ def _view_not_found(db: V4SnapshotDB, target: str, view_type: str | None, instal
     if not by_type:
         return f"View `{target}` not found in Odoo {db.version}. Try `odoo_search('{target}', '{db.version}', kind='view')`."
     lines = [f"`{target}` has no {view_type or 'form'} view in Odoo {db.version}. It has these:"]
-    lines.extend(f"- **{kind}**: {', '.join(ids[:8])}" for kind, ids in by_type.items())
+    lines.extend(f"- **{kind}**: {first_few(ids)}" for kind, ids in by_type.items())
     return "\n".join(lines)
 
 
@@ -146,8 +148,7 @@ def _view_notes(db: V4SnapshotDB, resolved: dict[str, Any]) -> list[str]:
     """What else to know about a screen before changing it."""
 
     def names(views: list[dict[str, Any]]) -> str:
-        shown = ", ".join(f"`{v['xml_id']}` [{v['source_module']}]" for v in views[:8])
-        return f"{shown} and {len(views) - 8} more" if len(views) > 8 else shown
+        return first_few([f"`{v['xml_id']}` [{v['source_module']}]" for v in views])
 
     notes = []
     if resolved["requested"] != resolved["xml_id"]:
@@ -164,7 +165,7 @@ def _view_notes(db: V4SnapshotDB, resolved: dict[str, Any]) -> list[str]:
     if resolved["refused"]:
         notes.append(
             "- **Changes left out, because their place is missing when all these modules are installed together**: "
-            + ", ".join(f"`{r['xml_id']}` {r['change']}" for r in resolved["refused"][:5])
+            + first_few([f"`{r['xml_id']}` {r['change']}" for r in resolved["refused"]])
         )
     if resolved["unreadable"]:
         notes.append(f"- **Not included, the local data has only a part of them**: {names(resolved['unreadable'])}")
@@ -205,6 +206,29 @@ def _access_line(acl: dict[str, Any]) -> str:
     return (
         f"- `{acl['xml_id']}`: model=`{acl['model_name']}` group=`{acl['group_xml_id'] or 'ALL'}` "
         f"perms=`{perms or '-'}`"
+    )
+
+
+def _route_line(route: dict[str, Any]) -> str:
+    return (
+        f"- `{route['route_pattern']}` -> `{route['controller_class']}.{route['method_name']}{route['signature']}` "
+        f"(type=`{route['route_type']}`, auth=`{route['auth']}`, csrf={bool(route['csrf'])}) "
+        f"(`{route['file_path']}:{route['line_no']}`)"
+    )
+
+
+def _upgrade_util_line(function: dict[str, Any]) -> str:
+    summary = (function["docstring"] or "").partition("\n")[0]
+    return f"- `util.{function['name']}{function['signature']}` [{function['submodule']}] - {summary}"
+
+
+def _record_line(record: dict[str, Any], *, whole: bool = False) -> str:
+    values = [f"{name}={value}" for name, value in json.loads(record["fields_json"] or "{}").items()]
+    if not whole:
+        values = [value if len(value) <= 80 else f"{value[:80]}..." for value in values]
+    return (
+        f"- **[{record['kind']}]** `{record['xml_id']}` (model=`{record['model_name']}`): "
+        f"{first_few(values, len(values) if whole else 5)} (`{record['file_path']}`)"
     )
 
 
@@ -318,7 +342,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         lines = [
             f"# Model `{info['name']}` (Odoo {db.version}, {info['model_type']})",
             f"- **Description**: {info['description'] or 'n/a'}",
-            f"- **Modules ({len(info['source_modules'])})**: {', '.join(info['source_modules'][:15])}",
+            f"- **Modules ({len(info['source_modules'])})**: {first_few(info['source_modules'], 999 if detail == 'full' else 15)}",
         ]
         if info["inherit_chain"]:
             lines.append(f"- **Inherits**: {', '.join(info['inherit_chain'])}")
@@ -328,6 +352,8 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             lines.append(f"- **Constraints ({len(info['constraints'])})**:")
             for c in info["constraints"][:8] if short else info["constraints"]:
                 lines.append(f"  - `{c['name']}` ({c['kind']}): `{c['definition']}` [{c['source_module']}]")
+            if short and len(info["constraints"]) > 8:
+                lines.append(f"  - ... ({len(info['constraints']) - 8} more: pass `detail='full'`)")
 
         sec = db.model_security(model, installed=inst)
         head = lines
@@ -520,65 +546,52 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             version: Odoo version ('18.0', '19.0', '20.0').
             kind: 'all', 'components', 'registries', 'fields', 'services', 'systray', 'patches', 'templates', 'assets'.
             module: Optional addon filter (e.g. 'web', 'sale', 'point_of_sale').
-            limit: Max rows per section (default 15).
+            limit: Max rows per section (default 15, max 30).
         """
+        shown = min(max(limit, 1), 30)
         try:
             db = reg.get_db(version)
-            res = db.query_frontend(query, kind=kind, module=module, limit=min(max(limit, 1), 30))
+            res = db.query_frontend(query, kind=kind, module=module, limit=shown + 1)
         except Exception as exc:
             return f"Error: {exc}"
 
-        lines = [f"# Frontend Query `{query}` (Odoo {db.version}, kind={kind})", ""]
-        total = 0
+        def component(c: dict[str, Any]) -> str:
+            props, services, hooks = (
+                json.loads(c[key] or "[]") for key in ("props_json", "services_json", "hooks_json")
+            )
+            return (
+                f"- **`{c['name']}`** extends `{c['extends']}` | template=`{c['template'] or '-'}` "
+                f"| props={props} | services={services} | hooks={hooks} (`{c['file_path']}:{c['line_no']}`)"
+            )
 
-        if res.get("components"):
-            total += len(res["components"])
-            lines.append(f"## OWL / JS Components ({len(res['components'])})")
-            for c in res["components"]:
-                svcs = json.loads(c["services_json"] or "[]")
-                hooks = json.loads(c["hooks_json"] or "[]")
-                props = json.loads(c["props_json"] or "[]")
-                lines.append(
-                    f"- **`{c['name']}`** extends `{c['extends']}` | template=`{c['template'] or '-'}` "
-                    f"| props={props[:8]} | services={svcs} | hooks={hooks} (`{c['file_path']}:{c['line_no']}`)"
-                )
-            lines.append("")
+        def template(t: dict[str, Any]) -> str:
+            inherits = f" inherits `{t['t_inherit']}` ({t['t_inherit_mode']})" if t["t_inherit"] else ""
+            return f"- **`{t['t_name']}`**{inherits} (`{t['file_path']}:{t['line_no']}`)"
 
-        if res.get("registries"):
-            total += len(res["registries"])
-            lines.append(f"## JS Registries ({len(res['registries'])})")
-            for r in res["registries"]:
-                lines.append(
+        sections: dict[str, tuple[str, Callable[[dict[str, Any]], str]]] = {
+            "components": ("OWL / JS Components", component),
+            "registries": (
+                "JS Registries",
+                lambda r: (
                     f"- `registry.category('{r['category']}').add('{r['reg_key']}', {r['target_expr']})` "
                     f"[{r['source_module']}] (`{r['file_path']}:{r['line_no']}`)"
-                )
-            lines.append("")
+                ),
+            ),
+            "patches": (
+                "JS Patches",
+                lambda p: f"- `patch({p['target']}, ...)` [{p['source_module']}] (`{p['file_path']}:{p['line_no']}`)",
+            ),
+            "qweb_templates": ("Static QWeb XML Templates", template),
+            "asset_bundles": (
+                "Asset Bundles",
+                lambda b: f"- `{b['bundle_name']}` [{b['source_module']}] ({b['op']}): `{b['pattern']}`",
+            ),
+        }
+        lines = [f"# Frontend Query `{query}` (Odoo {db.version}, kind={kind})", ""]
+        for key, (title, line) in sections.items():
+            lines += listing(title, res.get(key) or [], shown, line, most=30)
 
-        if res.get("patches"):
-            total += len(res["patches"])
-            lines.append(f"## JS Patches ({len(res['patches'])})")
-            for p in res["patches"]:
-                lines.append(
-                    f"- `patch({p['target']}, ...)` [{p['source_module']}] (`{p['file_path']}:{p['line_no']}`)"
-                )
-            lines.append("")
-
-        if res.get("qweb_templates"):
-            total += len(res["qweb_templates"])
-            lines.append(f"## Static QWeb XML Templates ({len(res['qweb_templates'])})")
-            for t in res["qweb_templates"][:8]:
-                inh = f" inherits `{t['t_inherit']}` ({t['t_inherit_mode']})" if t["t_inherit"] else ""
-                lines.append(f"- **`{t['t_name']}`**{inh} (`{t['file_path']}:{t['line_no']}`)")
-            lines.append("")
-
-        if res.get("asset_bundles"):
-            total += len(res["asset_bundles"])
-            lines.append(f"## Asset Bundles ({len(res['asset_bundles'])})")
-            for b in res["asset_bundles"]:
-                lines.append(f"- `{b['bundle_name']}` [{b['source_module']}] ({b['op']}): `{b['pattern']}`")
-            lines.append("")
-
-        if total == 0:
+        if not any(res.values()):
             hint = "No frontend matches found. Try a shorter part of the name."
             if can_use("odoo_search_source", version):
                 hint += " `odoo_search_source` searches the source files."
@@ -675,7 +688,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         query: str = "",
         limit: int = 20,
     ) -> str:
-        """Query non-view Odoo plumbing: HTTP routes/controllers, ir.actions.*, ir.ui.menu, ir.cron, mail.template, QWeb reports, module manifests, and upgrade-util APIs.
+        """Query non-view Odoo plumbing: HTTP routes/controllers, ir.actions.*, ir.ui.menu, ir.cron, mail.template, QWeb reports, module manifests, and upgrade-util APIs. Of a single record all values are shown.
 
         Args:
             version: Odoo version ('18.0', '19.0', '20.0').
@@ -683,11 +696,11 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             model: Optional target model filter (e.g. 'sale.order').
             module: Optional addon filter (e.g. 'mail', 'sale').
             query: Optional search keyword.
-            limit: Max results (default 20).
+            limit: Max results (default 20, max 40).
         """
         try:
             db = reg.get_db(version)
-            cap = min(max(limit, 1), 40)
+            shown = min(max(limit, 1), 40)
             lines = [f"# Odoo {db.version} Artifacts (kind={kind})", ""]
 
             if kind == "module" and (module or query):
@@ -699,33 +712,23 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
                         f"## Module `{m['name']}` ({m['edition']})",
                         f"- **Display Name**: {m['display_name']} | **Version**: `{m['version']}` | **Path**: `{m['rel_path']}`",
                         f"- **Depends**: {json.loads(m['depends_json'])}",
-                        f"- **Data files**: {json.loads(m['data_json'])[:25]}",
+                        f"- **Data files**: {json.loads(m['data_json'])}",
                         f"- **Assets bundles**: {list(json.loads(m['assets_json']).keys())}",
                     ]
                 )
-            elif kind == "route":
-                routes = db.query_routes(query=query, module=module, limit=cap)
-                lines.append(f"## HTTP Routes ({len(routes)})")
-                for r in routes:
-                    lines.append(
-                        f"- `{r['route_pattern']}` -> `{r['controller_class']}.{r['method_name']}{r['signature']}` "
-                        f"(type=`{r['route_type']}`, auth=`{r['auth']}`, csrf={bool(r['csrf'])}) (`{r['file_path']}:{r['line_no']}`)"
-                    )
-            elif kind == "upgrade_util":
-                funcs = db.query_upgrade_util(query=query, limit=cap)
-                lines.append(f"## `odoo.upgrade.util` Functions ({len(funcs)})")
-                for f in funcs:
-                    doc_first = (f["docstring"] or "").splitlines()[0][:120] if f["docstring"] else ""
-                    lines.append(f"- `util.{f['name']}{f['signature']}` [{f['submodule']}] - {doc_first}")
             else:
-                arts = db.query_artifacts(kind=kind, model=model, module=module, query=query, limit=cap)
-                lines.append(f"## Records ({len(arts)})")
-                for a in arts:
-                    flds = json.loads(a["fields_json"] or "{}")
-                    preview = ", ".join(f"{k}={str(v)[:60]}" for k, v in list(flds.items())[:5])
-                    lines.append(
-                        f"- **[{a['kind']}]** `{a['xml_id']}` (model=`{a['model_name']}`): {preview} (`{a['file_path']}`)"
-                    )
+                line: Callable[[dict[str, Any]], str]
+                if kind == "route":
+                    title, line = "HTTP Routes", _route_line
+                    rows = db.query_routes(query=query, module=module, limit=shown + 1)
+                elif kind == "upgrade_util":
+                    title, line = "`odoo.upgrade.util` Functions", _upgrade_util_line
+                    rows = db.query_upgrade_util(query=query, limit=shown + 1)
+                else:
+                    rows = db.query_artifacts(kind=kind, model=model, module=module, query=query, limit=shown + 1)
+                    title, line = "Records", functools.partial(_record_line, whole=len(rows) == 1)
+                nothing = ["Nothing found. Try a shorter `query`, or leave out `model` or `module`."]
+                lines += listing(title, rows, shown, line, most=40) or nothing
         except Exception as exc:
             return f"Error: {exc}"
 

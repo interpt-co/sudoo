@@ -60,6 +60,8 @@ def odoo(tmp_path_factory) -> Path:
     """Two small Odoo versions (18.0 and 19.0) with their snapshots in `cache`."""
     root = tmp_path_factory.mktemp("odoo")
     vroot = _make_mini_odoo_tree(root, "19.0")
+    menus = "".join(f'<menuitem id="menu_{n}" name="M"/>' for n in range(45))
+    rows = "".join(f'<t t-name="Row{n}"/>' for n in range(12))
     _addon(
         vroot,
         "stock",
@@ -72,7 +74,9 @@ def odoo(tmp_path_factory) -> Path:
             "views/picking.xml": _view("view_picking_form", "stock.picking", '<form><field name="name"/></form>'),
             "views/label.xml": '<odoo><template id="report_label"><div class="page"/></template></odoo>',
             "views/menu.xml": '<odoo><menuitem id="menu_stock_root" name="Inventory"/></odoo>',
+            "views/menus.xml": f"<odoo>{menus}</odoo>",
             "static/src/item.js": 'registry.category("systray").add("stock.Counter", { Component: Counter });\n',
+            "static/src/item.xml": f"<templates>{rows}</templates>",
         },
     )
     fields = "".join(f'<field name="extra_{n:03}" string="{"Label " * 8}"/>' for n in range(400))
@@ -285,6 +289,23 @@ def test_all_methods_of_a_big_model_are_listed(ask):
     answer = "\n".join(_all_parts(ask, "odoo_model", model="account.move", detail="methods"))
     assert set(re.findall(r"`(button_\d+)\(", answer)) == {f"button_{n:03}" for n in range(320)}
     assert "detail='methods'" not in answer
+
+
+def test_a_list_says_when_there_is_more(ask):
+    menus = ask("odoo_artifacts", kind="menu")
+    assert "## Records (the first 20)" in menus and menus.count("**[menu]**") == 20
+    assert "there are more" in menus and "a higher `limit` (at most 40)" in menus
+    menus = ask("odoo_artifacts", kind="menu", limit=40)
+    assert "there are more" in menus and "a higher `limit`" not in menus
+    one = ask("odoo_artifacts", kind="menu", query="menu_stock_root")
+    assert "## Records (1)" in one and "there are more" not in one
+    assert "Nothing found" in ask("odoo_artifacts", kind="menu", query="no_such_menu")
+
+    templates = ask("odoo_frontend", query="Row", kind="templates")
+    assert "## Static QWeb XML Templates (12)" in templates and len(re.findall(r"`Row\d+`", templates)) == 12
+    templates = ask("odoo_frontend", query="Row", kind="templates", limit=5)
+    assert "(the first 5)" in templates and "there are more" in templates
+    assert len(re.findall(r"`Row\d+`", templates)) == 5
 
 
 def test_a_method_that_older_data_has_only_in_part_says_so(ask, odoo, monkeypatch, tmp_path):
