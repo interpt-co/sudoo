@@ -47,7 +47,7 @@ while read -ra f; do
   commit="$(git rev-parse --verify -q "${f[n - 3]}^{commit}")" || refuse "$name: ${f[n - 3]} is not a commit"
   base="$(git rev-parse --verify -q "${f[n - 1]}^{commit}")" || base="$(git merge-base "$commit" origin/main 2>/dev/null)" || base=""
   if [ -n "$base" ] && git merge-base --is-ancestor "$commit" "$base"; then continue; fi
-  stamp="$state/$commit-${base:-none}.passed"
+  stamp="$state/$commit.passed"
   if [ -f "$stamp" ]; then
     say "$name: ${commit:0:12} passed before"
     continue
@@ -55,8 +55,7 @@ while read -ra f; do
   git cat-file -e "$commit:scripts/check.sh" 2>/dev/null || refuse "$name: ${commit:0:12} has no scripts/check.sh, bring main in first"
   in_tree "$commit" || refuse "$name: cannot check ${commit:0:12} out into $tree"
   say "$name: checking ${commit:0:12} in $tree"
-  # The empty tree stands in for a missing base: then every file counts as changed.
-  (cd "$tree" && exec bash scripts/check.sh "${base:-$(git hash-object -t tree /dev/null)}") </dev/null >&2 9>&- \
+  (cd "$tree" && exec bash scripts/check.sh) </dev/null >&2 9>&- \
     || refuse "$name: the check failed"
   touch "$stamp"
 done

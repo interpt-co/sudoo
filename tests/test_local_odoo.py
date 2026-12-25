@@ -1,7 +1,8 @@
-"""Restoring and creating databases, against a real PostgreSQL that this file starts for itself."""
+"""Databases of a local Odoo, against a real PostgreSQL that this file starts for itself, and a run of tests."""
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -9,6 +10,7 @@ import pytest
 
 from sudoo.exceptions import DatabaseError, DatabaseExists, OdooError
 from sudoo.services import database as db
+from sudoo.services.odoo_bin import run_tests
 from sudoo.services.odoo_database import create_odoo_database, restore_database
 
 BACKUP = """--
@@ -42,11 +44,9 @@ def server(tmp_path_factory):
 
 
 @pytest.fixture
-def databases(server, mock_config, tmp_path, monkeypatch):
+def databases(server, config):
     """The names of all databases. One of them, shop, is in use and has a file."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
-    mock_config.pg_host, mock_config.pg_user = server, "tester"
+    config.pg_host, config.pg_user = server, "tester"
     for left in db.list_databases():
         db.drop_database(left.name)
     db.create_database("shop")
@@ -76,6 +76,16 @@ def test_only_a_complete_backup_takes_the_place_of_a_database(databases, tmp_pat
     assert (databases(), db.get_database_version("shop"), file.exists()) == (["shop"], "19.0", False)
 
 
+def test_a_new_name_takes_the_files_along_and_never_the_place_of_another_database(databases):
+    db.create_database("other")
+    with pytest.raises(DatabaseExists):
+        db.rename_database("shop", "other")
+    db.rename_database("shop", "store")
+    db.run_queries("store", ["SELECT * FROM precious"])
+    file = db.get_filestore_path("store") / "ab" / "abcd"
+    assert (sorted(databases()), file.read_text()) == (["other", "store"], "invoice")
+
+
 def test_a_copy_that_odoo_could_not_make_safe_is_not_there(databases, tmp_path):
     (tmp_path / "backup.sql").write_text(BACKUP)
     with (
@@ -95,3 +105,20 @@ def test_a_failed_creation_leaves_the_name_free(databases):
         with pytest.raises(DatabaseExists):
             create_odoo_database("shop", "19.0", ["base"])
     assert databases() == ["shop"]
+
+
+def test_a_run_without_tests_is_not_a_success():
+    """Since 19.0, -i alone runs no test of an installed module, and Odoo still ends with 0."""
+
+    def odoo_ran(count):
+        said = f"0 failed, 0 error(s) of {count} tests when loading database 'demo'"
+        return [sys.executable, "-c", f"import sys; sys.stderr.write({said!r})"]
+
+    with patch("sudoo.services.odoo_bin.prepare_odoo"), patch("sudoo.services.odoo_bin.build_command") as build:
+        build.return_value = odoo_ran(3)
+        assert run_tests("19.0", "demo", ["my_module"]).returncode == 0
+        arguments = build.call_args.kwargs["extra_args"]
+        assert arguments[arguments.index("-i") + 1] == arguments[arguments.index("-u") + 1] == "my_module"
+        build.return_value = odoo_ran(0)
+        with pytest.raises(OdooError, match="No test ran for my_module"):
+            run_tests("19.0", "demo", ["my_module"])

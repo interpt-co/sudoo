@@ -17,10 +17,10 @@ pre-commit install
 ```bash
 ruff check sudoo tests
 ruff format --check sudoo tests
-pytest --ignore=tests/test_rag
+pytest
 ```
 
-`bash scripts/check.sh` runs the linter and the tests that belong to your changes. `bash scripts/install-hooks.sh` makes git run it before every push.
+`bash scripts/check.sh` runs both in less than a minute. `bash scripts/install-hooks.sh` makes git run it before every push.
 
 ## Facts About Odoo Versions
 
