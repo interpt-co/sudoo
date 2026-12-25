@@ -37,9 +37,8 @@ def check_manifest(module: ModuleSource, scope: ModuleScope, report: ModuleCheck
     db = scope.db
     for dep in module.depends:
         if dep in scope.unseen and (gone := gone_module(dep, _ver_num(db.version))):
-            # Somebody else may still publish a module that Odoo dropped, but not one that Odoo renamed.
-            severity = "warning" if gone[0].startswith("is gone") else "critical"
-            add(severity, f"The module '{dep}' in 'depends' {gone[0]}, so {db.label} does not have it.", gone[1])
+            text = f"The module '{dep}' in 'depends' {gone.what}, so {db.label} does not have it."
+            add(gone.severity, text, gone.instead)
         elif dep in scope.unseen:
             add(
                 "warning",

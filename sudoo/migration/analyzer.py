@@ -157,16 +157,16 @@ class MigrationAnalyzer:
 
     def _check_dependencies(self, report: MigrationReport, module: ModuleInfo, kb: VersionChanges) -> None:
         """Find modules in `depends` that Odoo merged, renamed or dropped."""
-        for name, what, since, instead in changed_modules(kb):
-            if name in module.manifest.depends:
+        for change in changed_modules(kb):
+            if change.name in module.manifest.depends:
                 report.impacts.append(
                     MigrationImpact(
                         category="dependency",
-                        severity="high",
-                        description=f"The module `{name}` in `depends` {what} {since}",
+                        severity=_LEVEL[change.severity],
+                        description=f"The module `{change.name}` in `depends` {change.what}",
                         file="__manifest__.py",
                         line=1,
-                        fix_description=instead,
+                        fix_description=change.instead,
                     )
                 )
 

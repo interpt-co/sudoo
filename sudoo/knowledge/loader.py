@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, fields, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import yaml
 
@@ -365,19 +365,32 @@ def _in_words(changes: VersionChanges) -> Iterator[Gotcha]:
         # In quotes, alone between two tags, or as the external id of the model.
         written = [f"'{model}'", f'"{model}"', f">{model}<", f"model_{model.replace('.', '_')}"]
         yield Gotcha("critical", "models", f"The model {model} {what} {since}.", instead, [model], since, written)
-    for module, what, since, instead in changed_modules(changes):
-        in_a_manifest = [f"'{module}'", f'"{module}"']
-        yield Gotcha("critical", "modules", f"The module {module} {what} {since}.", instead, [], since, in_a_manifest)
+    for m in changed_modules(changes):
+        in_a_manifest = [f"'{m.name}'", f'"{m.name}"']
+        text = f"The module {m.name} {m.what}."
+        yield Gotcha(m.severity, "modules", text, m.instead, [], m.since, in_a_manifest)
 
 
-def changed_modules(changes: VersionChanges) -> Iterator[tuple[str, str, str, str]]:
-    """Every module that is not there any more: what happened to it, since when, and what to do in `depends`."""
+class ModuleChange(NamedTuple):
+    """A module that is not there any more under its name."""
+
+    name: str
+    severity: str
+    what: str  # what happened to it, and since when
+    since: str
+    instead: str  # what to do in `depends`
+
+
+def changed_modules(changes: VersionChanges) -> Iterator[ModuleChange]:
     for m in changes.module_merges:
         note = f" {m.note}." if m.note else ""
-        yield m.old, f"is part of {m.new} since", m.since, f"Depend on `{m.new}` in the manifest.{note}"
+        text = f"Depend on `{m.new}` in the manifest.{note}"
+        yield ModuleChange(m.old, "critical", f"is part of {m.new} since {m.since}", m.since, text)
+    # Odoo Enterprise or somebody else can still have a module that is gone here, but not one that Odoo renamed.
     for r in changes.module_removals:
         without = "Look for another module that does the same, and take this one out of `depends`."
-        yield r.module, "is gone since", r.since, f"{r.note}." if r.note else without
+        text = f"{r.note}." if r.note else without
+        yield ModuleChange(r.module, "warning", f"is gone since {r.since}", r.since, text)
 
 
 @lru_cache(maxsize=32)

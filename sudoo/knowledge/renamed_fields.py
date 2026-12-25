@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from sudoo.knowledge.loader import KnowledgeLoader, VersionChanges, bundled_steps, changed_modules
+from sudoo.knowledge.loader import KnowledgeLoader, ModuleChange, VersionChanges, bundled_steps, changed_modules
 
 _FIRST_LIST = 16
 
@@ -43,7 +43,6 @@ def renamed_field_hint(model: str, field: str, vnum: float) -> tuple[str, str] |
     return _hints(int(vnum)).get((model, field))
 
 
-def gone_module(name: str, vnum: float) -> tuple[str, str] | None:
+def gone_module(name: str, vnum: float) -> ModuleChange | None:
     """What happened to a module that Odoo no longer has under this name, and what to do. None for any other name."""
-    changes = changed_modules(_changes(int(vnum)))
-    return next(((f"{what} {since}", instead) for module, what, since, instead in changes if module == name), None)
+    return next((change for change in changed_modules(_changes(int(vnum))) if change.name == name), None)

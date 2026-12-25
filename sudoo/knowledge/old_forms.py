@@ -17,7 +17,7 @@ from typing import NamedTuple, Protocol, TypeVar
 from lxml import etree
 
 _READ = (".py", ".xml", ".csv", ".js")
-_NOT_READ = re.compile(r"(^|/)(migrations|upgrades|i18n|node_modules|static/lib|static/description)/")
+_NOT_READ = re.compile(r"(^|/)(migrations|upgrades|i18n|node_modules|static/(lib|description|tests))/")
 _XML_COMMENT = re.compile(r"<!--.*?-->", re.S)
 _JS_COMMENT = re.compile(r"/\*.*?\*/|(?:^|(?<=\s))//[^\n]*", re.S)
 # A text that can be a name: `sale.order`, `tree,form`, `security/ir.model.access.csv`. Everything else is a message.
