@@ -98,7 +98,7 @@ def build_subagent_prompt(
         "- `read`, `write`, `edit` — file operations",
         "- `glob`, `grep`, `ls` — file discovery and search",
         "- `web_fetch` — fetch web pages",
-        "- MCP tools — sudoo analysis tools (odoo_check_module, diff_model, etc.)",
+        "- MCP tools: sudoo analysis tools (odoo_check_module, diff_model, etc.)",
         "- `signal_completion` — signal that your task is complete (required)",
         "- `signal_failure` — signal that your task failed unrecoverably",
     ]
