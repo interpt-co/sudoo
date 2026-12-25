@@ -81,7 +81,7 @@ class TestCleanDatabase:
         """Test cleaning a database with --force."""
         with (
             patch("sudoo.commands.database.db_service.database_exists", return_value=True),
-            patch("sudoo.commands.database.db_service.clean_database") as mock_clean,
+            patch("sudoo.commands.database.odoo_database.clean_database", return_value=[]) as mock_clean,
         ):
             result = runner.invoke(app, ["db", "clean", "test_db", "--force"])
             assert result.exit_code == 0
