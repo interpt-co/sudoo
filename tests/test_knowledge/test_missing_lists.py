@@ -68,3 +68,9 @@ def test_the_upgrade_to_20_has_a_list():
     changes = KnowledgeLoader().load("19.0", "20.0")
     assert changes.gap_note == ""
     assert {"sec_ir_access_20", "owl_version_3_20"} <= {rule.id for rule in changes.rules}
+
+
+def test_a_screen_that_the_new_version_refuses_is_critical_in_the_plan():
+    body = {"task_kind": "upgrade", "from_version": "17.0", "to_version": "18.0", "prompt": ""}
+    items = TestClient(create_http_bridge_app()).post("/v1/analyze", json=body).json()["migration_plan"]["items"]
+    assert {i["severity"] for i in items if "<tree> -> <list>" in i["title"]} == {"critical"}

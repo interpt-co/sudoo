@@ -553,7 +553,7 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                 note_v = getattr(vc, "note", "") or _view_detail(old_v, new_v)
                 plan_items.append(
                     {
-                        "severity": "warning",
+                        "severity": vc.severity,
                         "title": f"{view_chg_lbl} ({vc_type_lbl}): {old_v} -> {new_v}",
                         "detail": note_v if lang == "en" else _view_detail(old_v, new_v),
                         "locations": [f"{module_name}/views/"] if has_modules else [xml_views_lbl],

@@ -67,6 +67,7 @@ class ViewChange:
     element: str = ""
     attribute: str = ""
     note: str = ""
+    severity: str = "warning"
     code: list[str] = field(default_factory=list)  # what stands in a file that still has the old form
     xpath: str = ""  # finds the old form in a view
 
@@ -266,7 +267,8 @@ def _parse_yaml(data: dict) -> VersionChanges:
         rule = _rule(entry, since)
         changes.rules.append(rule)
         if "view" in entry:
-            changes.view_changes.append(ViewChange(**entry["view"], note=rule.do, code=list(rule.code)))
+            view = ViewChange(**entry["view"], note=rule.do, severity=rule.severity, code=list(rule.code))
+            changes.view_changes.append(view)
     changes.gotchas.extend(_in_words(changes, since))
     return changes
 

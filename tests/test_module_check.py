@@ -75,7 +75,7 @@ def test_list_view_of_17_uses_the_schema_with_the_old_name(tmp_path):
     bad = view("l", '<tree wrong="1"><field name="name"/></tree>')
     assert "official format" in found(check(db, tmp_path / "bad", {"views/v.xml": odoo_file(bad)}))[0]
     new_tag = check(db, tmp_path / "new", {"views/v.xml": odoo_file(view("l", '<list><field name="name"/></list>'))})
-    assert "only from Odoo 18.0" in found(new_tag)[0]
+    assert "which Odoo 17.0 does not know" in found(new_tag)[0] and "Write `<tree>`" in found(new_tag)[0]
 
 
 def test_format_that_could_not_be_loaded_is_not_counted_as_checked(tmp_path):
