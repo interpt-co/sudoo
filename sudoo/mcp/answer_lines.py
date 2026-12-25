@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from sudoo.intelligence.class_order import ORM_BASE
+from sudoo.intelligence.js_components import OWL_COMPONENT
 from sudoo.intelligence.model_reader import AUTOMATIC
 from sudoo.mcp.answer_parts import first_few
 
@@ -190,7 +191,13 @@ def route_line(route: dict[str, Any]) -> str:
 def component_line(component: dict[str, Any]) -> str:
     services, hooks = json.loads(component["services_json"] or "[]"), json.loads(component["hooks_json"] or "[]")
     props = json.loads(component["props_json"] or "[]")
-    shown = f"those of `{component['extends']}`" if props is None else props
+    parent = component["extends"]
+    if props is None:
+        shown = "none declared" if parent in OWL_COMPONENT else f"those of `{parent}`"
+    elif props and props[-1] == f"...{parent}":
+        shown = f"{props[:-1]} (its parent `{parent}` may take more)"
+    else:
+        shown = props
     return (
         f"- **`{component['name']}`** extends `{component['extends']}` | template=`{component['template'] or '-'}` "
         f"| props={shown} | services={services} | hooks={hooks} (`{component['file_path']}:{component['line_no']}`)"
