@@ -36,7 +36,8 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_CLOUD_URL = "https://sudoo.io"
 MCP_PATH = "/api/v1/t/mcp"
-REQUEST_TIMEOUT_S = 30.0
+# A build or a backup is answered after up to 25 seconds, with word that it goes on when it takes longer.
+REQUEST_TIMEOUT_S = 90.0
 
 CLOUD_TOOL_NAMES: frozenset[str] = frozenset(
     {
@@ -285,7 +286,10 @@ def _call_cloud_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         return {
             "ok": False,
             "error": "timeout",
-            "detail": f"Sudoo Cloud did not answer within {REQUEST_TIMEOUT_S:.0f}s.",
+            "detail": (
+                f"Sudoo Cloud did not answer within {REQUEST_TIMEOUT_S:.0f}s. What was asked for may still be going "
+                "on: look with sudoo_cloud_branches before asking for it again."
+            ),
         }
     except requests.RequestException as exc:
         return {"ok": False, "error": "network_error", "detail": str(exc)}
