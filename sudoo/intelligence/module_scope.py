@@ -224,8 +224,8 @@ class ModuleScope:
         )
 
     def missing_field(self, model: str, field_name: str) -> Missing:
-        if hint := self.renamed(model, field_name):
-            return Missing("critical", f"it does not exist in Odoo {self.db.version}", hint)
+        if gone := self.renamed(model, field_name):
+            return gone
         family = self._family(model)
         homes = [home for current in family for home in self._field_homes(current, field_name)]
         return self.missing(
@@ -236,13 +236,20 @@ class ModuleScope:
             ),
         )
 
-    def renamed(self, model: str, field_name: str) -> str:
-        """What to use instead of a field that Odoo no longer has, or "". A module can add such a field again."""
+    def renamed(self, model: str, field_name: str) -> Missing | None:
+        """What to say about a field that Odoo renamed or removed, or None. A module can add such a field again."""
         known = self.model(model)
         if known and field_name in known.fields:
-            return ""
-        hints = (renamed_field_hint(name, field_name, _ver_num(self.db.version)) for name in self._family(model))
-        return next(filter(None, hints), "")
+            return None
+        family = self._family(model)
+        hints = (renamed_field_hint(name, field_name, _ver_num(self.db.version)) for name in family)
+        found = next(filter(None, hints), None)
+        if found is None or any(self._field_homes(name, field_name) for name in family):
+            return None
+        hint, enterprise = found
+        doubt = self._doubt if enterprise else ""
+        severity = "warning" if doubt else "critical"
+        return Missing(severity, f"it does not exist in Odoo {self.db.version}{doubt}", hint)
 
     def _field_homes(self, model: str, field_name: str, seen: tuple[str, ...] = ()) -> list[str]:
         """The Odoo modules that give a model this field, on the model itself or through a model it builds on.

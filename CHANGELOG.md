@@ -58,11 +58,25 @@
 - An access right that another module changes says so. In 20.0 a record without a group is shown as a limit for everyone and no longer as a permission, and a permission with a domain says that it is only for some records. Groups that are linked with `implied_by_ids` (19.0 and later) and rules in a CSV file (16.0 and 17.0) are read. `odoo_check_module` counts only a record with a group as an access right in 20.0.
 - Routes of controllers that extend another controller are found, for example `/shop` and `/my/orders`. A handler that only changes another one shows the address, type and access that it keeps. The pages of mail, discuss and live chat in 20.0 (`@mail_route`) are there, and so are addresses that a loop or a function makes, such as `/events`.
 - `odoo_frontend` lists all settings (props) that a component declares and says which can be left out, in every way that Odoo 16.0 to 20.0 writes them. In 20.0 that includes the ones declared one by one (`menuRef = useProps.static("menuRef", ...)`). A list that comes from another file is named (`...standardFieldProps`), and so is the parent when it can take more. It no longer mixes in the next class of the file.
+- `odoo_guide` gives only advice that is right for the version you ask for. Before, 16.0 got rules of newer versions such as `<list>` and `patch()` with two arguments, and 20.0 was told to write `ir.model.access.csv`.
+- For Odoo 20.0 the guide teaches OWL 3. The code it taught before (`useState`, `static props`) does not open in 20.0.
+- The change lists are checked against real Odoo: every renamed or removed model, field and module. Wrong entries are gone, for example that `sale_subscription` was merged into `sale`, and `quantity_done` leads to `quantity`.
+- A module that Odoo renamed or merged leads to its new name, for example `membership` to `partnership` and `payment_ogone` to `payment_worldline`. Before, such modules were called gone.
+- An upgrade over several versions is right at its end: a new name that a later version removed is no longer advised, and a field that is there again is not called removed.
+- `sudoo migrate analyze` looks for every known change in the Python, XML, JavaScript and CSV files of the module and names the file and line, for example `ir.model.access.csv`, `@api.returns` or `publicWidget`. Modules in `depends` that are gone are part of it. A field is only reported where it is the field that changed, and no longer because its name is a part of another text.
+- `sudoo migrate generate` no longer writes SQL that renames columns of Odoo itself or replaces text in stored views. Both could stop an upgrade.
+- An upgrade from 16.0 to 17.0 is no longer told to use `<list>`.
+- `odoo_check_module` refuses components written for OWL 2 in a module for 20.0: `useState`, `useRef`, `static props`, `t-slot`, and `state.` or `props.` without `this.` in a template. Its advice comes from the same change lists as the guide, so both say the same.
+- `odoo_check_module` says what became of a module in `depends` that Odoo renamed or dropped.
+- `odoo_check_module` reports code that a version removed also where a module would not even load: `@api.returns`, `odoo.registry()`, `SavepointCase`, `toggle_active()`, `registry.clear_cache()`, `useService("rpc")` and the others from the change lists. For 16.0 and 17.0 it advises the calls that these versions have.
 
 ### Added
+- The change list from Odoo 19.0 to 20.0.
+- `odoo_diff` says what replaced a model or field that is gone, when the change lists know it.
 - "Not found" answers from a Community snapshot say that Enterprise and custom modules are not covered, also when a filter, a route, a view type or one side of a comparison finds nothing. Every answer names the edition it is about. In `odoo_check_module` everything that such a module could bring along is a warning that says so, never a critical finding.
 
 ### Changed
+- The benchmark table in the README counts ten tasks. Two are left out until they have been run again, because one asked for a file that Odoo 20.0 does not have and the other accepted a screen that did not open.
 - The REST bridge offers only lookups. `odoo_check_module`, which works with a local folder, is a tool of the MCP server.
 - New snapshot data (revision 2, release `snapshots-v4-r2`). An older file with Community data is replaced automatically on first use. Older files keep working, and data built with Enterprise is never replaced: build it again with `sudoo snapshot build-v4`.
 - `sudoo snapshot pull` says when it could only get older data. `--require-current` makes it fail then, and the Docker image is built that way.
@@ -75,7 +89,7 @@
 ### Removed
 - The first generation of MCP tools, which needed data files in a format that is no longer published. `--include-rag` has no effect any more: the profile `all` has the rag tools when `sudoo[rag]` is installed.
 - `sudoo snapshot build` and `build-all`, which wrote the old format, and the `--cache` option of `sudoo rag index`, which read it.
-- `sudoo kb update --source` and `--git`, and the step of `sudoo migrate` that wrote a change list from the Odoo source. It needed copies of both Odoo versions and guessed which names belong together. Compare two versions with `odoo_diff`, and add a list of your own with `sudoo kb update --file`.
+- `sudoo kb update --source` and `--git`, and the step of `sudoo migrate` that wrote a change list from the Odoo source. It needed copies of both Odoo versions and guessed which names belong together. Compare two versions with `odoo_diff`, and add a list of your own with `sudoo kb update --file`. Lists that sudoo wrote before are no longer read. Add your own list again, because it has a new place.
 - The Docker workspace with its own AI agent: `sudoo workspace`, `sudoo migrate generate --summon` and the `sudoo-agent` command. It could not be built outside our own company, and it needed an Anthropic API key. Your own assistant does the work. If you ever tried `--summon`, delete the folder `.sudoo-workspace` in your project: it holds a copy of your Claude login and of the settings of your MCP servers, also when the start failed.
 - The tools that worked only inside that workspace (`install_module`, `update_module`, `restart_odoo`, `run_odoo_tests`, `validate_module`, `db_*`, `prompt_user`, `signal_*`). Your assistant can use `sudoo test`, `sudoo run` and `sudoo db` instead, and `odoo_check_module` checks a module. The profiles `v2_dev`, `workspace`, `dev`, `intelligence` and `upgrade` are gone with them, and a client that still asks for one gets `v2`.
 - `sudoo scaffold create`, `modify`, `add-model` and `add-report`, which needed an Anthropic API key. Your assistant writes the module itself, with the `odoo_*` tools to check it.

@@ -542,7 +542,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         module: str | None = None,
         limit: int = 15,
     ) -> str:
-        """Query OWL 2 components, JS registries (fields, services, systray, views, actions), patch() usages, static QWeb XML templates, and manifest asset bundles.
+        """Query OWL components (OWL 2 in 16.0 to 19.0, OWL 3 in 20.0), JS registries (fields, services, systray, views, actions), patch() usages, static QWeb XML templates, and manifest asset bundles.
 
         Args:
             query: Component, widget, service, registry key, template, or bundle name (e.g. 'badge', 'FormController', 'systray', 'orm', 'web.assets_backend').
@@ -608,7 +608,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         installed_modules: list[str] | None = None,
         part: int = 1,
     ) -> str:
-        """Inspect ir.model.access.csv ACLs, ir.rule record rules (domains & multi-company rules), res.groups hierarchy, and res.groups.privilege (19.0+/20.0+).
+        """Inspect access rights and record rules (ir.model.access and ir.rule, one list ir.access in 20.0), res.groups hierarchy, and res.groups.privilege (from 19.0).
 
         Args:
             target: Model name (e.g. 'sale.order'), group xml_id (e.g. 'stock.group_stock_user'), or module name (e.g. 'project').

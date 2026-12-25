@@ -1,18 +1,33 @@
 """Analyze custom modules for migration impacts."""
 
+import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sudoo.intelligence.module_parser import ModuleInfo, parse_module
-from sudoo.intelligence.view_analyzer import analyze_view_arch
-from sudoo.knowledge.loader import KnowledgeLoader, VersionChanges
+from lxml import etree
+
+from sudoo.intelligence.module_parser import ModelDef, ModuleInfo, parse_module
+from sudoo.knowledge.loader import KnowledgeLoader, VersionChanges, changed_modules
+from sudoo.knowledge.old_forms import find_old_forms, line_list, read_module
+
+_LEVEL = {"critical": "high", "warning": "medium", "info": "low"}
+_FIELD_IN_XPATH = re.compile(r"""field\[@name=['"](\w+)['"]\]""")
+
+
+def next_step(to_version: str) -> str:
+    """What this analysis leaves out, and where to look for it."""
+    return (
+        "This list has the known changes that break most modules, not every change. Before you upgrade, run "
+        f"odoo_check_module for {to_version}, which compares the module with Odoo {to_version} itself, and test it."
+    )
 
 
 @dataclass
 class MigrationImpact:
     """A single migration impact."""
 
-    category: str  # "field_rename", "field_removal", "view_change", "method_rename", etc.
+    category: str  # "known_change", "dependency", "field_rename", "field_removal", "method_rename", "manifest"
     severity: str  # "high", "medium", "low"
     description: str
     file: str = ""
@@ -39,10 +54,8 @@ class MigrationReport:
         console.print(f"\n[bold]Migration Analysis: {self.module_name}[/bold]")
         console.print(f"[dim]{self.from_version} -> {self.to_version}[/dim]\n")
 
-        # The list is short, so an empty report is not a proof.
-        advice = f"Your assistant finds more with the tool odoo_check_module, for version {self.to_version}."
         if not self.impacts:
-            console.print(f"Nothing in this module is in the list of known changes. {advice}")
+            console.print(f"Nothing found. {next_step(self.to_version)}", markup=False)
             return
 
         # Group by severity
@@ -67,7 +80,7 @@ class MigrationReport:
 
         auto_fixable = sum(1 for i in self.impacts if i.auto_fixable)
         console.print(f"\n[dim]Total: {len(self.impacts)} impacts ({auto_fixable} auto-fixable)[/dim]")
-        console.print(f"These are the changes that are in the list of known changes. {advice}")
+        console.print(next_step(self.to_version), markup=False)
 
 
 def _print_impact(console, impact: MigrationImpact) -> None:
@@ -101,14 +114,10 @@ class MigrationAnalyzer:
             knowledge=knowledge,
         )
 
-        # Check field renames
-        self._check_field_renames(report, module_info, knowledge)
-
-        # Check field removals
-        self._check_field_removals(report, module_info, knowledge)
-
-        # Check view changes
-        self._check_view_changes(report, module_info, knowledge)
+        files = read_module(module_path)
+        self._check_known_changes(report, files, knowledge)
+        self._check_dependencies(report, module_info, knowledge)
+        self._check_fields(report, module_info, files, knowledge)
 
         # Check method renames
         self._check_method_renames(report, module_info, knowledge)
@@ -116,117 +125,92 @@ class MigrationAnalyzer:
         # Check manifest version
         self._check_manifest_version(report, module_info, to_version)
 
-        # Check new change types
-        self._check_field_attribute_changes(report, module_info, knowledge)
-        self._check_selection_changes(report, module_info, knowledge)
-        self._check_method_signature_changes(report, module_info, knowledge)
-        self._check_controller_changes(report, module_info, knowledge)
-        self._check_view_arch_changes(report, module_info, knowledge)
-
         return report
 
-    def _check_field_renames(self, report: MigrationReport, module: ModuleInfo, kb: VersionChanges) -> None:
-        """Check if the module references renamed fields."""
-        for rename in kb.field_renames:
-            for model_name, model_def in module.models.items():
-                # Check if the model inherits the affected model
-                if rename.model not in (model_name, *model_def.inherit):
+    def _check_known_changes(self, report: MigrationReport, files: dict[str, str], kb: VersionChanges) -> None:
+        """Find the code that is written in the way of the old version."""
+        told: dict[str, set[tuple[str, int]]] = {}  # where a change of a model is reported already
+        for change, places in find_old_forms(files, [c for c in kb.gotchas if c.area != "modules"]):
+            known = (
+                set().union(*(told.get(model, set()) for model in change.models)) if change.area == "models" else set()
+            )
+            for place in places:
+                lines = [line for line in place.lines if (place.path, line) not in known]
+                if not lines:
                     continue
-
-                # Check if any field references the old field name
-                for field_name, field_def in model_def.fields.items():
-                    if field_def.related and rename.old in field_def.related:
-                        report.impacts.append(
-                            MigrationImpact(
-                                category="field_rename",
-                                severity="high",
-                                description=f"Field '{rename.model}.{rename.old}' renamed to '{rename.new}', "
-                                f"referenced in related field '{field_name}'",
-                                file=model_def.source_file,
-                                auto_fixable=True,
-                                fix_description=f"Update related reference from '{rename.old}' to '{rename.new}'",
-                                extras={"model": rename.model, "old_name": rename.old, "new_name": rename.new},
-                            )
-                        )
-
-    def _check_field_removals(self, report: MigrationReport, module: ModuleInfo, kb: VersionChanges) -> None:
-        """Check if the module references removed fields."""
-        for removal in kb.field_removals:
-            for model_name, model_def in module.models.items():
-                if removal.model not in (model_name, *model_def.inherit):
-                    continue
-
-                for field_name, field_def in model_def.fields.items():
-                    if field_def.related and removal.field in field_def.related:
-                        report.impacts.append(
-                            MigrationImpact(
-                                category="field_removal",
-                                severity="high",
-                                description=f"Field '{removal.model}.{removal.field}' was removed, "
-                                f"referenced in related field '{field_name}'",
-                                file=model_def.source_file,
-                                auto_fixable=False,
-                                fix_description=f"Remove or replace reference to '{removal.field}'",
-                                extras={"model": removal.model, "field": removal.field},
-                            )
-                        )
-
-            # Check views for references to removed fields
-            for view in module.views:
-                if view.model == removal.model and removal.field in view.arch:
-                    report.impacts.append(
-                        MigrationImpact(
-                            category="field_removal",
-                            severity="high",
-                            description=f"View '{view.xml_id}' references removed field '{removal.field}'",
-                            file=view.source_file,
-                            auto_fixable=False,
-                            fix_description=f"Remove field '{removal.field}' from view",
-                        )
-                    )
-
-    def _check_view_changes(self, report: MigrationReport, module: ModuleInfo, kb: VersionChanges) -> None:
-        """Check for deprecated view elements."""
-        for view in module.views:
-            if not view.arch:
-                continue
-
-            analysis = analyze_view_arch(view.arch, xml_id=view.xml_id, model=view.model)
-
-            if analysis.uses_tree_tag:
+                for model in change.models:
+                    told.setdefault(model, set()).update((place.path, line) for line in lines)
+                doubt = "" if place.certain else "This can be the old form or right code, so look at it. "
+                more = f" Also on line {line_list(lines[1:])}." if lines[1:] else ""
                 report.impacts.append(
                     MigrationImpact(
-                        category="view_change",
-                        severity="medium",
-                        description=f"View '{view.xml_id}' uses deprecated <tree> tag",
-                        file=view.source_file,
-                        auto_fixable=True,
-                        fix_description="Replace <tree> with <list>",
+                        category="known_change",
+                        severity=_LEVEL.get(change.severity, "low") if place.certain else "medium",
+                        description=f"{doubt}{change.description}{more}",
+                        file=place.path,
+                        line=lines[0],
+                        fix_description=change.migration,
                     )
                 )
 
-            if analysis.uses_expand_attr:
+    def _check_dependencies(self, report: MigrationReport, module: ModuleInfo, kb: VersionChanges) -> None:
+        """Find modules in `depends` that Odoo merged, renamed or dropped."""
+        for change in changed_modules(kb):
+            if change.name in module.manifest.depends:
                 report.impacts.append(
                     MigrationImpact(
-                        category="view_change",
-                        severity="low",
-                        description=f"View '{view.xml_id}' uses deprecated 'expand' attribute",
-                        file=view.source_file,
-                        auto_fixable=True,
-                        fix_description="Remove 'expand' attribute from search group",
+                        category="dependency",
+                        severity=_LEVEL[change.severity],
+                        description=f"The module `{change.name}` in `depends` {change.what}",
+                        file="__manifest__.py",
+                        line=1,
+                        fix_description=change.instead,
                     )
                 )
 
-            for dep in analysis.deprecated_elements:
+    def _check_fields(
+        self, report: MigrationReport, module: ModuleInfo, files: dict[str, str], kb: VersionChanges
+    ) -> None:
+        """Find fields that got another name or are gone, where the module says of which model they are."""
+        own = {(model.name, name) for model in module.models.values() for name in model.fields}
+        new_name = {(r.model, r.old): r for r in kb.field_renames if (r.model, r.old) not in own}
+        gone = {(r.model, r.field): r for r in kb.field_removals if (r.model, r.field) not in own}
+
+        def tell(model: str, name: str, where: str, file: str, line: int, in_code: bool) -> None:
+            if rename := new_name.get((model, name)):
                 report.impacts.append(
                     MigrationImpact(
-                        category="view_change",
-                        severity="medium",
-                        description=f"View '{view.xml_id}' uses deprecated element: {dep}",
-                        file=view.source_file,
-                        auto_fixable=False,
+                        category="field_rename" if in_code else "field_in_xml",
+                        severity="high",
+                        description=f"Field '{model}.{name}' renamed to '{rename.new}', {where}",
+                        file=file,
+                        line=line,
+                        auto_fixable=in_code,
+                        fix_description=f"Write '{rename.new}' instead of '{name}'.{_sentence(rename.note)}",
+                        extras={"model": model, "old_name": name, "new_name": rename.new},
                     )
                 )
+            elif removal := gone.get((model, name)):
+                report.impacts.append(
+                    MigrationImpact(
+                        category="field_removal" if in_code else "field_in_xml",
+                        severity="high",
+                        description=f"Field '{model}.{name}' was removed, {where}",
+                        file=file,
+                        line=line,
+                        fix_description=removal.note or f"Remove or replace the reference to '{name}'",
+                        extras={"model": model, "field": name},
+                    )
+                )
+
+        for model_def in module.models.values():
+            for field_name, field_def in model_def.fields.items():
+                for model, name in _related_fields(module, model_def, field_def.related):
+                    tell(model, name, f"referenced in related field '{field_name}'", model_def.source_file, 0, True)
+        for path, text in files.items():
+            if path.endswith(".xml") and "static/" not in path:
+                for model, name, line in _xml_fields(text):
+                    tell(model, name, "used in this file", path, line, False)
 
     def _check_method_renames(self, report: MigrationReport, module: ModuleInfo, kb: VersionChanges) -> None:
         """Check if the module calls renamed methods."""
@@ -264,133 +248,49 @@ class MigrationAnalyzer:
                 )
             )
 
-    def _check_field_attribute_changes(self, report: MigrationReport, module: ModuleInfo, kb: VersionChanges) -> None:
-        """Check if the module is affected by field attribute changes."""
-        for change in kb.field_attribute_changes:
-            for model_name, model_def in module.models.items():
-                if change.model not in (model_name, *model_def.inherit):
-                    continue
 
-                # If the module defines or uses this field, it may be affected
-                if change.field in model_def.fields:
-                    report.impacts.append(
-                        MigrationImpact(
-                            category="field_attribute_change",
-                            severity="medium",
-                            description=(
-                                f"Field '{change.model}.{change.field}' attribute '{change.attribute}' "
-                                f"changed from '{change.old_value}' to '{change.new_value}'"
-                            ),
-                            file=model_def.source_file,
-                            auto_fixable=False,
-                            fix_description=f"Review field '{change.field}' for attribute change",
-                        )
-                    )
+def _sentence(note: str) -> str:
+    return f" {note}." if note else ""
 
-    def _check_selection_changes(self, report: MigrationReport, module: ModuleInfo, kb: VersionChanges) -> None:
-        """Check if the module references changed selection values."""
-        for change in kb.selection_changes:
-            for model_name, model_def in module.models.items():
-                if change.model not in (model_name, *model_def.inherit):
-                    continue
 
-                # Check if the module defines or extends this selection field
-                if change.field in model_def.fields:
-                    field_def = model_def.fields[change.field]
-                    # Check if any of the module's selection keys were removed
-                    if change.removed_keys and field_def.selection_keys:
-                        affected = set(field_def.selection_keys) & set(change.removed_keys)
-                        if affected:
-                            report.impacts.append(
-                                MigrationImpact(
-                                    category="selection_change",
-                                    severity="high",
-                                    description=(
-                                        f"Selection field '{change.model}.{change.field}' "
-                                        f"removed keys: {sorted(affected)}"
-                                    ),
-                                    file=model_def.source_file,
-                                    auto_fixable=False,
-                                    fix_description="Update selection values to match new version",
-                                )
-                            )
+def _related_fields(module: ModuleInfo, model_def: ModelDef, related: str) -> Iterator[tuple[str, str]]:
+    """The fields on a path such as `order_id.partner_id`, each with its model, as far as the module says it."""
+    models = {model_def.name, *model_def.inherit}
+    for name in related.split(".") if related else ():
+        yield from ((model, name) for model in sorted(models))
+        classes = (cls for cls in module.models.values() if models & {cls.name, *cls.inherit})
+        linked = next((cls.fields[name].comodel_name for cls in classes if name in cls.fields), "")
+        if not linked:
+            return
+        models = {linked}
 
-    def _check_method_signature_changes(self, report: MigrationReport, module: ModuleInfo, kb: VersionChanges) -> None:
-        """Check if the module overrides methods with changed signatures."""
-        for change in kb.method_signature_changes:
-            for model_name, model_def in module.models.items():
-                if change.model not in (model_name, *model_def.inherit):
-                    continue
 
-                if change.method in model_def.methods:
-                    parts = []
-                    if change.params_added:
-                        parts.append(f"added params: {change.params_added}")
-                    if change.params_removed:
-                        parts.append(f"removed params: {change.params_removed}")
-                    if change.decorators_changed:
-                        parts.append("decorators changed")
+def _xml_fields(text: str) -> Iterator[tuple[str, str, int]]:
+    """The fields that records set and views show, with their model and line."""
+    try:
+        root = etree.fromstring(text.encode())
+    except etree.XMLSyntaxError:
+        return
+    for record in root.iter("record"):
+        model = record.get("model") or ""
+        fields = {node.get("name") or "": node for node in record.findall("field")}
+        yield from ((model, name, node.sourceline or 1) for name, node in fields.items())
+        if model == "ir.ui.view" and "model" in fields and "arch" in fields:
+            shown = (fields["model"].text or "").strip()
+            yield from ((shown, name, line) for name, line in _shown_fields(fields["arch"]))
 
-                    report.impacts.append(
-                        MigrationImpact(
-                            category="method_signature_change",
-                            severity="high",
-                            description=(
-                                f"Method '{change.model}.{change.method}()' signature changed: {'; '.join(parts)}"
-                            ),
-                            file=model_def.source_file,
-                            auto_fixable=False,
-                            fix_description=f"Update method '{change.method}' signature",
-                        )
-                    )
 
-    def _check_controller_changes(self, report: MigrationReport, module: ModuleInfo, kb: VersionChanges) -> None:
-        """Check if the module inherits from changed controllers."""
-        for change in kb.controller_changes:
-            for ctrl_name, ctrl_def in module.controllers.items():
-                # Check if this controller inherits from the changed controller
-                # or has the same name
-                if ctrl_name != change.controller and ctrl_def.inherit != change.controller:
-                    continue
-
-                if change.method in ctrl_def.routes:
-                    parts = []
-                    if change.route_changed:
-                        parts.append("route")
-                    if change.auth_changed:
-                        parts.append("auth")
-                    if change.params_changed:
-                        parts.append("params")
-
-                    report.impacts.append(
-                        MigrationImpact(
-                            category="controller_change",
-                            severity="medium",
-                            description=(
-                                f"Controller '{change.controller}.{change.method}' changed: {', '.join(parts)}"
-                            ),
-                            file=ctrl_def.source_file,
-                            auto_fixable=False,
-                            fix_description=f"Review controller method '{change.method}'",
-                        )
-                    )
-
-    def _check_view_arch_changes(self, report: MigrationReport, module: ModuleInfo, kb: VersionChanges) -> None:
-        """Check if the module's inherited views are affected by arch changes."""
-        for change in kb.view_arch_changes:
-            for view in module.views:
-                # Check if this view inherits from the changed view
-                if view.inherit_id == change.xml_id:
-                    report.impacts.append(
-                        MigrationImpact(
-                            category="view_arch_change",
-                            severity="medium",
-                            description=(
-                                f"View '{view.xml_id}' inherits from '{change.xml_id}' "
-                                f"which has arch changes: {change.description}"
-                            ),
-                            file=view.source_file,
-                            auto_fixable=False,
-                            fix_description="Review inherited view for compatibility",
-                        )
-                    )
+def _shown_fields(part: etree._Element) -> Iterator[tuple[str, int]]:
+    """The fields of the model of a view. What stands inside a field is about the model behind that field."""
+    for node in part.iterchildren(etree.Element):
+        inside = True
+        if node.tag == "field":
+            yield node.get("name") or "", node.sourceline or 1
+            inside = node.get("position") in ("after", "before", "replace")
+        elif node.tag == "xpath":
+            path = node.get("expr") or ""
+            if named := _FIELD_IN_XPATH.search(path):
+                yield named[1], node.sourceline or 1
+                inside = "/" not in path[named.end() :]
+        if inside:
+            yield from _shown_fields(node)

@@ -423,6 +423,14 @@ def test_the_comparison_says_that_a_model_is_gone_or_new(diff):
     assert "Unknown kind 'security'" in diff("uom.uom", kind="security")
 
 
+def test_the_comparison_says_what_to_use_instead(diff):
+    """From the change lists: the data alone only shows that a name is gone."""
+    assert "The model uom.category is gone since 19.0. Use `relative_uom_id` on uom.uom" in diff("uom.category")
+    assert "`category_id` is gone. Use `relative_uom_id` and `relative_factor`." in diff("uom.uom")
+    assert "relative_uom_id" not in diff("uom.uom", filter_text="label").split("### ")[0]
+    assert "What to use instead" not in diff("uom.uom", from_version="19.0", to_version="18.0")
+
+
 def test_the_comparison_shows_what_changed_about_a_field(diff):
     answer = diff("uom.uom")
     assert "- `relative_id`: linked model `uom.category` -> `uom.uom`\n" in answer

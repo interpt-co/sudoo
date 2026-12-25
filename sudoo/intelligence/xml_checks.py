@@ -12,6 +12,8 @@ from sudoo.intelligence.module_scope import ModuleScope
 from sudoo.intelligence.module_source import ModuleSource
 from sudoo.intelligence.view_checks import ViewChecker
 from sudoo.intelligence.view_records import view_nodes
+from sudoo.knowledge.playbooks import changed_by
+from sudoo.knowledge.rules import GotchaRule
 
 _OWN_HELPER = re.compile(r"\bself\.(_\w+)\(")
 
@@ -29,7 +31,7 @@ def check_xml_files(module: ModuleSource, scope: ModuleScope, vnum: float, repor
                 model = node.get("model") or ""
                 if node in screens:
                     views.check(src.rel, node)
-                if model and scope.model(model) is None and not _is_replaced(model, vnum):
+                if model and scope.model(model) is None and not _replaced(model, vnum):
                     unknown.setdefault(model, []).append(node)
                 elif model:
                     _check_record(node, model, src.rel, scope, vnum, report)
@@ -53,9 +55,9 @@ def _read_by_create(model: str, name: str, scope: ModuleScope) -> bool:
     return any(f"'{name}'" in source for source in [create, *(code(helper) for helper in _OWN_HELPER.findall(create))])
 
 
-def _is_replaced(model: str, vnum: float) -> bool:
-    """Odoo 20.0 has one model for access rights and record rules in the place of these two."""
-    return vnum >= 20.0 and model in ("ir.rule", "ir.model.access")
+def _replaced(model: str, vnum: float) -> GotchaRule | None:
+    """Newer versions have one model for access rights and record rules in the place of these two."""
+    return changed_by("sec_ir_access_20", vnum) if model in ("ir.rule", "ir.model.access") else None
 
 
 def _report_unknown_model(
@@ -78,16 +80,14 @@ def _check_record(
     rec: etree._Element, model: str, rel: str, scope: ModuleScope, vnum: float, report: ModuleCheckReport
 ) -> None:
     rid = rec.get("id") or ""
-    if _is_replaced(model, vnum):
+    if one_list := _replaced(model, vnum):
         report.add(
             "critical",
             "security",
             rel,
             rec.sourceline,
-            f"`{model}` model was REMOVED in Odoo 20.0 (record `{rid}` will crash with KeyError: '{model}'!).",
-            "Unified into `ir.access` (`security/ir.access.csv` with columns `id,name,model_id,group_id/id,operation,domain`). "
-            "Empty `group_id/id` = global restriction (e.g. multi-company); non-empty `group_id/id` = group permission with "
-            "optional `domain`.",
+            f"Record `{rid}` stops the install, because Odoo {one_list.min_version} removed the model `{model}`.",
+            one_list.do,
         )
         return
 
@@ -104,7 +104,8 @@ def _check_record(
     category = "security" if model.startswith("res.") else "view"
     for fe in rec.findall("field"):
         name = fe.get("name") or ""
-        if model == "ir.actions.act_window" and name == "view_mode" and vnum >= 18.0:
+        lists = changed_by("views_list_not_tree_18", vnum)
+        if model == "ir.actions.act_window" and name == "view_mode" and lists:
             if "tree" in (fe.text or "").split(","):
                 report.add(
                     "critical",
@@ -112,7 +113,7 @@ def _check_record(
                     rel,
                     fe.sourceline,
                     f"Action `{rid}` uses `tree` in `view_mode` (`{fe.text}`).",
-                    "Replace `tree` with `list` in `view_mode`.",
+                    lists.do,
                 )
         opened = (fe.text or "").strip() if (model, name) == ("ir.actions.act_window", "res_model") else ""
         if opened and scope.model(opened) is None:
@@ -125,15 +126,9 @@ def _check_record(
                 f"Action `{rid}` opens the model `{opened}`: {missing.reason}.",
                 missing.fix or f"Check the name with `odoo_search('{opened}', '{scope.db.version}', kind='model')`.",
             )
-        if hint := scope.renamed(model, name):
-            report.add(
-                "critical",
-                category,
-                rel,
-                fe.sourceline,
-                f"`{model}` record `{rid}` sets the field `{name}`, which Odoo {scope.db.version} no longer has.",
-                hint,
-            )
+        if gone := scope.renamed(model, name):
+            text = f"`{model}` record `{rid}` sets the field `{name}`: {gone.reason}."
+            report.add(gone.severity, category, rel, fe.sourceline, text, gone.fix)
             continue
         # A name with "@" is a translation of the field before it.
         if (

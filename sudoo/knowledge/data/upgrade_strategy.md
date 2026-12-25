@@ -1,4 +1,4 @@
-# Odoo Upgrade Strategy — How to Think About Migration
+# Odoo Upgrade Strategy - How to Think About Migration
 
 ## The Prime Directive
 
@@ -8,7 +8,7 @@ This means:
 - Every piece of custom code exists because a customer needed a specific **functionality**
 - Your job is to ensure that functionality still works in the new version
 - Custom code CAN be removed if the standard now provides the same functionality (or can with minor configuration)
-- **Prefer standard over custom** — if Odoo added a feature that replaces a custom implementation, remove the custom code and use the standard. This reduces maintenance burden.
+- **Prefer standard over custom** - if Odoo added a feature that replaces a custom implementation, remove the custom code and use the standard. This reduces maintenance burden.
 - When in doubt about whether custom code is still needed: check if the standard now covers it
 
 ## Decision Framework for Every Change
@@ -28,7 +28,7 @@ Custom code breaks in new version
                     └── NO  → Reimplement using new version patterns
 ```
 
-**The key principle: preserve the FUNCTIONALITY, not the code.** Removing custom code that the standard now replaces is the RIGHT thing to do — it reduces complexity and future upgrade cost. But never remove custom functionality that the standard doesn't cover.
+**The key principle: preserve the FUNCTIONALITY, not the code.** Removing custom code that the standard now replaces is the RIGHT thing to do - it reduces complexity and future upgrade cost. But never remove custom functionality that the standard doesn't cover.
 
 ## What Goes in Migration Scripts vs Code Changes
 
@@ -37,8 +37,8 @@ Custom code breaks in new version
 **When**: The ORM is NOT available. Only raw SQL and upgrade-util functions.
 
 Use pre-migrate for:
-- Field renames (`util.rename_field`) — the column must exist under the new name BEFORE the ORM tries to load
-- Removing views whose inherit target no longer exists (`util.remove_view`) — if the view would cause a loading error
+- Field renames (`util.rename_field`) - the column must exist under the new name BEFORE the ORM tries to load
+- Removing views whose inherit target no longer exists (`util.remove_view`) - if the view would cause a loading error
 - Column type changes (`ALTER TABLE ... ALTER COLUMN ... TYPE`)
 - Data value transformations that must happen before schema update
 
@@ -84,8 +84,8 @@ Code changes include:
 When a custom view's `inherit_id` target no longer exists:
 
 1. **Find the replacement view**: The standard view may have been renamed, moved to another module, or restructured. Use `odoo_diff` with the view, or find it in the target version with `odoo_search`.
-2. **Update the xpath expressions** — If the target view's structure changed, the xpath may need updating even if the view still exists.
-3. **Preserve the visual result** — The customer saw specific fields in specific places. Your job is to reproduce that layout in the new version, not just make the XML valid.
+2. **Update the xpath expressions** - If the target view's structure changed, the xpath may need updating even if the view still exists.
+3. **Preserve the visual result** - The customer saw specific fields in specific places. Your job is to reproduce that layout in the new version, not just make the XML valid.
 
 **NEVER just delete an inherited view because its parent changed.** That removes a customization the customer was using. Instead:
 - If the parent was renamed: update `inherit_id`
@@ -97,10 +97,10 @@ When a custom view's `inherit_id` target no longer exists:
 
 Studio views are customer-created. They represent direct business requirements:
 
-1. **Understand what the view does** — Before fixing, understand what the customer intended
-2. **Use edit_view for fixes** — Never raw SQL on ir_ui_view.arch_db. Use `util.edit_view` which handles translations and JSON format
-3. **Prefer surgical fixes** — Use `util.edit_view` with `RemoveElements`, `UpdateAttributes`, `ReplaceValue` operations for specific changes. Don't rewrite the entire view.
-4. **Reset if heavily broken** — If a Studio view has too many broken xpaths, consider using `util.reset_cowed_views()` to restore it to the base version, then reapply the customization elements that still work.
+1. **Understand what the view does** - Before fixing, understand what the customer intended
+2. **Use edit_view for fixes** - Never raw SQL on ir_ui_view.arch_db. Use `util.edit_view` which handles translations and JSON format
+3. **Prefer surgical fixes** - Use `util.edit_view` with `RemoveElements`, `UpdateAttributes`, `ReplaceValue` operations for specific changes. Don't rewrite the entire view.
+4. **Reset if heavily broken** - If a Studio view has too many broken xpaths, consider using `util.reset_cowed_views()` to restore it to the base version, then reapply the customization elements that still work.
 
 ## Field Migration Strategy
 
@@ -115,9 +115,9 @@ The standard upgrade handles the column rename, but YOUR code still references t
 
 ### When a Standard Field is Removed
 
-This is harder — the field existed for a reason:
+This is harder - the field existed for a reason:
 
-1. **Understand WHY it was removed** — Was the functionality moved elsewhere? Was it replaced by a different pattern?
+1. **Understand WHY it was removed** - Was the functionality moved elsewhere? Was it replaced by a different pattern?
 2. **Check for replacement**: Use `odoo_diff` with the model to see if a new field with similar purpose was added
 3. **If replaced**: Update references to the new field
 4. **If truly removed**: The functionality may now be handled differently (e.g., computed from other data). Understand the new pattern and adapt.
@@ -145,7 +145,7 @@ This is harder — the field existed for a reason:
 
 ### When a Standard Method is Removed
 
-1. **Find the replacement** — Methods are usually not just deleted; they're refactored
+1. **Find the replacement** - Methods are usually not just deleted; they're refactored
 2. Use `odoo_method` on the new version to understand how the functionality is now organized
 3. If the method was split into multiple methods: update your override to override the correct new method(s)
 4. If merged into another method: move your logic there
@@ -154,12 +154,12 @@ This is harder — the field existed for a reason:
 
 ### When a Module is Merged
 
-Example: `sale_subscription` → `sale` in 17.0.
+Example: `hr_contract` → `hr` in 19.0.
 
 1. Update `__manifest__.py` depends: replace old module with new one
 2. If your code imports from the old module: update imports
 3. If your views inherit from views in the old module: update inherit_id
-4. The model may now live in the merged module with a flag (e.g., `sale.order` with `is_subscription=True`)
+4. The data may live in another model now (e.g., the contract fields of `hr.contract` are on `hr.version`)
 
 ### When a Module is Removed
 
@@ -170,18 +170,18 @@ Example: `sale_subscription` → `sale` in 17.0.
 ## Common Anti-Patterns (What NOT to Do)
 
 ### 1. Deleting Custom Code Without Checking if Standard Replaces It
-**Wrong**: "This method override breaks, I'll just remove it" — without verifying the functionality is preserved.
-**Right**: First check — does the standard now provide this functionality? If yes, remove the custom code (good — less to maintain). If no, adapt the override to work with the new API.
+**Wrong**: "This method override breaks, I'll just remove it" - without verifying the functionality is preserved.
+**Right**: First check - does the standard now provide this functionality? If yes, remove the custom code (good - less to maintain). If no, adapt the override to work with the new API.
 
 ### 2. Removing Studio Views Instead of Fixing Them
 **Wrong**: `util.remove_view(cr, 'studio_customization.some_view')` to silence errors, losing the customer's customization.
 **Right**: Fix the broken xpaths so the view works in the new version.
 
-**Exception**: If a Studio view adds something the standard now includes natively (e.g., a field that Odoo added in the new version), removing it IS correct — it's redundant and the standard version is better maintained.
+**Exception**: If a Studio view adds something the standard now includes natively (e.g., a field that Odoo added in the new version), removing it IS correct - it's redundant and the standard version is better maintained.
 
 ### 3. Raw SQL on View Arch
 **Wrong**: `cr.execute("UPDATE ir_ui_view SET arch_db = ... WHERE id = ...")`
-**Right**: `util.edit_view(cr, 'module.view_id')` — handles translations, JSON format, COW views.
+**Right**: `util.edit_view(cr, 'module.view_id')` - handles translations, JSON format, COW views.
 
 ### 4. Hardcoding Database IDs
 **Wrong**: `cr.execute("DELETE FROM ir_ui_view WHERE id = 3128")`
@@ -192,7 +192,7 @@ Example: `sale_subscription` → `sale` in 17.0.
 **Right**: Check before acting: `if column_exists(cr, 'table', 'old_column'): rename_field(...)`.
 
 ### 6. Ignoring Noupdate Records
-**Wrong**: Overwriting records marked `noupdate="1"` — these are user-editable records.
+**Wrong**: Overwriting records marked `noupdate="1"` - these are user-editable records.
 **Right**: Only touch noupdate records when you know the specific data change needed. Never blanket `update_record_from_xml` on noupdate records.
 
 ### 7. Over-Engineering Migration Scripts
@@ -220,11 +220,11 @@ From the PSBE upgrade process: always make modules work in TWO environments, in 
 ### Phase 1: Empty Database (Code Migration)
 Make the module installable from scratch on a clean target version database:
 
-1. Update `__manifest__.py` — version, dependencies (remove renamed/merged modules), license
-2. Fix Python code — field renames, method signature changes, deprecated API usage
-3. Fix XML views — xpath targets, element renames (`<tree>` → `<list>`), attribute changes
-4. Fix reports/templates — Bootstrap class changes, field references, QWeb patterns
-5. Fix JS/OWL code — framework changes, component renames
+1. Update `__manifest__.py` - version, dependencies (remove renamed/merged modules), license
+2. Fix Python code - field renames, method signature changes, deprecated API usage
+3. Fix XML views - xpath targets, element renames (`<tree>` → `<list>` in 18.0), attribute changes
+4. Fix reports/templates - Bootstrap class changes, field references, QWeb patterns
+5. Fix JS/OWL code - framework changes, component renames
 6. Test: install on empty DB with all standard dependencies pre-installed
 
 **Why empty DB first**: This separates code compatibility (does the code work with the new Odoo?) from data migration (does the existing data survive?). Code issues are easier to debug without data complexity.
@@ -276,7 +276,7 @@ def migrate(cr, version):
     util.recompute_fields(cr, "model.name", ["field1", "field2"], logger=_logger)
 ```
 
-### View Editing Pattern (Most Common Operation — 423 uses in PS scripts)
+### View Editing Pattern (Most Common Operation - 423 uses in PS scripts)
 Use `util.edit_view` with declarative operations for view edits:
 
 ```python
@@ -322,11 +322,11 @@ This lets migration scripts use `from odoo.upgrade import util` on SH, not just 
 
 When upgrading a SaaS database to SH, additional steps are needed:
 
-1. **Convert `x_` fields to Python** — Studio fields prefixed with `x_studio_` need proper Python field definitions. Remove the `x_` prefix when moving to module code.
-2. **Convert Server Actions to Python** — Extract Python code from `ir.actions.server` records into proper model methods. Add a comment with the original SA ID (e.g., `#SA756`).
-3. **Convert XML models to Python** — Studio-created models (`x_model`) need proper `_name` definitions.
-4. **Rename `__export__` xmlids** — Records created via UI have `__export__` module prefix. Rename to proper module-qualified xmlids.
-5. **Set modules as NOT imported** — SaaS modules are flagged as imported; update the flag via SQL: `UPDATE ir_module_module SET imported = false WHERE name IN (...)` so CLOC counts them.
+1. **Convert `x_` fields to Python** - Studio fields prefixed with `x_studio_` need proper Python field definitions. Remove the `x_` prefix when moving to module code.
+2. **Convert Server Actions to Python** - Extract Python code from `ir.actions.server` records into proper model methods. Add a comment with the original SA ID (e.g., `#SA756`).
+3. **Convert XML models to Python** - Studio-created models (`x_model`) need proper `_name` definitions.
+4. **Rename `__export__` xmlids** - Records created via UI have `__export__` module prefix. Rename to proper module-qualified xmlids.
+5. **Set modules as NOT imported** - SaaS modules are flagged as imported; update the flag via SQL: `UPDATE ir_module_module SET imported = false WHERE name IN (...)` so CLOC counts them.
 
 ## Checklist Before Declaring "Done"
 

@@ -12,15 +12,9 @@ from sudoo.utils.terminal import console, error, success
 
 def complete_changes(from_version: str, to_version: str) -> VersionChanges:
     """The known changes between two versions. An error when a step has no list: an empty answer looks like good news."""
-    try:
-        is_upgrade = float(from_version) < float(to_version)
-    except ValueError as e:
-        raise KnowledgeError(f"Write Odoo versions as 19.0, not as {from_version} and {to_version}.") from e
-    if not is_upgrade:
-        raise KnowledgeError(f"{to_version} is not newer than {from_version}, so there is no upgrade to look up.")
     changes = KnowledgeLoader().load(from_version, to_version)
     if changes.gap_note:
-        raise KnowledgeError(changes.gap_note)
+        raise KnowledgeError(f"{changes.gap_note} You can also add a list of your own with `sudoo kb update --file`.")
     return changes
 
 
