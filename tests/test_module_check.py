@@ -158,6 +158,8 @@ GOOD = order_form(LINES.format("description"), after("name", "message_ids"), aft
 case("fields-in-views", xml(GOOD), tested={"fields_verified": 3})
 BAD = order_form(LINES.format("partner_id"), after("name", "colour"))
 case("fields-in-views-gone", xml(BAD), "`partner_id` of `sale.order.line`", "`colour` of `sale.order`")
+BY = view("s", """<search><filter name="a" context="{'group_by': 'shade'}"/></search>""")
+case("field-to-group-by-gone", xml(BY), "`shade` of `sale.order`")
 POINTS = """
 from odoo import api, fields, models
 class Item(models.Model):
@@ -296,6 +298,9 @@ OWN_GROUPS = (
     '_inherit = "sale.order"\ngroups_id = fields.Many2many("res.groups")\ndef a(self, doc): return doc.groups_id'
 )
 case("groups-of-its-own", python(OWN_GROUPS))
+LOOPED = '_inherit = "sale.order"\ndef go(self):\n    for order in self:\n        self.env["res.partner"].search([])'
+case("search-for-every-record", python(LOOPED), warnings=("search",))
+case("rule-in-20", xml(record("r", "ir.rule", "name")), "removed the model `ir.rule`", version="20.0")
 BROKEN = {"static/src/x.xml": '<templates><t t-name="x"></templates>'}
 case("broken-client-template", BROKEN, "static/src/x.xml", data=[])
 OWL_2 = """import { Component, useState } from "@odoo/owl";
@@ -320,6 +325,7 @@ FORGOTTEN = {**CREW, **xml(OWN), "static/src/x.xml": "<templates/>"}
 NOT_LISTED = ("'views/v.xml' is not listed", "`my.crew` has no access rule")
 case("not-in-the-manifest", FORGOTTEN, f"Add '{ACCESS}' to 'data'", warnings=NOT_LISTED, data=[])
 case("static-file-in-data", {"static/src/a.xml": "<templates/>"}, "List it in 'assets' instead")
+case("data-file-missing", {}, "Manifest data file missing on disk", data=["views/gone.xml"])
 MIGRATIONS = {
     "migrations/19.0.1.0/tools.py": "def rename(cr): pass\n",
     "migrations/19.0.1.0/pre-names.py": "def migrate(cr, version): pass\n",
@@ -418,12 +424,16 @@ def test_only_files_that_odoo_needs_must_be_imported(odoo, tmp_path):
         **python('_inherit = "sale.order"\nx = fields.Char()'),
         "models/helper.py": "def helper(): return 1\n",
         "models/forgotten.py": model('_inherit = "sale.order"\ny = fields.Char()'),
+        "controllers/shop.py": "class Shop(Portal):\n    @http.route()\n    def shop(self): pass\n",
         "scripts/fill.py": model('_inherit = "not.there"\nz = fields.Char()'),
     }
     path = write_module(tmp_path, "my_module", files, depends=["sale"])
     (path / "models" / "__init__.py").write_text("from .a import Thing\n", encoding="utf-8")
-    [message] = found(check_custom_module(path, odoo()))
-    assert "models/__init__.py does not import: forgotten." in message
+    (path / "__init__.py").write_text("from . import models\n", encoding="utf-8")
+    messages = "".join(found(report := check_custom_module(path, odoo())))
+    assert "models/__init__.py does not import: forgotten." in messages
+    assert "__init__.py does not import 'controllers'" in messages and "helper" not in messages
+    assert all(finding.file != "scripts/fill.py" for finding in report.findings)
 
 
 def test_older_data_never_makes_a_missing_name_an_error(tmp_path):

@@ -145,11 +145,17 @@ class ModuleSource:
 
     @cached_property
     def imported(self) -> set[str]:
-        """Every file and folder of the module that some file of it imports, without `.py`."""
+        """Every file and folder of the module that some file of it imports, without `.py`.
+
+        A file does not import the folder it stands in: `from . import sale` in models/__init__.py runs only when
+        something else imports `models`.
+        """
         imported: set[str] = set()
-        for _, start, node in self._own_imports():
+        for rel, start, node in self._own_imports():
+            own = rel.split("/")[:-1]
             for path in (start, *([*start, alias.name] for alias in node.names)):
-                imported.update("/".join(path[:end]) for end in range(1, len(path) + 1))
+                ends = range(1, len(path) + 1)
+                imported.update("/".join(path[:end]) for end in ends if path[:end] != own[:end])
         return imported
 
     def loads(self, rel: str) -> bool:
