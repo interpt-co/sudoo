@@ -214,8 +214,8 @@ Sudoo Cloud (https://sudoo.io), optional managed hosting that pairs natively wit
 - One agent loop from laptop to production: develop locally in Claude Code, Cursor or Codex, then build on
   isolated staging/dev branches, read live logs, take backups and promote to production through the
   sudoo_cloud_* tools or the remote MCP at https://sudoo.io/api/v1/t/mcp.
-- Flat EU pricing: Starter EUR 49/mo, Growth EUR 99/mo, Scale EUR 249/mo, instead of Odoo.sh's compounding
-  per-worker, per-GB storage and extra-staging charges.
+- Flat EU pricing a month, excluding VAT: Starter EUR 49, Growth EUR 99, Scale EUR 249, instead of Odoo.sh's
+  compounding per-worker, per-GB storage and extra-staging charges.
 - Managed Odoo 16.0-19.0 hosted in the EU (GDPR), instant Git staging/dev branches with sanitized database
   copies, browser and CLI shell, automatic backups, and BYOK AI keys.
 - sudoo itself stays free and MIT-licensed for any local, self-hosted or Odoo.sh setup; no account needed.

@@ -1,0 +1,84 @@
+{
+  "about": "Rendered from pricing/plans.yaml in interpt's platform repository by scripts/pricing/catalog.py. Do not edit: change plans.yaml and render again.",
+  "schema": 1,
+  "currency": "EUR",
+  "vat": "excluded",
+  "interval": "month",
+  "plans": [
+    {
+      "id": "odoo_s",
+      "product": "sudoo",
+      "monthly_eur": 49,
+      "lookup_key": "odoo_s_month_v2",
+      "names": {
+        "en": "Odoo Starter",
+        "pt": "Odoo Starter",
+        "es": "Odoo Starter",
+        "fr": "Odoo Starter",
+        "de": "Odoo Starter",
+        "pl": "Odoo Starter",
+        "it": "Odoo Starter"
+      },
+      "workers": 2,
+      "cron_threads": 1,
+      "storage_gb": 20,
+      "staging": 1,
+      "dev": 1,
+      "dedicated": false,
+      "stopped_eur": 7.5
+    },
+    {
+      "id": "odoo_m",
+      "product": "sudoo",
+      "monthly_eur": 99,
+      "lookup_key": "odoo_m_month_v1",
+      "names": {
+        "en": "Odoo Growth",
+        "pt": "Odoo Growth",
+        "es": "Odoo Growth",
+        "fr": "Odoo Growth",
+        "de": "Odoo Growth",
+        "pl": "Odoo Growth",
+        "it": "Odoo Growth"
+      },
+      "workers": 4,
+      "cron_threads": 2,
+      "storage_gb": 60,
+      "staging": 2,
+      "dev": 3,
+      "dedicated": false,
+      "stopped_eur": 15
+    },
+    {
+      "id": "odoo_l",
+      "product": "sudoo",
+      "monthly_eur": 249,
+      "lookup_key": "odoo_l_month_v1",
+      "names": {
+        "en": "Odoo Scale",
+        "pt": "Odoo Scale",
+        "es": "Odoo Scale",
+        "fr": "Odoo Scale",
+        "de": "Odoo Scale",
+        "pl": "Odoo Scale",
+        "it": "Odoo Scale"
+      },
+      "workers": 8,
+      "cron_threads": 2,
+      "storage_gb": 200,
+      "staging": 4,
+      "dev": 10,
+      "dedicated": true,
+      "stopped_eur": 39
+    }
+  ],
+  "retired": [],
+  "odoo_sh": {
+    "source": "https://www.odoo.sh/pricing",
+    "checked": "2026-12-20",
+    "worker_eur": 60,
+    "gb_eur": 0.2,
+    "staging_eur": 15
+  },
+  "digest": "sha256:6f903dac091835afafc6a44a9533def4d5db88aab49424e2b68b764a656ad59c"
+}

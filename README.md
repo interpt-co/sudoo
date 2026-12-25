@@ -153,13 +153,13 @@ Use `--profile cloud` (or `SUDOO_MCP_PROFILE=cloud`) to expose only these tools.
 - Git staging and dev branches get sanitized (neutralized) database copies, with outgoing mail caught by Mailpit.
 - Browser and CLI shell, automatic daily backups, and bring-your-own-key AI with no markup.
 
-| Plan | EUR / month | Workers | Storage | Branches |
+| Plan | EUR / month, excluding VAT | Workers | Storage | Branches |
 | :--- | ---: | ---: | ---: | :--- |
 | Starter | 49 | 2 | 20 GB | 1 production, 1 staging, 1 dev |
 | Growth | 99 | 4 | 60 GB | 1 production, 2 staging, 3 dev |
 | Scale | 249 | 8 | 200 GB | 1 production, 4 staging, up to 10 dev |
 
-Each plan is one flat monthly price (ex-VAT). Odoo.sh bills workers, storage and extra staging branches separately, so its cost grows with each of them.
+Each plan is one flat monthly price. Odoo.sh bills workers, storage and extra staging branches separately, so its cost grows with each of them.
 
 ### Connect your agent
 
