@@ -12,6 +12,7 @@ import re
 from collections.abc import Iterator
 
 from sudoo.intelligence.check_report import ModuleCheckReport
+from sudoo.intelligence.field_expressions import condition_path, text_of
 from sudoo.intelligence.module_scope import ModuleScope
 from sudoo.intelligence.module_source import ModelClass, SourceFile
 from sudoo.knowledge.renamed_fields import RENAMED_NAMES
@@ -25,7 +26,6 @@ _TAKES_VALUES = frozenset({"create", "write", "new", "update", "copy"})
 _TAKES_DOMAIN = frozenset({"search", "search_count", "search_fetch", "search_read", "filtered_domain", "read_group"})
 _TAKES_PATH = frozenset({"mapped", "filtered", "sorted"})
 _RELATIONS = frozenset({"Many2one", "One2many", "Many2many"})
-_OPERATOR = re.compile(r"[<>=!]+|(not )?(any!?|in|i?like)|=i?like|child_of|parent_of")
 # Code for several versions of Odoo asks for the version or for the field before it uses a name.
 _CAREFUL = re.compile(r"\bversion_info\b|\bhasattr\(|\b_fields\b")
 _RENAMED = re.compile(rf"\b({'|'.join(sorted(RENAMED_NAMES))})\b")
@@ -105,7 +105,7 @@ class _Reader:
                 return "res.users" if node.attr == "user" else ""
             return self._comodel(self.model_of(node.value), node.attr)
         if isinstance(node, ast.Subscript):
-            return _text(node.slice) if _is_env(node.value) else self.model_of(node.value)
+            return text_of(node.slice) if _is_env(node.value) else self.model_of(node.value)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _SAME_MODEL:
             return self.model_of(node.func.value)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "Form" and node.args:
@@ -121,10 +121,10 @@ class _Reader:
         for node in ast.walk(part):
             if isinstance(node, ast.Attribute) and node.attr in RENAMED_NAMES:
                 yield self.model_of(node.value), node.attr, node.lineno
-            elif isinstance(node, ast.Subscript) and _text(node.slice) in RENAMED_NAMES:
-                yield self.model_of(node.value), _text(node.slice), node.lineno
+            elif isinstance(node, ast.Subscript) and text_of(node.slice) in RENAMED_NAMES:
+                yield self.model_of(node.value), text_of(node.slice), node.lineno
             elif isinstance(node, ast.Compare) and isinstance(node.ops[0], (ast.In, ast.NotIn)):
-                yield "", _text(node.left), node.lineno
+                yield "", text_of(node.left), node.lineno
             elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 model, values, domain = self._arguments(node, node.func)
                 for inner in ast.walk(values) if model and values else ():
@@ -132,14 +132,14 @@ class _Reader:
                         placed.update(ast.walk(inner))
                         yield from ((model, name, line) for name, line in _keys(inner))
                 for inner in ast.walk(domain) if model and domain else ():
-                    if (path := _condition_path(inner)) and inner not in placed:
+                    if (path := condition_path(inner)) and inner not in placed:
                         placed.update(ast.walk(inner))
                         yield from self._path(model, path, inner.lineno)
                 if model and node.func.attr in _TAKES_PATH and node.args:
-                    yield from self._path(model, _text(node.args[0]).split(" ")[0], node.lineno)
+                    yield from self._path(model, text_of(node.args[0]).split(" ")[0], node.lineno)
             elif isinstance(node, ast.Dict) and node not in placed:
                 yield from (("", name, line) for name, line in _keys(node))
-            if (path := _condition_path(node)) and node not in placed:
+            if (path := condition_path(node)) and node not in placed:
                 yield from (("", name, node.lineno) for name in path.split("."))
 
     def _arguments(self, call: ast.Call, method: ast.Attribute) -> tuple[str, ast.expr | None, ast.expr | None]:
@@ -147,7 +147,7 @@ class _Reader:
         first = call.args[0] if call.args else None
         domain = next((argument.value for argument in call.keywords if argument.arg == "domain"), None)
         if method.attr in _RELATIONS:
-            return _text(first), None, domain
+            return text_of(first), None, domain
         return (
             self.model_of(method.value),
             first if method.attr in _TAKES_VALUES else None,
@@ -170,24 +170,9 @@ def _name(node: ast.expr | None) -> str:
     return ""
 
 
-def _text(node: ast.expr | None) -> str:
-    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
-
-
 def _is_env(node: ast.expr) -> bool:
     return (isinstance(node, ast.Name) and node.id == "env") or (isinstance(node, ast.Attribute) and node.attr == "env")
 
 
 def _keys(values: ast.Dict) -> list[tuple[str, int]]:
-    return [(_text(key), key.lineno) for key in values.keys if key is not None and _text(key)]
-
-
-def _condition_path(node: ast.AST) -> str:
-    """The field path of a search condition such as `("user_id.name", "=", 1)`, or ""."""
-    if isinstance(node, (ast.Tuple, ast.List)):
-        parts = node.elts
-    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "Domain":
-        parts = node.args
-    else:
-        return ""
-    return _text(parts[0]) if len(parts) == 3 and _OPERATOR.fullmatch(_text(parts[1])) else ""
+    return [(text_of(key), key.lineno) for key in values.keys if key is not None and text_of(key)]

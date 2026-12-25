@@ -54,7 +54,7 @@ Use pre-migrate for:
 Use post-migrate for:
 - Recomputing fields that changed computation logic (`util.recompute_fields`)
 - Data migration between models
-- Fixing Studio views (`util.edit_view` with declarative operations)
+- Fixing Studio views (`util.edit_view`)
 - Cleaning up obsolete records
 - Setting default values for new required fields
 
@@ -98,9 +98,9 @@ When a custom view's `inherit_id` target no longer exists:
 Studio views are customer-created. They represent direct business requirements:
 
 1. **Understand what the view does** - Before fixing, understand what the customer intended
-2. **Use edit_view for fixes** - Never raw SQL on ir_ui_view.arch_db. Use `util.edit_view` which handles translations and JSON format
-3. **Prefer surgical fixes** - Use `util.edit_view` with `RemoveElements`, `UpdateAttributes`, `ReplaceValue` operations for specific changes. Don't rewrite the entire view.
-4. **Reset if heavily broken** - If a Studio view has too many broken xpaths, consider using `util.reset_cowed_views()` to restore it to the base version, then reapply the customization elements that still work.
+2. **Use edit_view for fixes** - Never raw SQL on ir_ui_view.arch_db. Use `util.edit_view`, which saves the change in every language
+3. **Prefer surgical fixes** - Change only the xpath, field or attribute that is broken. Don't rewrite the entire view.
+4. **Rewrite if heavily broken** - If too many of its xpaths are broken, write down what the view shows, and build it again on the standard view of the new version. `util.reset_cowed_views()` does not help here: it resets the copies that websites made of a view, not Studio views.
 
 ## Field Migration Strategy
 
@@ -181,7 +181,7 @@ Example: `hr_contract` → `hr` in 19.0.
 
 ### 3. Raw SQL on View Arch
 **Wrong**: `cr.execute("UPDATE ir_ui_view SET arch_db = ... WHERE id = ...")`
-**Right**: `util.edit_view(cr, 'module.view_id')` - handles translations, JSON format, COW views.
+**Right**: `with util.skippable_cm(), util.edit_view(cr, 'module.view_id', skip_if_not_noupdate=False) as arch:` and change `arch`. It keeps the JSON format and the translations of the column.
 
 ### 4. Hardcoding Database IDs
 **Wrong**: `cr.execute("DELETE FROM ir_ui_view WHERE id = 3128")`
@@ -276,47 +276,38 @@ def migrate(cr, version):
     util.recompute_fields(cr, "model.name", ["field1", "field2"], logger=_logger)
 ```
 
-### View Editing Pattern (Most Common Operation - 423 uses in PS scripts)
-Use `util.edit_view` with declarative operations for view edits:
+### View Editing Pattern
+`util.edit_view` gives you the view as an lxml element. Change it inside the `with` block:
 
 ```python
 from odoo.upgrade import util
 
 
 def migrate(cr, version):
-    util.edit_view(
-        cr,
-        "module.view_xml_id",
-        [
-            util.RemoveElements('//field[@name="removed_field"]'),
-            util.UpdateAttributes(
-                '//field[@name="old_field"]',
-                {"name": "new_field"},
-            ),
-        ],
-    )
+    view = "studio_customization.my_view"
+    with util.skippable_cm(), util.edit_view(cr, view, skip_if_not_noupdate=False) as arch:
+        for node in arch.xpath("//field[@name='old_field']"):
+            node.set("name", "new_field")
+        for node in arch.xpath("//field[@name='removed_field']"):
+            node.getparent().remove(node)
 ```
 
-**CRITICAL**: Always use `util.edit_view` for view modifications. Never raw SQL on `ir_ui_view.arch_db`. This function handles:
-- Translations (multi-language arch)
-- JSON format (arch_db stores JSON in newer versions)
-- Copy-on-write (COW) view variants
-- Cascading to child views
+This is for views that live only in the database, such as Studio views. Without `skip_if_not_noupdate=False`, `edit_view`
+skips every view that is not marked `noupdate`, and most Studio views are not. A view that your module writes comes back
+from its XML file with every update, so change the file instead.
 
-### Util-Package for SH Deployments
-For SH projects, the team uses `util_package` (a submodule) to make `upgrade-util` available:
+**CRITICAL**: Never raw SQL on `ir_ui_view.arch_db`. Since 16.0 it is a JSON column with one text per language, so a text
+function such as `REPLACE` stops the upgrade. `util.edit_view` changes one view. It does not follow to child views or to
+the copies that websites made of it.
 
-```bash
-# Via odev (recommended):
-cd <project-repo>
-odev prepare-util <SH-PROJECT-NAME>
+### Upgrade-Util on Odoo.sh
+Put this line in the `requirements.txt` of the repository, so that scripts can use `from odoo.upgrade import util`:
 
-# Or manually:
-git submodule add git@github.com:odoo-ps/util_package.git
-echo "file:/home/odoo/src/user/util_package" > requirements.txt
+```
+odoo_upgrade @ git+https://github.com/odoo/upgrade-util@master
 ```
 
-This lets migration scripts use `from odoo.upgrade import util` on SH, not just on the upgrade platform.
+The helpers and their arguments are in `sudoo://knowledge/upgrade_util_reference`.
 
 ## SaaS-to-SH Conversion (Extra Complexity)
 

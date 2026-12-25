@@ -43,7 +43,7 @@ The standard Odoo upgrade follows a well-defined pipeline. Understanding this fl
 
 | Category | Examples | How |
 |---|---|---|
-| Field renames | `sale.order.line.tax_id` -> `tax_ids` (19.0) | Column rename + cascading updates to views, domains, filters |
+| Field renames | `sale.order.line.tax_id` -> `tax_ids` (19.0) | Column rename + updates to domains, filters, exports and the `related` paths of Studio fields. Not to `<field name="tax_id"/>` in a view |
 | Field removals | Unused/deprecated fields | Column drop + cleanup of references |
 | Module renames | `note` -> `project_todo` (17.0) | Update `ir_module_module`, xmlid prefixes |
 | Module merges | `hr_contract` into `hr` (19.0) | Data consolidation, xmlid migration |
@@ -58,10 +58,10 @@ The standard Odoo upgrade follows a well-defined pipeline. Understanding this fl
 | Category | Why | Impact |
 |---|---|---|
 | Studio inherited views | xpath targets may have moved/changed | Broken views after upgrade |
-| Studio custom fields | `related`/`compute` refs may reference renamed/removed fields | Fields with broken values |
+| Studio custom fields | The `related` path goes through a field that Odoo removed without a new one, or the `compute` code uses an old name | The field is gone or its value cannot be computed |
 | Studio server action code | Python code may call removed methods or reference renamed fields | Runtime errors |
-| Studio automation triggers | Trigger field names may have been renamed | Automations silently fail |
-| Domain expressions in Studio records | Fields referenced in domains may be renamed/removed | Broken filters/rules |
+| Studio automation triggers | The field that starts the automation was removed without a new one | The automation runs on every change of the record |
+| Domain expressions in Studio records | A field in the domain was removed without a new one, so the upgrade takes that condition out | A filter or a rule selects other records than before |
 | Mail template field references | `{{object.field}}` patterns may reference renamed fields | Broken email templates |
 | Custom module code | Third-party/custom module Python code | Must be manually migrated |
 | Custom module views | xpath targets in custom inherited views | Must be manually fixed |
@@ -78,7 +78,6 @@ def migrate(cr, version):
     pass
 ```
 
-## Environment Variables
+## Using upgrade-util
 
-- `ODOO_UPGRADE_UTIL`: Path to upgrade-util (auto-detected in standard upgrade)
-- Scripts should import from `odoo.upgrade` namespace when available
+On your own server, start Odoo with `--upgrade-path=/path/to/upgrade-util/src`. On Odoo.sh, add `odoo_upgrade @ git+https://github.com/odoo/upgrade-util@master` to `requirements.txt`. Then scripts can use `from odoo.upgrade import util`.

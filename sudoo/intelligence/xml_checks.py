@@ -8,6 +8,7 @@ from lxml import etree
 
 from sudoo.intelligence.check_report import ModuleCheckReport
 from sudoo.intelligence.class_order import ORM_BASE
+from sudoo.intelligence.field_use_checks import FieldUses
 from sudoo.intelligence.module_scope import ModuleScope
 from sudoo.intelligence.module_source import ModuleSource
 from sudoo.intelligence.view_checks import ViewChecker
@@ -35,6 +36,7 @@ def check_xml_files(module: ModuleSource, scope: ModuleScope, vnum: float, repor
                     unknown.setdefault(model, []).append(node)
                 elif model:
                     _check_record(node, model, src.rel, scope, vnum, report)
+                    FieldUses(src.rel, scope, report).check_record(node, model)
             for model, nodes in unknown.items():
                 _report_unknown_model(model, nodes, src.rel, scope, report)
         if src.rel not in module.loaded_files:

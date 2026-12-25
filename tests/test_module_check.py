@@ -414,17 +414,25 @@ def test_class_that_does_not_say_which_model_it_changes(odoo19, tmp_path):
 
 
 def test_renamed_field_gets_the_new_name(odoo19, tmp_path):
-    files = {
-        "models/sale.py": computed('"order_line.tax_id"'),
-        "views/v.xml": odoo_file(
-            order_form(
-                "<xpath expr=\"//field[@name='order_line']//field[@name='tax_id']\"/>",
-                '<field name="tax_id" position="after"/>',
-            )
-        ),
-    }
-    messages = found(check(odoo19, tmp_path, files))
-    assert ["tax_ids" in m for m in messages] == [True, True, True]
+    def files(name: str) -> dict[str, str]:
+        related = f'taxes = fields.Many2many(related="order_line.{name}")'
+        changes = order_form(
+            f"<xpath expr=\"//field[@name='order_line']//field[@name='{name}']\"/>",
+            f'<field name="{name}" position="after"/>',
+            f"""<xpath expr="//field[@name='order_line']/*/field" position="attributes">
+            <attribute name="invisible">not {name} and parent.name</attribute></xpath>""",
+        )
+        action = f"""<record id="lines" model="ir.actions.act_window"><field name="res_model">sale.order.line</field>
+        <field name="domain">[('{name}', '=', False), ('order_id.create_uid', '=', uid)]</field></record>"""
+        return {
+            "models/sale.py": computed(f'"order_line.{name}"', f'_inherit = "sale.order"\n{related}'),
+            "models/line.py": model(f'_inherit = "sale.order.line"\n_order = "{name}, id desc"'),
+            "views/v.xml": odoo_file(changes, action),
+        }
+
+    messages = found(check(odoo19, tmp_path / "old", files("tax_id")))
+    assert ["tax_ids" in m for m in messages] == [True] * 7
+    assert found(check(odoo19, tmp_path / "new", files("tax_ids"))) == []
 
 
 def test_fields_from_another_file_a_mixin_and_a_delegated_model_are_known(odoo19, tmp_path):

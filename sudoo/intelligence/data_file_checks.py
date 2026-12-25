@@ -35,6 +35,15 @@ def check_manifest(module: ModuleSource, scope: ModuleScope, report: ModuleCheck
         report.add(severity, category, "__manifest__.py", 1, message, fix)
 
     db = scope.db
+    version = str(module.manifest.get("version", ""))
+    # Odoo puts its own version in front of a short one such as 1.0. A long one has to start with it.
+    if version.count(".") > 2 and not version.startswith(f"{db.version}.") and _ver_num(db.version) >= 17.0:
+        add(
+            "critical",
+            f"The version '{version}' is for another Odoo, so Odoo {db.version} does not install this module.",
+            f"When the code is ready for {db.version}, write '{db.version}.1.0.0'. Odoo then also runs the scripts in "
+            f"migrations/{db.version}.1.0.0/, when there are any.",
+        )
     for dep in module.depends:
         if dep in scope.unseen and (gone := gone_module(dep, _ver_num(db.version))):
             text = f"The module '{dep}' in 'depends' {gone.what}, so {db.label} does not have it."

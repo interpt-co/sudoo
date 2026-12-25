@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
-from sudoo.intelligence.module_source import ModelClass, ModuleSource
+from sudoo.intelligence.module_source import ModelClass, ModuleSource, model_of_ref
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.knowledge.playbooks import _ver_num
 from sudoo.knowledge.renamed_fields import renamed_field_hint
@@ -167,6 +167,12 @@ class ModuleScope:
         if name not in self._models:
             self._models[name] = self._read_model(name)
         return self._models[name]
+
+    def model_of_ref(self, ref: str) -> str:
+        """The model behind an external id such as `sale.model_sale_order`, or ""."""
+        name = model_of_ref(ref)
+        own = (cls.name for src in self.sources for cls in src.model_classes if cls.named)
+        return self.db.model_with_underscores(name) or next((m for m in own if m.replace(".", "_") == name), "")
 
     def _defines(self, name: str) -> bool:
         return any(src.defines_model(name) for src in self.sources)

@@ -10,6 +10,7 @@ from lxml import etree
 
 from sudoo.intelligence.check_report import ModuleCheckReport
 from sudoo.intelligence.data_file_checks import check_access, check_manifest
+from sudoo.intelligence.field_use_checks import FieldUses
 from sudoo.intelligence.module_scope import ModuleScope
 from sudoo.intelligence.module_source import (
     CODE_FOLDERS,
@@ -157,6 +158,7 @@ def _check_python_files(module: ModuleSource, scope: ModuleScope, vnum: float, r
                 _check_sql_constraints(node, rel, vnum, report)
                 if is_loaded:
                     _check_model_names(cls, rel, scope, report)
+                    FieldUses(rel, scope, report).check_model(cls)
 
             # Check methods
             for item in node.body:
