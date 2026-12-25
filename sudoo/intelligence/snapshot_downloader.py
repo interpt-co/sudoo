@@ -17,11 +17,14 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from sudoo.intelligence.v4_store import V4_SCHEMA_VERSION
+from sudoo.intelligence.v4_store import V4_DATA_REVISION, V4_SCHEMA_VERSION
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_SNAPSHOT_BASE_URL = "https://github.com/interpt-co/sudoo/releases/download/snapshots-v4"
+# Every data revision has its own release, so an installed sudoo keeps the data it was made for.
+DEFAULT_SNAPSHOT_BASE_URL = f"https://github.com/interpt-co/sudoo/releases/download/snapshots-v4-r{V4_DATA_REVISION}"
+# Used as long as the release above is not published.
+PREVIOUS_SNAPSHOT_BASE_URL = "https://github.com/interpt-co/sudoo/releases/download/snapshots-v4"
 PUBLISHED_COMMUNITY_VERSIONS = ("16.0", "17.0", "18.0", "19.0", "20.0")
 
 _CHECKSUM_CACHE: dict[str, dict[str, str]] = {}
@@ -56,15 +59,27 @@ def _fetch_checksums(base_url: str, timeout: float = 15.0) -> dict[str, str]:
     return sums
 
 
-def _verify_sqlite_v4(path: Path) -> None:
+def _read_meta(path: Path) -> dict[str, str]:
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
-        meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
-        sv = int(meta.get("schema_version", "0"))
-        if sv != V4_SCHEMA_VERSION:
-            raise ValueError(f"Downloaded snapshot has schema v{sv}, expected v{V4_SCHEMA_VERSION}")
+        return dict(conn.execute("SELECT key, value FROM meta").fetchall())
     finally:
         conn.close()
+
+
+def _verify_sqlite_v4(path: Path) -> None:
+    sv = int(_read_meta(path).get("schema_version", "0"))
+    if sv != V4_SCHEMA_VERSION:
+        raise ValueError(f"Downloaded snapshot has schema v{sv}, expected v{V4_SCHEMA_VERSION}")
+
+
+def _is_older_download(path: Path) -> bool:
+    """True for Community data of an older revision. Data built from an Enterprise checkout is never replaced."""
+    try:
+        meta = _read_meta(path)
+        return meta.get("edition") == "community" and int(meta.get("data_revision", "1")) < V4_DATA_REVISION
+    except (sqlite3.Error, ValueError):
+        return False
 
 
 def download_v4_snapshot(
@@ -78,7 +93,8 @@ def download_v4_snapshot(
 ) -> Path:
     """Download and decompress a pre-built SQLite v4 Community snapshot.
 
-    Returns the local path to ``<cache_dir>/<version>.sqlite``.
+    Returns the local path to ``<cache_dir>/<version>.sqlite``. A file that is already there is kept, unless
+    it is an older download and newer data is published. When that download fails, the old file stays in use.
     """
     v = version.strip()
     if v.isdigit():
@@ -87,11 +103,18 @@ def download_v4_snapshot(
     cache_dir = cache_dir.expanduser().resolve()
     cache_dir.mkdir(parents=True, exist_ok=True)
     target = cache_dir / f"{v}.sqlite"
-    if target.is_file() and not force:
+    keep = target.is_file() and not force
+    if keep and not _is_older_download(target):
         return target
 
-    resolved_base = get_snapshot_base_url(base_url)
     asset_name = f"{v}.sqlite.gz"
+    resolved_base = get_snapshot_base_url(base_url)
+    newest = resolved_base != DEFAULT_SNAPSHOT_BASE_URL or asset_name in _fetch_checksums(resolved_base, timeout=5.0)
+    if not newest:
+        resolved_base = PREVIOUS_SNAPSHOT_BASE_URL
+    if keep and resolved_base != DEFAULT_SNAPSHOT_BASE_URL:
+        return target  # nothing newer is published, or a mirror decides what is current
+
     url = f"{resolved_base}/{asset_name}"
     gz_tmp = cache_dir / f".{v}.sqlite.gz.tmp"
     db_tmp = cache_dir / f".{v}.sqlite.tmp"
@@ -124,7 +147,12 @@ def download_v4_snapshot(
         os.replace(db_tmp, target)
         logger.info("Ready: %s (%.1f MB)", target, target.stat().st_size / (1024 * 1024))
         return target
-    except urllib.error.HTTPError as exc:
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        if keep:
+            logger.warning("Could not get the newer Odoo %s data, using the older one: %s", v, exc)
+            return target
+        if not isinstance(exc, urllib.error.HTTPError):
+            raise
         raise FileNotFoundError(
             f"Could not download Odoo {v} snapshot from {url} (HTTP {exc.code}). "
             f"Published versions: {', '.join(PUBLISHED_COMMUNITY_VERSIONS)}. "

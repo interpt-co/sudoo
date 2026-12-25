@@ -200,6 +200,8 @@ sudoo snapshot build-v4 18.0 19.0 20.0 \
   --output ~/.cache/sudoo/snapshots_v4
 ```
 
+Build them again after you update sudoo to a version with new snapshot data. `odoo_view` says so when your files are older. sudoo never replaces them by a download.
+
 Then optionally pass `ODOO_SOURCE_PATH=~/work/src/odoo` in your MCP env if you also want `odoo_read_source` / `odoo_search_source` enabled.
 
 ---
@@ -210,7 +212,7 @@ Then optionally pass `ODOO_SOURCE_PATH=~/work/src/odoo` in your MCP env if you a
 | :--- | :--- | :--- |
 | `SUDOO_CACHE_DIR` | `~/.cache/sudoo/snapshots_v4` | Directory containing `<version>.sqlite` v4 snapshots |
 | `SUDOO_AUTO_DOWNLOAD` | `1` | Set to `0` to disable automatic snapshot downloads from GitHub Releases |
-| `SUDOO_SNAPSHOT_BASE_URL` | `https://github.com/interpt-co/sudoo/releases/download/snapshots-v4` | Custom mirror URL for `<version>.sqlite.gz` + `SHA256SUMS.txt` |
+| `SUDOO_SNAPSHOT_BASE_URL` | `https://github.com/interpt-co/sudoo/releases/download/snapshots-v4-r2` | Custom mirror URL for `<version>.sqlite.gz` + `SHA256SUMS.txt` |
 | `ODOO_SOURCE_PATH` | *(unset)* | Optional local Odoo source root for `odoo_read_source`, `odoo_search_source`, and `build-v4` |
 | `SUDOO_MCP_PROFILE` | `v2` | Tool profile: `v2` (default, 12 intelligence tools plus the 8 cloud tools), `v2_dev`, `cloud`, `dev`, `upgrade`, `intelligence`, `workspace` or `all` |
 | `SUDOO_MCP_TRANSPORT` | `stdio` | Transport: `stdio`, `streamable-http`, `sse`, or `http-bridge` |

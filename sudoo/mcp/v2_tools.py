@@ -93,6 +93,8 @@ class V4Registry:
                         f"SQLite v4 snapshot for Odoo {v} not found at {db_path}. "
                         f"Pull it with `sudoo snapshot pull {v}` or build locally with `sudoo snapshot build-v4 {v}`."
                     )
+            elif is_auto_download_enabled():
+                db_path = download_v4_snapshot(v, cache_dir)  # only downloads when there is newer data
             db = V4SnapshotDB(db_path)
             self._dbs[v] = db
             return db
