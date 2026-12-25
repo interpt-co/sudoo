@@ -65,8 +65,9 @@ uv=(uv run --quiet --extra dev --extra mcp)
 "${uv[@]}" true || exit 1 # installs the packages once, before the parts need them
 part "ruff check" "${uv[@]}" ruff check sudoo tests
 part "ruff format" "${uv[@]}" ruff format --check sudoo tests
+# Each part is sorted: pytest loses the fixtures of a directory it comes back to.
 for ((i = 0; i < PARTS; i++)); do
-  mapfile -t share < <(find "${files[@]}" -printf '%s %p\n' | sort -k1,1nr | awk -v n="$PARTS" -v i="$i" '(NR - 1) % n == i { print $2 }')
+  mapfile -t share < <(find "${files[@]}" -printf '%s %p\n' | sort -k1,1nr | awk -v n="$PARTS" -v i="$i" '(NR - 1) % n == i { print $2 }' | sort)
   [ "${#share[@]}" -eq 0 ] || part "tests" "${uv[@]}" pytest -q -p no:cacheprovider "${share[@]}"
 done
 failed=""
