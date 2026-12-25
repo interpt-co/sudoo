@@ -1,6 +1,6 @@
 """Entry point for running sudoo as a module."""
 
-from sudoo.cli import app
+from sudoo.cli import run_cli
 
 if __name__ == "__main__":
-    app()
+    run_cli()

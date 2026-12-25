@@ -87,7 +87,7 @@ rag = [
 ]
 
 [project.scripts]
-sudoo = "sudoo.cli:app"
+sudoo = "sudoo.cli:run_cli"
 sudoo-mcp = "sudoo.mcp.server:main"
 sudoo-agent = "sudoo.workspace.agent.server:main"
 

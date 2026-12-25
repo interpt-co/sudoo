@@ -45,6 +45,7 @@
 - `odoo_check_module` reports a version such as `18.0.1.0.0` in the manifest of a module for 19.0, because Odoo does not install that module.
 - The guide to a test copy uses `odoo-bin neutralize`. The SQL that it gave before left the copy able to send real emails and to charge cards.
 - The reference of the upgrade-util helpers lists only functions that exist, with their real arguments, and the examples run.
+- When a command cannot go on, the `sudoo` command says why in one plain message and no longer prints the inside of the program.
 - `sudoo migrate` uses the change lists that come with sudoo. It tried to download the complete Odoo source instead, and stopped for people without access to Odoo Enterprise. When there is no list for a step, it says so and names the tool that compares the versions, instead of "0 known changes".
 
 ### Added
