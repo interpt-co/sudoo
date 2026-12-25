@@ -20,10 +20,11 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Build Tools",
 ]
 dependencies = [
-    "mcp>=1.2.0,<2.0.0",
+    "mcp>=1.10.0,<2.0.0",
     "typer>=0.9.0",
     "GitPython>=3.1",
     "paramiko>=3.4",
@@ -31,7 +32,6 @@ dependencies = [
     "requests>=2.28",
     "rich>=13.0",
     "beautifulsoup4>=4.12",
-    "anthropic>=0.40.0",
     "jinja2>=3.1",
     "pyyaml>=6.0",
     "lxml>=5.0",
@@ -71,7 +71,8 @@ http = [
     "fastapi>=0.115.0",
 ]
 mcp = [
-    "mcp>=1.2.0,<2.0.0",
+    "mcp>=1.10.0,<2.0.0",
+    "anthropic>=0.40.0",
     "ipykernel>=6.29",
     "jupyter_client>=8.6",
     "httpx>=0.27.0",
@@ -89,7 +90,6 @@ rag = [
 [project.scripts]
 sudoo = "sudoo.cli:app"
 sudoo-mcp = "sudoo.mcp.server:main"
-sudoo-agent = "sudoo.workspace.agent.server:main"
 
 [build-system]
 requires = ["hatchling"]

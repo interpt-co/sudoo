@@ -1,11 +1,12 @@
 """What changed between two Odoo versions, from the change lists in `data/` and those a user imported.
 
-Every step has one file, `<from>_to_<to>.yaml`. The guide, the upgrade plan, the module check and the change lists all
-read their version facts from here. CONTRIBUTING.md explains the format.
+Every step has one file, `<from>_to_<to>.yaml`. The guide, `odoo_diff`, `odoo_check_module` and
+`sudoo migrate` all read their version facts from here. CONTRIBUTING.md explains the format.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, fields, replace
 from functools import lru_cache
@@ -20,6 +21,8 @@ from sudoo.knowledge.rules import GotchaRule
 
 BUNDLED_DATA_DIR = Path(__file__).parent / "data"
 _IMPORTED = ".imported.yaml"
+
+_VERSION = re.compile(r"\d+\.0")
 
 
 @dataclass
@@ -200,8 +203,6 @@ class VersionChanges:
                 console.print(f"\n[cyan]{title} ({len(lines)}):[/cyan]")
                 for line in lines:
                     console.print(f"  {line}", markup=False)
-        if self.gap_note:
-            console.print(f"\n[yellow]{self.gap_note}[/yellow]")
 
     def follow(self, later: VersionChanges) -> None:
         """Bring what is known so far up to a later step.
@@ -393,18 +394,22 @@ def changed_modules(changes: VersionChanges) -> Iterator[ModuleChange]:
         yield ModuleChange(r.module, "warning", f"is gone since {r.since}", r.since, text)
 
 
-@lru_cache(maxsize=32)
-def _read_step(path: Path, _changed_at: float) -> VersionChanges:
-    """The changes in one file. Callers must not change the result."""
+def _read_file(path: Path) -> VersionChanges:
     try:
         data = yaml.load(path.read_bytes(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
         return _parse_yaml(data or {})
     except Exception as e:
-        raise KnowledgeError(f"Failed to load {path}: {e}") from e
+        raise KnowledgeError(f"{path} is not a change list that sudoo can read: {e}") from e
+
+
+@lru_cache(maxsize=32)
+def _read_step(path: Path, _changed_at: int) -> VersionChanges:
+    return _read_file(path)
 
 
 def read_step(path: Path) -> VersionChanges:
-    return _read_step(path, path.stat().st_mtime)
+    """The changes in one file, read once. Callers must not change the result."""
+    return _read_step(path, path.stat().st_mtime_ns)
 
 
 def bundled_steps() -> list[VersionChanges]:
@@ -431,9 +436,9 @@ class KnowledgeLoader:
         try:
             first, last = (int(float(version)) for version in (from_version, to_version))
         except ValueError as e:
-            raise KnowledgeError(f"Write Odoo versions as 19.0, not as {from_version} and {to_version}") from e
+            raise KnowledgeError(f"Write Odoo versions as 19.0, not as {from_version} and {to_version}.") from e
         if first >= last:
-            raise KnowledgeError(f"{to_version} is not newer than {from_version}, so there is no upgrade to look up")
+            raise KnowledgeError(f"{to_version} is not newer than {from_version}, so there is no upgrade to look up.")
         combined = VersionChanges(from_version=from_version, to_version=to_version)
         for major in range(first, last):
             old, new = f"{major}.0", f"{major + 1}.0"
@@ -450,13 +455,16 @@ class KnowledgeLoader:
 
     def import_file(self, file_path: Path) -> tuple[str, str]:
         """Add a change list of the user. Returns the two versions it is about."""
-        changes = read_step(file_path)
-        step = changes.from_version, changes.to_version
-        if not all(step):
-            raise KnowledgeError(f"{file_path} does not say which versions it is about (version: from, to)")
+        changes = _read_file(file_path)
+        old, new = changes.from_version, changes.to_version
+        if not all(map(_VERSION.fullmatch, (old, new))) or float(new) - float(old) != 1:
+            raise KnowledgeError(
+                f"{file_path} does not name two Odoo versions that follow each other. It has to start with, for "
+                'example, `version: {from: "18.0", to: "19.0"}`.'
+            )
         self._user_data_dir.mkdir(parents=True, exist_ok=True)
-        self._user_file(*step).write_bytes(file_path.read_bytes())
-        return step
+        self._user_file(old, new).write_bytes(file_path.read_bytes())
+        return old, new
 
     def list_transitions(self) -> list[tuple[str, str]]:
         """List all available version transitions."""

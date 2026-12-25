@@ -54,8 +54,6 @@ class MigrationReport:
         console.print(f"\n[bold]Migration Analysis: {self.module_name}[/bold]")
         console.print(f"[dim]{self.from_version} -> {self.to_version}[/dim]\n")
 
-        if self.knowledge and self.knowledge.gap_note:
-            console.print(f"[yellow]{self.knowledge.gap_note}[/yellow]\n")
         if not self.impacts:
             console.print(f"Nothing found. {next_step(self.to_version)}", markup=False)
             return

@@ -20,7 +20,7 @@ class OdooEmbedder:
 
     def __init__(self, model_name: str = MODEL_NAME) -> None:
         if SentenceTransformer is None:
-            raise ImportError("sentence-transformers is required. Install with: pip install sudoo[rag]")
+            raise ImportError("sentence-transformers is required. `sudoo rag status` says how to install it.")
         self._model_name = model_name
         self._model: SentenceTransformer | None = None
 

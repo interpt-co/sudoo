@@ -7,8 +7,11 @@ from git.exc import GitCommandError, InvalidGitRepositoryError
 
 from sudoo.config import get_config
 from sudoo.exceptions import GitError
-from sudoo.utils.terminal import console, info
+from sudoo.utils.terminal import error, info, warning
 from sudoo.utils.version import parse_version
+
+# GitPython has no error of its own for a repository without a remote or branch of that name, or that is on no branch.
+_CANNOT_UPDATE = (GitCommandError, AttributeError, IndexError, TypeError)
 
 # Odoo repository URLs
 ODOO_REPOS = {
@@ -28,7 +31,7 @@ def clone_or_pull(repo_url: str, dest_path: Path, branch: str | None = None) -> 
         try:
             repo = Repo(dest_path)
             if repo.is_dirty():
-                console.print(f"[yellow]Warning: {dest_path} has uncommitted changes, skipping pull[/yellow]")
+                warning(f"{dest_path} has uncommitted changes, skipping pull")
                 return False
 
             # Fetch and pull
@@ -52,7 +55,7 @@ def clone_or_pull(repo_url: str, dest_path: Path, branch: str | None = None) -> 
 
         except InvalidGitRepositoryError as e:
             raise GitError(f"{dest_path} exists but is not a git repository") from e
-        except GitCommandError as e:
+        except _CANNOT_UPDATE as e:
             raise GitError(f"Git error in {dest_path}: {e}") from e
     else:
         # Clone repository
@@ -121,7 +124,7 @@ def pull_odoo_repos(version: str, repos: list[str] | None = None) -> None:
 
     for repo_name in repos_to_pull:
         if repo_name not in ODOO_REPOS:
-            console.print(f"[yellow]Unknown repository: {repo_name}[/yellow]")
+            warning(f"Unknown repository: {repo_name}")
             continue
 
         repo_url = ODOO_REPOS[repo_name]
@@ -130,7 +133,7 @@ def pull_odoo_repos(version: str, repos: list[str] | None = None) -> None:
         try:
             clone_or_pull(repo_url, repo_path, branch)
         except GitError as e:
-            console.print(f"[red]Error with {repo_name}: {e}[/red]")
+            error(f"{repo_name}: {e}")
 
 
 def clone_customer_repo(
@@ -155,7 +158,7 @@ def clone_customer_repo(
     dest_path = config.dev_path / dest_name
 
     if dest_path.exists():
-        console.print(f"[yellow]Repository already exists at {dest_path}[/yellow]")
+        warning(f"Repository already exists at {dest_path}")
         # Just pull if it exists
         try:
             repo = Repo(dest_path)
@@ -166,8 +169,8 @@ def clone_customer_repo(
                     repo.remotes.origin.fetch(branch)
                     repo.create_head(branch, repo.remotes.origin.refs[branch]).checkout()
             repo.remotes.origin.pull()
-        except (InvalidGitRepositoryError, GitCommandError) as e:
-            raise GitError(f"Failed to update existing repo: {e}") from e
+        except (InvalidGitRepositoryError, *_CANNOT_UPDATE) as e:
+            raise GitError(f"Failed to update {dest_path}: {e}") from e
     else:
         clone_or_pull(repo_url, dest_path, branch)
 

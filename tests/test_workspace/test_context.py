@@ -13,10 +13,7 @@ def mock_config():
     """Mock get_config to avoid reading real config files."""
     from sudoo.config import SudooConfig
 
-    cfg = SudooConfig(
-        odoo_source_path=Path("/tmp/fake-odoo"),
-        anthropic_api_key="test-key",
-    )
+    cfg = SudooConfig(odoo_source_path=Path("/tmp/fake-odoo"))
     with patch("sudoo.workspace.context.get_config", return_value=cfg):
         yield cfg
 

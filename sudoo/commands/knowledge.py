@@ -6,20 +6,23 @@ from typing import Annotated
 import typer
 
 from sudoo.exceptions import KnowledgeError
+from sudoo.knowledge.loader import KnowledgeLoader, VersionChanges
 from sudoo.utils.terminal import console, error, success
+
+
+def complete_changes(from_version: str, to_version: str) -> VersionChanges:
+    """The known changes between two versions. An error when a step has no list: an empty answer looks like good news."""
+    changes = KnowledgeLoader().load(from_version, to_version)
+    if changes.gap_note:
+        raise KnowledgeError(f"{changes.gap_note} You can also add a list of your own with `sudoo kb update --file`.")
+    return changes
 
 
 def update(
     file: Annotated[Path, typer.Option("--file", "-f", help="Path to a YAML change list")],
 ) -> None:
     """Add your own change list, next to the ones that come with sudoo."""
-    from sudoo.knowledge.loader import KnowledgeLoader
-
-    try:
-        old, new = KnowledgeLoader().import_file(file)
-    except (OSError, KnowledgeError) as e:
-        error(str(e))
-        raise typer.Exit(1)
+    old, new = KnowledgeLoader().import_file(file)
     success(f"Upgrades from {old} to {new} now also use {file.name}")
 
 
@@ -28,36 +31,21 @@ def show(
     to_version: Annotated[str, typer.Option("--to", help="Target Odoo version")] = "",
 ) -> None:
     """Show known changes between Odoo versions."""
-    from sudoo.knowledge.loader import KnowledgeLoader
-
     if not from_version or not to_version:
         error("Both --from and --to versions are required")
         raise typer.Exit(1)
 
-    try:
-        loader = KnowledgeLoader()
-        changes = loader.load(from_version, to_version)
-        changes.print_summary(console)
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    complete_changes(from_version, to_version).print_summary(console)
 
 
 def list_versions() -> None:
     """List available version transitions in the knowledge base."""
-    from sudoo.knowledge.loader import KnowledgeLoader
+    transitions = KnowledgeLoader().list_transitions()
 
-    try:
-        loader = KnowledgeLoader()
-        transitions = loader.list_transitions()
+    if not transitions:
+        console.print("[dim]No version transitions available in the knowledge base[/dim]")
+        return
 
-        if not transitions:
-            console.print("[dim]No version transitions available in the knowledge base[/dim]")
-            return
-
-        console.print("[bold]Available version transitions:[/bold]")
-        for from_v, to_v in transitions:
-            console.print(f"  {from_v} -> {to_v}")
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    console.print("[bold]Available version transitions:[/bold]")
+    for from_v, to_v in transitions:
+        console.print(f"  {from_v} -> {to_v}")

@@ -22,7 +22,7 @@ pytest --ignore=tests/test_rag
 
 ## Facts About Odoo Versions
 
-What changed from one Odoo version to the next is written in one place, `sudoo/knowledge/data/<from>_to_<to>.yaml`. The guide, the upgrade plan, the module check and the change lists read it from there. Do not write such a fact into the code or into another text.
+What changed from one Odoo version to the next is written in one place, `sudoo/knowledge/data/<from>_to_<to>.yaml`. The guide, `odoo_diff`, `odoo_check_module` and `sudoo migrate` read it from there. Do not write such a fact into the code or into another text.
 
 - `changes` holds the rules. `do` says what to write from the new version on, and `before` what to write in older versions. Both are shown in the checklist of `odoo_guide` for the version that is asked for, so each must be right without the other. Use `until` for a rule that a later step replaces.
 - `code` lists what stands in a file that still has the old form, and `view.xpath` finds it in a view. `sudoo migrate analyze` looks for it in all files of a module, and `odoo_check_module` calls it an error when the rule is `critical`. So put only something into `code` that is never right in the new version, for example a name with its bracket (`toggle_active(`). What can be right as well goes into `maybe`.
