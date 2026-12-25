@@ -196,8 +196,8 @@ def run_tests(
     if odoo.returncode == 0 and tests_run == 0:
         raise OdooError(
             f"No test ran{' for ' + ', '.join(names) if names else ''}. Check that Odoo finds the module (--addons takes "
-            "the folder that contains it), that it has a tests folder, that tests/__init__.py imports its test files, and that "
-            "the tags fit when you gave some."
+            "the folder that contains it), that it has a tests folder, that tests/__init__.py imports its test files, "
+            "and that the tags fit when you gave some."
         )
     if odoo.returncode == 0 and tests_run is None:
         warning("Odoo ended well, but its settings hide how many tests ran. Look in its log whether there were any.")
