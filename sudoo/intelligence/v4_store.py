@@ -6,9 +6,9 @@ every MCP query in milliseconds using indexed SQL + FTS5 + recursive view resolu
 
 from __future__ import annotations
 
+import difflib
 import json
 import logging
-import re
 import shlex
 import sqlite3
 from pathlib import Path
@@ -16,6 +16,7 @@ from typing import Any
 
 from lxml import etree
 
+from sudoo.intelligence.symbol_search import search_symbols
 from sudoo.intelligence.view_inheritance import combine_views, find_nodes, format_arch
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,7 @@ V4_SCHEMA_VERSION = 4
 # How complete the content is. Raise it when snapshots must be built and published again. Files of an
 # older revision still work and are replaced as soon as the new ones are published.
 # 2: views know their mode, whether they are active, their name and their creation order, and are not cut.
+#    Methods have their whole text, also beyond 8,000 characters.
 V4_DATA_REVISION = 2
 
 V4_DDL = """
@@ -321,15 +323,6 @@ FROM main.views AS v
 """
 
 
-def _sanitize_fts_query(raw: str) -> str:
-    """Turn arbitrary user/agent search text into a safe FTS5 MATCH expression."""
-    tokens = re.findall(r"[A-Za-z0-9_.]+", raw or "")
-    if not tokens:
-        return ""
-    parts = [f'"{tok}"*' for tok in tokens[:8]]
-    return " AND ".join(parts)
-
-
 class V4SnapshotDB:
     """Fast, read-only, direct-query handle for one Odoo version's SQLite v4 snapshot."""
 
@@ -383,7 +376,7 @@ class V4SnapshotDB:
         return frozenset(closed)
 
     # ------------------------------------------------------------------
-    # Unified FTS5 + exact search
+    # Search by name and full text
     # ------------------------------------------------------------------
 
     def search(
@@ -394,36 +387,7 @@ class V4SnapshotDB:
         module: str | None = None,
         limit: int = 20,
     ) -> list[dict[str, Any]]:
-        fts_q = _sanitize_fts_query(query)
-        if not fts_q:
-            return []
-
-        where = ["fts_index MATCH ?"]
-        params: list[Any] = [fts_q]
-        if kind and kind != "all":
-            where.append("kind = ?")
-            params.append(kind)
-        if module:
-            where.append("source_module = ?")
-            params.append(module)
-
-        sql = (
-            "SELECT kind, symbol, owner, source_module, summary, file_path, bm25(fts_index) AS rank "
-            f"FROM fts_index WHERE {' AND '.join(where)} ORDER BY rank LIMIT ?"
-        )
-        params.append(limit)
-        try:
-            rows = self._conn.execute(sql, params).fetchall()
-            return [dict(r) for r in rows]
-        except sqlite3.OperationalError:
-            # Fallback to LIKE if unusual token syntax
-            like = f"%{query.strip()}%"
-            rows = self._conn.execute(
-                "SELECT kind, symbol, owner, source_module, summary, file_path "
-                "FROM fts_index WHERE symbol LIKE ? OR owner LIKE ? LIMIT ?",
-                (like, like, limit),
-            ).fetchall()
-            return [dict(r) for r in rows]
+        return search_symbols(self._conn, query, kind=kind, module=module, limit=limit)
 
     # ------------------------------------------------------------------
     # Models, Fields, Methods, Constraints
@@ -489,12 +453,16 @@ class V4SnapshotDB:
         }
 
     def suggest_models(self, query: str, limit: int = 8) -> list[str]:
-        q = f"%{query.strip()}%"
-        rows = self._conn.execute(
-            "SELECT name FROM models WHERE name LIKE ? ORDER BY length(name) LIMIT ?",
-            (q, limit),
-        ).fetchall()
-        return [r["name"] for r in rows]
+        """Models with this text in their name, then models that are spelled almost like it."""
+        wanted = query.strip().lower()
+        names = [r["name"] for r in self._conn.execute("SELECT name FROM models ORDER BY length(name), name")]
+        similar = difflib.get_close_matches(wanted, names, n=limit, cutoff=0.7)
+        return list(dict.fromkeys([name for name in names if wanted in name] + similar))[:limit]
+
+    def field_definitions(self, model_name: str) -> list[dict[str, Any]]:
+        """Every definition of every field of a model, in the order in which Odoo loads them."""
+        rows = self._conn.execute("SELECT * FROM model_fields WHERE model_name = ? ORDER BY load_rank", (model_name,))
+        return [dict(r) for r in rows]
 
     def get_method_stack(
         self,
@@ -651,16 +619,20 @@ class V4SnapshotDB:
             return {"valid": False, "error": f"Invalid XPath syntax: {exc}", "matches": []}
 
         previews: list[str] = []
+        elements: list[dict[str, str]] = []
         for m in matches[:5]:
             if isinstance(m, etree._Element):
                 attrs = " ".join(f'{k}="{v}"' for k, v in list(m.attrib.items())[:5])
                 previews.append(f"<{m.tag}{' ' + attrs if attrs else ''}>")
+                xml = etree.tostring(m, encoding="unicode", pretty_print=True, with_tail=False)
+                elements.append({"place": _place(m), "xml": xml.rstrip()})
             else:
                 previews.append(str(m)[:120])
         return {
             "valid": len(matches) > 0,
             "match_count": len(matches),
             "matches": previews,
+            "elements": elements,
             "error": "" if matches else "XPath matched 0 elements in resolved arch.",
         }
 
@@ -785,50 +757,60 @@ class V4SnapshotDB:
     # Security (ACLs, ir.rule, res.groups, res.groups.privilege)
     # ------------------------------------------------------------------
 
-    def query_security(
-        self,
-        target: str,
-        *,
-        installed: frozenset[str] | None = None,
-    ) -> dict[str, Any]:
-        like = f"%{target.strip()}%"
-        acls = [
-            dict(r)
-            for r in self._conn.execute(
-                "SELECT * FROM security_access WHERE model_name = ? OR model_name LIKE ? OR group_xml_id LIKE ? OR source_module = ? LIMIT 40",
-                (target, like, like, target),
-            ).fetchall()
-            if installed is None or r["source_module"] in installed
-        ]
-        rules = [
-            dict(r)
-            for r in self._conn.execute(
-                "SELECT * FROM security_rules WHERE model_name = ? OR model_name LIKE ? OR xml_id LIKE ? OR source_module = ? LIMIT 30",
-                (target, like, like, target),
-            ).fetchall()
-            if installed is None or r["source_module"] in installed
-        ]
-        groups = [
-            dict(r)
-            for r in self._conn.execute(
-                "SELECT * FROM security_groups WHERE xml_id = ? OR xml_id LIKE ? OR name LIKE ? OR source_module = ? LIMIT 30",
-                (target, like, like, target),
-            ).fetchall()
-            if installed is None or r["source_module"] in installed
-        ]
-        privileges = [
-            dict(r)
-            for r in self._conn.execute(
-                "SELECT * FROM security_privileges WHERE xml_id LIKE ? OR name LIKE ? OR source_module = ? LIMIT 20",
-                (like, like, target),
-            ).fetchall()
-            if installed is None or r["source_module"] in installed
-        ]
+    def _rows_where(
+        self, table: str, where: str, params: tuple[str, ...], installed: frozenset[str] | None
+    ) -> list[dict[str, Any]]:
+        rows = self._conn.execute(f"SELECT * FROM {table} WHERE {where}", params)
+        return [dict(r) for r in rows if installed is None or r["source_module"] in installed]
+
+    def model_security(self, model: str, *, installed: frozenset[str] | None = None) -> dict[str, list[dict[str, Any]]]:
+        """The access rights and record rules of this model alone, not of models with a similar name."""
+        # Older snapshot data has a dot for every underscore in these two tables (`l10n.latam.document.type`).
+        names = (model, model.replace("_", "."))
+        where = "model_name IN (?, ?) ORDER BY source_module, xml_id"
         return {
-            "acls": acls,
-            "rules": rules,
-            "groups": groups,
-            "privileges": privileges,
+            "acls": self._rows_where("security_access", where, names, installed),
+            "rules": self._rows_where("security_rules", where, names, installed),
+        }
+
+    def query_security(self, target: str, *, installed: frozenset[str] | None = None) -> dict[str, Any]:
+        """What is known about a model, a group (with or without its module) or a module.
+
+        `acls` and `rules` belong to the target itself. Models that only have it in their name are in
+        `similar_models`, with the number of access rights and rules they have.
+        """
+        target = target.strip()
+        of_model = self.model_security(target, installed=installed)
+        order = "ORDER BY model_name, source_module, xml_id"
+        acls = self._rows_where(
+            "security_access",
+            f"source_module = ? OR group_xml_id = ? OR substr(group_xml_id, instr(group_xml_id, '.') + 1) = ? {order}",
+            (target, target, target),
+            installed,
+        )
+        rules = self._rows_where(
+            "security_rules",
+            f"source_module = ? OR xml_id = ? OR instr(groups_json, ?) > 0 OR instr(groups_json, ?) > 0 {order}",
+            (target, target, f'"{target}"', f'.{target}"'),
+            installed,
+        )
+        own = {target, target.replace("_", ".")}
+        similar: dict[str, dict[str, int]] = {}
+        for kind, table in (("acls", "security_access"), ("rules", "security_rules")):
+            for row in self._rows_where(table, "instr(model_name, ?) > 0 ORDER BY model_name", (target,), installed):
+                if row["model_name"] not in own:
+                    similar.setdefault(row["model_name"], {"acls": 0, "rules": 0})[kind] += 1
+
+        contains = "instr(lower(xml_id), lower(?)) > 0 OR instr(lower(name), lower(?)) > 0 OR source_module = ?"
+        exact_first = "ORDER BY xml_id = ? DESC, xml_id"
+        return {
+            "acls": of_model["acls"] + [a for a in acls if a not in of_model["acls"]],
+            "rules": of_model["rules"] + [r for r in rules if r not in of_model["rules"]],
+            "similar_models": similar,
+            "groups": self._rows_where("security_groups", f"{contains} {exact_first}", (target,) * 4, installed),
+            "privileges": self._rows_where(
+                "security_privileges", f"{contains} {exact_first}", (target,) * 4, installed
+            ),
         }
 
     # ------------------------------------------------------------------
@@ -919,3 +901,9 @@ class V4SnapshotDB:
 
 def _view_reference(view: dict[str, Any]) -> dict[str, Any]:
     return {key: view[key] for key in ("xml_id", "source_module", "priority", "file_path")}
+
+
+def _place(element: etree._Element) -> str:
+    """Where an element stands: `form > sheet > group[@name='sale_header']`."""
+    steps = [element, *element.iterancestors()]
+    return " > ".join(f"{e.tag}[@name='{e.get('name')}']" if e.get("name") else str(e.tag) for e in reversed(steps))

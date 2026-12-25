@@ -1,0 +1,301 @@
+"""The answers an assistant gets from the odoo_* lookup tools: nothing missed, nothing cut without saying so."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import sqlite3
+import textwrap
+from pathlib import Path
+
+import pytest
+from mcp.server.fastmcp import FastMCP
+
+from sudoo.intelligence.v4_indexer import build_v4_snapshot
+from sudoo.mcp.v2_tools import V4Registry, register_v2_tools
+from tests.test_v4_mcp import _make_mini_odoo_tree
+
+ACCESS_COLUMNS = "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n"
+
+
+def _addon(vroot: Path, name: str, files: dict[str, str], depends: tuple[str, ...] = ("base",)) -> None:
+    data = [path for path in files if path.startswith(("views/", "security/"))]
+    manifest = json.dumps({"name": name, "version": "1.0", "depends": list(depends), "data": data})
+    for path, content in {"__manifest__.py": manifest, **files}.items():
+        file = vroot / "odoo" / "addons" / name / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(content, encoding="utf-8")
+
+
+def _view(xml_id: str, model: str, arch: str) -> str:
+    return (
+        f'<odoo><record id="{xml_id}" model="ir.ui.view"><field name="name">{xml_id}</field>'
+        f'<field name="model">{model}</field><field name="arch" type="xml">{arch}</field></record></odoo>'
+    )
+
+
+LONG_METHOD = "\n".join(
+    [
+        "    def _post(self, soft=True):",
+        *(f"        step_{n} = {n}  # {'x' * 60}" for n in range(300)),
+        "        return self",
+    ]
+)
+MANY_METHODS = "\n".join(f"    def button_{n:03}(self):\n        return {n}\n" for n in range(320))
+
+
+def _uom(vroot: Path, fields: str, *, category: bool) -> None:
+    models = f"from odoo import fields, models\n\nclass Uom(models.Model):\n    _name = 'uom.uom'\n{fields}"
+    if category:
+        models += "\nclass Category(models.Model):\n    _name = 'uom.category'\n    name = fields.Char()\n"
+    views = {"views/category.xml": _view("category_form", "uom.uom", '<form><field name="name"/></form>')}
+    _addon(vroot, "uom", {"models/uom.py": models, **(views if category else {})})
+
+
+@pytest.fixture(scope="module")
+def odoo(tmp_path_factory) -> Path:
+    """Two small Odoo versions (18.0 and 19.0) with their snapshots in `cache`."""
+    root = tmp_path_factory.mktemp("odoo")
+    vroot = _make_mini_odoo_tree(root, "19.0")
+    _addon(
+        vroot,
+        "stock",
+        {
+            "models/stock.py": (
+                "from odoo import fields, models\n\n"
+                "class Picking(models.Model):\n    _name = 'stock.picking'\n    name = fields.Char()\n\n"
+                "class Groups(models.Model):\n    _name = 'res.groups'\n    name = fields.Char()\n"
+            ),
+            "views/picking.xml": _view("view_picking_form", "stock.picking", '<form><field name="name"/></form>'),
+            "views/label.xml": '<odoo><template id="report_label"><div class="page"/></template></odoo>',
+            "views/menu.xml": '<odoo><menuitem id="menu_stock_root" name="Inventory"/></odoo>',
+            "static/src/item.js": 'registry.category("systray").add("stock.Counter", { Component: Counter });\n',
+        },
+    )
+    fields = "".join(f'<field name="extra_{n:03}" string="{"Label " * 8}"/>' for n in range(400))
+    _addon(
+        vroot,
+        "account",
+        {
+            "models/move.py": (
+                "from odoo import fields, models\n\nclass Move(models.Model):\n    _name = 'account.move'\n"
+                f"    name = fields.Char()\n\n{LONG_METHOD}\n\n{MANY_METHODS}"
+            ),
+            "views/move.xml": _view(
+                "view_move_form",
+                "account.move",
+                f"<form><sheet>{fields}<group name='totals'><field name='amount'/><field name='name'/></group></sheet></form>",
+            ),
+        },
+    )
+    # More groups on the line than fit in one answer of before, and a model with an underscore in its name.
+    lines = "".join(f"line_{n},line,sale.model_sale_order_line,base.group_{n},1,0,0,0\n" for n in range(60))
+    orders = "".join(f"order_{n},order,sale.model_sale_order,base.group_{n},1,1,0,0\n" for n in range(45))
+    _addon(
+        vroot,
+        "sale_groups",
+        {
+            "security/ir.model.access.csv": ACCESS_COLUMNS + lines + orders,
+            "models/document.py": (
+                "from odoo import models\n\nclass Type(models.Model):\n    _name = 'l10n_latam.document.type'\n"
+            ),
+        },
+        ("sale",),
+    )
+    _uom(
+        vroot,
+        "    factor = fields.Float(compute='_compute_factor', store=True)\n"
+        "    relative_id = fields.Many2one('uom.uom', required=True)\n"
+        "    kind = fields.Selection([('a', 'A'), ('c', 'C')])\n"
+        "    state = fields.Selection(selection='_get_states')\n"
+        "    label = fields.Char()\n"
+        "    def convert(self, qty: float, unit: str = 'x') -> float:\n        return qty\n",
+        category=False,
+    )
+    # A module that only changes the label repeats nothing else of the field.
+    override = "class Uom(models.Model):\n    _inherit = 'uom.uom'\n    relative_id = fields.Many2one(string='Other')\n"
+    _addon(vroot, "uom_label", {"models/uom.py": f"from odoo import fields, models\n\n{override}"}, ("uom",))
+
+    old = root / "18.0"
+    _uom(
+        old,
+        "    factor = fields.Float()\n    relative_id = fields.Many2one('uom.category', required=True)\n"
+        "    state = fields.Selection([('x', 'X')])\n"
+        "    kind = fields.Selection([('a', 'A'), ('b', 'B')])\n    label = fields.Char()\n"
+        + "".join(f"    old_{n:03} = fields.Char()\n" for n in range(70))
+        + "    def convert(self, qty, unit='x'):\n        return qty\n",
+        category=True,
+    )
+    for version in ("18.0", "19.0"):
+        build_v4_snapshot(root / version, version, root / "cache" / f"{version}.sqlite", community_only=True)
+    return root
+
+
+@pytest.fixture
+def ask(odoo, monkeypatch, tmp_path):
+    """Call a tool as an assistant does. There is no Odoo source on this computer unless a test sets it."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("ODOO_SOURCE_PATH", raising=False)
+    monkeypatch.setenv("SUDOO_AUTO_DOWNLOAD", "0")
+    shutil.copytree(odoo / "cache", tmp_path / "cache")  # some tests change the data
+    server = FastMCP("test")
+    register_v2_tools(server, registry=V4Registry(cache_dir=tmp_path / "cache"))
+
+    def call(tool: str, **arguments) -> str:
+        return server._tool_manager.get_tool(tool).fn(**{"version": "19.0", **arguments})
+
+    call.server = server
+    return call
+
+
+def _hits(answer: str) -> list[str]:
+    return re.findall(r"^- \*\*\[\w+\]\*\* `([^`]+)`", answer, re.MULTILINE)
+
+
+def _all_parts(ask, tool: str, **arguments) -> list[str]:
+    first = ask(tool, **arguments)
+    count = int((re.search(r"\*\*Part 1 of (\d+)\*\*", first) or [0, 1])[1])
+    return [first, *(ask(tool, part=n, **arguments) for n in range(2, count + 1))]
+
+
+# ---------------------------------------------------------------------------
+# Search
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("query", "first"),
+    [
+        ("view_picking_form", "stock.view_picking_form"),
+        ("sale.view_picking_form", "stock.view_picking_form"),  # the wrong module in front
+        ("menu_stock_root", "stock.menu_stock_root"),
+        ("group_user", "base.group_user"),
+        ("picking", "stock.picking"),
+        ("confirm", "action_confirm"),
+        ("sale.order", "sale.order"),
+        ("sale order", "sale.order"),
+        ("sale.order.partner_id", "partner_id"),
+        ("PICKING_FORM", "stock.view_picking_form"),
+    ],
+)
+def test_search_finds_a_name_by_any_part_of_it(ask, query, first):
+    assert _hits(ask("odoo_search", query=query))[0] == first
+
+
+def test_every_example_in_the_search_description_finds_something(ask):
+    description = ask.server._tool_manager.get_tool("odoo_search").description
+    examples = re.findall(r"'([^']+)'", next(line for line in description.splitlines() if "query:" in line))
+    assert len(examples) >= 4
+    for example in examples:
+        assert _hits(ask("odoo_search", query=example)), example
+
+
+def test_search_says_when_there_is_more_and_takes_no_unknown_kind(ask):
+    answer = ask("odoo_search", query="button_", limit=5)
+    assert len(_hits(answer)) == 5
+    assert "the first 5 hits" in answer and "there are more" in answer
+    assert "there are more" not in ask("odoo_search", query="view_picking_form")
+    assert "Unknown kind 'views'" in ask("odoo_search", query="view_picking_form", kind="views")
+
+
+def test_answers_name_the_source_tools_only_where_they_work(ask, odoo, monkeypatch):
+    nothing = {"query": "no_such_name"}
+    for tool in ("odoo_search", "odoo_frontend"):
+        assert "odoo_search_source" not in ask(tool, **nothing)
+    monkeypatch.setenv("ODOO_SOURCE_PATH", str(odoo))
+    for tool in ("odoo_search", "odoo_frontend"):
+        assert "odoo_search_source" in ask(tool, **nothing)
+    ask.server._tool_manager.remove_tool("odoo_search_source")
+    assert "odoo_search_source" not in ask("odoo_search", **nothing)
+
+
+# ---------------------------------------------------------------------------
+# Access rights
+# ---------------------------------------------------------------------------
+
+
+def test_a_model_shows_all_its_own_access_rights_and_no_others(ask):
+    answer = "\n".join(_all_parts(ask, "odoo_model", model="sale.order", detail="security"))
+    assert "46 ACLs, 1 record rules" in answer
+    assert "sale_groups.order_44" in answer
+    assert "sale_groups.line_" not in answer
+
+
+def test_similar_models_stand_apart_in_the_security_answer(ask):
+    answer = "\n".join(_all_parts(ask, "odoo_security", target="sale.order"))
+    own, similar = answer.split("## Other models with `sale.order` in their name")
+    assert own.count("model=`sale.order`") == 46
+    assert "sale.order.line" not in own
+    assert "`sale.order.line` (access rights: 60, record rules: 0)" in similar
+    assert ask("odoo_security", target="group_7").count("group=`base.group_7`") == 2
+
+
+def test_a_model_with_an_underscore_is_found_in_older_data(ask, tmp_path):
+    with sqlite3.connect(tmp_path / "cache" / "19.0.sqlite") as db:
+        row = ("old.access", "x", "l10n.latam.document.type", "", 1, 0, 0, 0, "sale_groups")
+        db.execute("INSERT OR REPLACE INTO security_access VALUES (?,?,?,?,?,?,?,?,?)", row)
+    assert "old.access" in ask("odoo_model", model="l10n_latam.document.type", detail="security")
+    assert "old.access" in ask("odoo_security", target="l10n_latam.document.type")
+
+
+# ---------------------------------------------------------------------------
+# Long answers
+# ---------------------------------------------------------------------------
+
+
+def _code(parts: list[str]) -> str:
+    return "\n".join(block for part in parts for block in re.findall(r"```\w+\n(.*?)\n```", part, re.DOTALL))
+
+
+def test_a_long_method_can_be_read_to_the_end(ask):
+    parts = _all_parts(ask, "odoo_method", model="account.move", method="_post")
+    assert len(parts) > 1
+    assert "part=2" in parts[0] and "part=" not in parts[-1]
+    assert _code(parts) == textwrap.dedent(LONG_METHOD)
+    assert all("odoo_read_source" not in part for part in parts)
+    assert "there is no part 99" in ask("odoo_method", model="account.move", method="_post", part=99)
+
+
+def test_a_long_screen_can_be_read_to_the_end_or_only_where_it_matters(ask):
+    parts = _all_parts(ask, "odoo_view", target="account.view_move_form")
+    assert len(parts) > 1
+    assert re.findall(r"extra_\d+", _code(parts)) == [f"extra_{n:03}" for n in range(400)]
+    assert all("odoo_read_source" not in part for part in parts)
+
+    only = ask("odoo_view", target="account.view_move_form", xpath="//group[@name='totals']")
+    assert "MATCHED (1 node(s))" in only
+    assert '<field name="amount"/>' in only and "extra_001" not in only
+    assert "form > sheet > group[@name='totals']" in only
+    # Without a match the screen is needed to find the right place.
+    assert "extra_001" in ask("odoo_view", target="account.view_move_form", xpath="//group[@name='nothing']")
+
+
+def test_a_template_brings_no_warning_about_some_model(ask):
+    answer = ask("odoo_view", target="stock.report_label")
+    assert '<div class="page"/>' in answer and "Gotchas" in answer
+    assert "move_ids_without_package" not in answer and "tax_ids" not in answer
+
+
+def test_all_methods_of_a_big_model_are_listed(ask):
+    summary = ask("odoo_model", model="account.move")
+    assert "## Methods (25 of 321)" in summary and "detail='methods'" in summary
+    answer = "\n".join(_all_parts(ask, "odoo_model", model="account.move", detail="methods"))
+    assert set(re.findall(r"`(button_\d+)\(", answer)) == {f"button_{n:03}" for n in range(320)}
+    assert "detail='methods'" not in answer
+
+
+def test_a_method_that_older_data_has_only_in_part_says_so(ask, odoo, monkeypatch, tmp_path):
+    with sqlite3.connect(tmp_path / "cache" / "18.0.sqlite") as db:
+        source = "def _old(self):\n    first = 1\n# ... (truncated; use odoo_read_source for full method)"
+        values = ("uom.uom", "_old", "uom", "(self)", source, "odoo/addons/uom/models/uom.py", 40)
+        db.execute(
+            "INSERT OR REPLACE INTO model_methods(model_name, method_name, source_module, signature, source, "
+            "file_path, line_no) VALUES (?,?,?,?,?,?,?)",
+            values,
+        )
+    answer = ask("odoo_method", model="uom.uom", method="_old", version="18.0")
+    assert "only this first part" in answer and "odoo_read_source" not in answer
+    monkeypatch.setenv("ODOO_SOURCE_PATH", str(odoo))
+    answer = ask("odoo_method", model="uom.uom", method="_old", version="18.0")
+    assert "`odoo_read_source('18.0', 'odoo/addons/uom/models/uom.py', 41)`" in answer

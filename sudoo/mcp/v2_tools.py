@@ -18,9 +18,11 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from sudoo.intelligence.snapshot_downloader import download_v4_snapshot, is_auto_download_enabled
+from sudoo.intelligence.symbol_search import SEARCH_KINDS
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.intelligence.v4_validator import check_custom_module
 from sudoo.knowledge.playbooks import format_inline_gotchas, get_matching_gotchas, render_guide
+from sudoo.mcp.answer_parts import in_parts
 from sudoo.mcp.odoo_source import read_source, search_source
 
 logger = logging.getLogger(__name__)
@@ -189,6 +191,23 @@ V2_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
+def _count(found: int, limit: int, total: int) -> str:
+    shown = min(found, limit)
+    return str(total) if shown == total else f"{shown} of {total}"
+
+
+def _access_line(acl: dict[str, Any]) -> str:
+    perms = "".join(
+        letter
+        for letter, key in (("R", "perm_read"), ("W", "perm_write"), ("C", "perm_create"), ("U", "perm_unlink"))
+        if acl[key]
+    )
+    return (
+        f"- `{acl['xml_id']}`: model=`{acl['model_name']}` group=`{acl['group_xml_id'] or 'ALL'}` "
+        f"perms=`{perms or '-'}`"
+    )
+
+
 def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, reads_source: bool = True) -> None:
     """Register the streamlined Sudoo MCP v2 tools on `server`.
 
@@ -210,30 +229,43 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         module: str | None = None,
         limit: int = 15,
     ) -> str:
-        """Fast full-text search across an Odoo version's models, fields, methods, views, OWL components, JS registries, security groups, routes, actions, crons, reports, and upgrade-util.
+        """Find models, fields, methods, views, OWL components, JS registries, security groups, routes, actions, menus, crons, reports, and upgrade-util functions of an Odoo version by any part of their name. The closest name comes first.
 
         Args:
-            query: Symbol, field, method, xml_id, or keyword (e.g. 'tax_ids', 'view_picking_form', 'systray', 'res.groups').
+            query: Name or part of it, with or without the module (e.g. 'tax_ids', 'view_picking_form', 'sale.order.action_confirm', 'systray', 'res.groups'). Several words must all match.
             version: Odoo version ('18.0', '19.0', '20.0').
-            kind: Filter kind: all, model, field, method, view, owl_component, js_registry, security_group, route, action_window, action_report, menu, cron, mail_template, upgrade_util.
+            kind: Filter kind: all, model, field, method, view, owl_component, js_registry, security_group, route, action_window, action_server, action_report, action_client, menu, cron, mail_template, sequence, upgrade_util.
             module: Optional addon module filter (e.g. 'sale', 'stock', 'web').
             limit: Max results (default 15, max 40).
         """
         try:
             db = reg.get_db(version)
-            rows = db.search(query, kind=kind, module=module, limit=min(max(limit, 1), 40))
+            kind = kind or "all"
+            if kind not in ("all", *SEARCH_KINDS):
+                return f"Error: Unknown kind '{kind}'. Use one of: all, {', '.join(SEARCH_KINDS)}."
+            shown = min(max(limit, 1), 40)
+            rows = db.search(query, kind=kind, module=module, limit=shown + 1)
         except Exception as exc:
             return f"Error: {exc}"
 
-        lines = [f"# Search `{query}` in Odoo {db.version} (kind={kind}, {len(rows)} hits)", ""]
+        count = f"the first {shown} hits" if len(rows) > shown else f"{len(rows)} hits"
+        lines = [f"# Search `{query}` in Odoo {db.version} (kind={kind}, {count})", ""]
         if not rows:
-            lines.append("No matches found. Try broader tokens or `odoo_search_source`.")
+            hint = (
+                "No matches found. Every word of the query has to be part of the name, so try one word of it. "
+                f"`odoo_view('<model>', '{db.version}')` and `odoo_model` show what a model has."
+            )
+            if can_use("odoo_search_source", version):
+                hint += " `odoo_search_source` searches the source files."
+            lines.append(hint)
         else:
-            for r in rows:
+            for r in rows[:shown]:
                 loc = f" (`{r['file_path']}`)" if r.get("file_path") else ""
                 owner = f" on `{r['owner']}`" if r.get("owner") else ""
                 summary = f" - {r['summary']}" if r.get("summary") else ""
                 lines.append(f"- **[{r['kind']}]** `{r['symbol']}`{owner} [{r['source_module']}]{summary}{loc}")
+            if len(rows) > shown:
+                lines.append("- ... there are more. Add `kind` or `module`, or a longer part of the name.")
 
         gotchas = get_matching_gotchas(db.version, query=query, limit=2)
         if gotchas:
@@ -247,6 +279,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         detail: str = "summary",
         filter_text: str | None = None,
         installed_modules: list[str] | None = None,
+        part: int = 1,
     ) -> str:
         """Inspect an Odoo model with per-module provenance, fields, methods, constraints, and security rules.
 
@@ -256,6 +289,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             detail: 'summary' (compact overview, default), 'fields', 'methods', 'security', or 'full'.
             filter_text: Optional substring filter for field or method names (e.g. 'tax', 'uom', 'move').
             installed_modules: Optional list of installed modules to scope provenance.
+            part: A long answer comes in parts and says so. Pass 2 for the next part, and so on.
         """
         try:
             db = reg.get_db(version)
@@ -271,6 +305,8 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             )
 
         flt = (filter_text or "").strip().lower()
+        # The summary gives a first impression. With a detail or a filter nothing is left out.
+        short = detail == "summary" and not flt
         fields_map = info["fields"]
         methods_map = info["methods"]
         if flt:
@@ -290,18 +326,20 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             lines.append(f"- **Delegation (`_inherits`)**: {info['inherits_map']}")
         if info["constraints"]:
             lines.append(f"- **Constraints ({len(info['constraints'])})**:")
-            for c in info["constraints"][:8]:
+            for c in info["constraints"][:8] if short else info["constraints"]:
                 lines.append(f"  - `{c['name']}` ({c['kind']}): `{c['definition']}` [{c['source_module']}]")
 
-        sec = db.query_security(model, installed=inst)
-        lines.append(
+        sec = db.model_security(model, installed=inst)
+        head = lines
+        head.append(
             f"- **Totals**: {len(info['fields'])} fields, {len(info['methods'])} methods, "
             f"{len(sec['acls'])} ACLs, {len(sec['rules'])} record rules"
         )
 
+        lines = []
         if detail in ("summary", "fields", "full"):
-            limit_f = 35 if detail == "summary" and not flt else 150
-            lines.extend(["", f"## Fields ({len(fields_map)} shown)"])
+            limit_f = 35 if short else len(fields_map)
+            lines.extend(["", f"## Fields ({_count(len(fields_map), limit_f, len(info['fields']))})"])
             for fname in sorted(fields_map)[:limit_f]:
                 f = fields_map[fname]
                 extra: list[str] = []
@@ -317,46 +355,35 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
                     extra.append("store")
                 sel = json.loads(f["selection_json"] or "[]")
                 if sel:
-                    extra.append(f"selection={sel[:6]}")
+                    extra.append(f"selection={sel}")
                 ex_str = f" ({', '.join(extra)})" if extra else ""
                 lines.append(f"- `{fname}`: **{f['field_type']}**{ex_str} [{f['source_module']}]")
             if len(fields_map) > limit_f:
-                lines.append(f"- ... ({len(fields_map) - limit_f} more; pass `detail='fields'` or `filter_text=...`)")
+                lines.append(f"- ... ({len(fields_map) - limit_f} more: pass `detail='fields'` or `filter_text='...'`)")
 
         if detail in ("summary", "methods", "full"):
-            limit_m = 25 if detail == "summary" and not flt else 120
+            limit_m = 25 if short else len(methods_map)
             pub_first = sorted(methods_map.keys(), key=lambda m: (m.startswith("_"), m))
-            lines.extend(["", f"## Methods ({len(methods_map)} shown)"])
+            lines.extend(["", f"## Methods ({_count(len(methods_map), limit_m, len(info['methods']))})"])
             for mname in pub_first[:limit_m]:
                 m = methods_map[mname]
                 stack = info["method_stacks"].get(mname, [m["source_module"]])
-                chain_str = " -> ".join(stack[:5])
+                chain_str = " -> ".join([*stack[:5], "..."] if len(stack) > 5 else stack)
                 lines.append(f"- `{mname}{m['signature']}` [{chain_str}] (`{m['file_path']}:{m['line_no']}`)")
             if len(methods_map) > limit_m:
-                lines.append(f"- ... ({len(methods_map) - limit_m} more; pass `detail='methods'` or `filter_text=...`)")
+                lines.append(
+                    f"- ... ({len(methods_map) - limit_m} more: pass `detail='methods'` or `filter_text='...'`)"
+                )
 
         if detail in ("security", "full"):
             lines.extend(["", f"## Security ({len(sec['acls'])} ACLs, {len(sec['rules'])} rules)"])
-            for a in sec["acls"][:15]:
-                perms = "".join(
-                    c
-                    for c, flag in (
-                        ("R", a["perm_read"]),
-                        ("W", a["perm_write"]),
-                        ("C", a["perm_create"]),
-                        ("U", a["perm_unlink"]),
-                    )
-                    if flag
-                )
-                lines.append(f"- ACL `{a['xml_id']}`: group=`{a['group_xml_id'] or 'ALL'}` perms=`{perms or '-'}`")
-            for r in sec["rules"][:10]:
+            lines.extend(_access_line(a) for a in sec["acls"])
+            for r in sec["rules"]:
                 scope = "GLOBAL" if r["is_global"] else f"groups={r['groups_json']}"
                 lines.append(f"- Rule `{r['xml_id']}` ({scope}): `{r['domain_force']}`")
 
         gotchas = get_matching_gotchas(db.version, models=[model], topics=["orm"], query=filter_text or "", limit=3)
-        if gotchas:
-            lines.append(format_inline_gotchas(gotchas, db.version))
-        return "\n".join(lines)
+        return in_parts(head, lines, part, first_part_only=format_inline_gotchas(gotchas, db.version))
 
     @server.tool()
     def odoo_method(
@@ -365,6 +392,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         version: str,
         include_source: bool = True,
         installed_modules: list[str] | None = None,
+        part: int = 1,
     ) -> str:
         """Trace a method's exact per-module override chain (in topological load order) with signatures, decorators, file:line, and source code.
 
@@ -372,8 +400,9 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             model: Technical model name (e.g. 'sale.order').
             method: Method name (e.g. 'action_confirm', '_compute_amount', 'create').
             version: Odoo version ('18.0', '19.0', '20.0').
-            include_source: Include Python source code snippets for each override (default True).
+            include_source: Include the complete Python source code of each override (default True).
             installed_modules: Optional installed modules filter.
+            part: A long answer comes in parts and says so. Pass 2 for the next part, and so on.
         """
         try:
             db = reg.get_db(version)
@@ -385,7 +414,10 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         if not stack:
             return f"Method `{model}.{method}` not found in Odoo {db.version}."
 
-        lines = [f"# Method Stack: `{model}.{method}` (Odoo {db.version}, {len(stack)} definition(s))", ""]
+        head = [f"# Method Stack: `{model}.{method}` (Odoo {db.version}, {len(stack)} definition(s))"]
+        if len(stack) > 1:
+            head.append(f"- **Load order**: {' -> '.join(entry['source_module'] for entry in stack)}")
+        lines = [""]
         for idx, entry in enumerate(stack, 1):
             mixin_tag = f" (via mixin `{entry['from_mixin']}`)" if entry.get("from_mixin") else ""
             decs = json.loads(entry.get("decorators_json") or "[]")
@@ -394,16 +426,23 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             lines.append(f"## {idx}. `{entry['source_module']}`{mixin_tag} - `{entry['file_path']}:{entry['line_no']}`")
             lines.append(f"- Signature: `def {method}{entry['signature']}` | {dec_str} | {super_tag}")
             if include_source and entry.get("source"):
-                src = entry["source"]
-                if len(src) > 2500:
-                    src = src[:2500] + "\n# ... (use odoo_read_source for complete body)"
+                # Older snapshot data stops after 8,000 characters and marks that place.
+                src, cut, _ = entry["source"].partition("\n# ... (truncated;")
                 lines.extend(["```python", src, "```"])
+                if cut:
+                    note = "The local data has only this first part of the method."
+                    if can_use("odoo_read_source", version):
+                        next_line = entry["line_no"] + src.count("\n")
+                        note += (
+                            f" Read on with `odoo_read_source('{db.version}', '{entry['file_path']}', {next_line})`."
+                        )
+                    else:
+                        note += f" Newer data has all of it: run `{db.update_command}` and start sudoo again."
+                    lines.append(note)
             lines.append("")
 
         gotchas = get_matching_gotchas(db.version, models=[model], query=method, limit=2)
-        if gotchas:
-            lines.append(format_inline_gotchas(gotchas, db.version))
-        return "\n".join(lines)
+        return in_parts(head, lines, part, first_part_only=format_inline_gotchas(gotchas, db.version))
 
     @server.tool()
     def odoo_view(
@@ -412,6 +451,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         view_type: str | None = None,
         xpath: str | None = None,
         installed_modules: list[str] | None = None,
+        part: int = 1,
     ) -> str:
         """Resolve an Odoo XML view (by xml_id or model name + view_type) with inheritance applied, and optionally live-test an XPath expression against it.
 
@@ -419,8 +459,9 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             target: View xml_id (e.g. 'stock.view_picking_form', 'sale.view_order_form') OR model name (e.g. 'stock.picking').
             version: Odoo version ('18.0', '19.0', '20.0').
             view_type: Optional view type when target is a model name ('form', 'list', 'kanban', 'search'). 'list' and 'tree' mean the same in every version.
-            xpath: Optional XPath expression to live-test against the resolved arch before writing XML!
+            xpath: Optional XPath expression to live-test against the resolved arch before writing XML! The answer then shows the elements it matches with everything in them, instead of the whole screen.
             installed_modules: Optional installed modules filter.
+            part: A long answer comes in parts and says so. Pass 2 for the next part, and so on.
         """
         try:
             db = reg.get_db(version)
@@ -436,7 +477,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             f"# Resolved View `{resolved['xml_id']}` (Odoo {db.version})",
             f"- **Model**: `{resolved['model']}` | **Type**: `{resolved['view_type']}` | **Source**: `{resolved['file_path']}:{resolved['line_no']}`",
             f"- **Inheritance chain ({len(resolved['chain'])})**: "
-            + ", ".join(f"`{c['xml_id']}` [{c['source_module']}]" for c in resolved["chain"][:12]),
+            + ", ".join(f"`{c['xml_id']}` [{c['source_module']}]" for c in resolved["chain"]),
             *_view_notes(db, resolved),
         ]
 
@@ -449,20 +490,20 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             lines.extend(["", f"## XPath Live Test: `{xpath}` -> **{status}**"])
             for m in xp_res.get("matches", []):
                 lines.append(f"- `{m}`")
+            if xp_res.get("match_count", 0) > len(xp_res["matches"]):
+                lines.append(f"- ... only the first {len(xp_res['matches'])} are shown")
 
-        arch = resolved["arch"]
-        if len(arch) > 7500:
-            arch = (
-                arch[:7500] + "\n<!-- ... truncated; pass xpath='...' to test exact anchors or use odoo_read_source -->"
-            )
-        lines.extend(["", "## Resolved Arch", "```xml", arch, "```"])
+        head, lines = lines, []
+        elements = xp_res.get("elements", []) if xpath else []
+        for element in elements:
+            lines.extend(["", f"Place: `{element['place']}`", "```xml", element["xml"], "```"])
+        if not elements:
+            lines.extend(["", "## Resolved Arch", "```xml", resolved["arch"], "```"])
 
-        gotchas = get_matching_gotchas(
-            db.version, models=[resolved["model"]], topics=["views"], query=xpath or target, limit=3
-        )
-        if gotchas:
-            lines.append(format_inline_gotchas(gotchas, db.version))
-        return "\n".join(lines)
+        # A template (a report or a web page) belongs to no model.
+        about = [resolved["model"] or "ir.ui.view"]
+        gotchas = get_matching_gotchas(db.version, models=about, topics=["views"], query=xpath or target, limit=3)
+        return in_parts(head, lines, part, first_part_only=format_inline_gotchas(gotchas, db.version))
 
     @server.tool()
     def odoo_frontend(
@@ -553,6 +594,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         target: str,
         version: str,
         installed_modules: list[str] | None = None,
+        part: int = 1,
     ) -> str:
         """Inspect ir.model.access.csv ACLs, ir.rule record rules (domains & multi-company rules), res.groups hierarchy, and res.groups.privilege (19.0+/20.0+).
 
@@ -560,18 +602,22 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             target: Model name (e.g. 'sale.order'), group xml_id (e.g. 'stock.group_stock_user'), or module name (e.g. 'project').
             version: Odoo version ('18.0', '19.0', '20.0').
             installed_modules: Optional installed modules filter.
+            part: A long answer comes in parts and says so. Pass 2 for the next part, and so on.
         """
         try:
             db = reg.get_db(version)
             inst = db.expand_installed_modules(installed_modules)
+            if not target.strip():
+                return "Error: Give a model, a group or a module as target."
             sec = db.query_security(target, installed=inst)
         except Exception as exc:
             return f"Error: {exc}"
 
-        lines = [f"# Security Index for `{target}` (Odoo {db.version})", ""]
+        head = [f"# Security Index for `{target}` (Odoo {db.version})"]
+        lines = [""]
         if sec["privileges"]:
             lines.append(f"## Group Privileges (`res.groups.privilege`, {len(sec['privileges'])})")
-            for p in sec["privileges"][:15]:
+            for p in sec["privileges"]:
                 lines.append(
                     f"- `{p['xml_id']}`: **{p['name']}** | category=`{p['category_xml_id']}` [{p['source_module']}]"
                 )
@@ -579,7 +625,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
 
         if sec["groups"]:
             lines.append(f"## Groups (`res.groups`, {len(sec['groups'])})")
-            for g in sec["groups"][:20]:
+            for g in sec["groups"]:
                 implied = json.loads(g["implied_ids_json"] or "[]")
                 parent_ref = (
                     f"privilege=`{g['privilege_xml_id']}`"
@@ -593,29 +639,23 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
 
         if sec["acls"]:
             lines.append(f"## Access Rights (`ir.model.access.csv`, {len(sec['acls'])})")
-            for a in sec["acls"][:25]:
-                perms = "".join(
-                    c
-                    for c, flag in (
-                        ("R", a["perm_read"]),
-                        ("W", a["perm_write"]),
-                        ("C", a["perm_create"]),
-                        ("U", a["perm_unlink"]),
-                    )
-                    if flag
-                )
-                lines.append(
-                    f"- `{a['xml_id']}`: model=`{a['model_name']}` group=`{a['group_xml_id'] or 'ALL'}` perms=`{perms or '-'}`"
-                )
+            lines.extend(_access_line(a) for a in sec["acls"])
             lines.append("")
 
         if sec["rules"]:
             lines.append(f"## Record Rules (`ir.rule`, {len(sec['rules'])})")
-            for r in sec["rules"][:20]:
+            for r in sec["rules"]:
                 scope = "GLOBAL" if r["is_global"] else f"groups={r['groups_json']}"
                 lines.append(
                     f"- `{r['xml_id']}` on `{r['model_name']}` ({scope}): `{r['domain_force']}` (`{r['file_path']}`)"
                 )
+            lines.append("")
+
+        if sec["similar_models"]:
+            lines.append(f"## Other models with `{target}` in their name ({len(sec['similar_models'])})")
+            lines.append("Their access rights are not part of the lists above. Ask for one of them by its own name.")
+            for name, number in sec["similar_models"].items():
+                lines.append(f"- `{name}` (access rights: {number['acls']}, record rules: {number['rules']})")
             lines.append("")
 
         if not any(sec.values()):
@@ -624,9 +664,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         gotchas = get_matching_gotchas(
             db.version, models=[target, "res.groups", "ir.rule"], topics=["security"], limit=3
         )
-        if gotchas:
-            lines.append(format_inline_gotchas(gotchas, db.version))
-        return "\n".join(lines)
+        return in_parts(head, lines, part, first_part_only=format_inline_gotchas(gotchas, db.version))
 
     @server.tool()
     def odoo_artifacts(
