@@ -312,7 +312,10 @@ def make_snapshot(
     write_module(
         addons,
         "sale_plan",
-        {"model/plan.py": 'from odoo import models\nclass Plan(models.Model):\n    _name = "sale.plan"\n'},
+        {
+            "__init__.py": "from .model import plan",
+            "model/plan.py": 'from odoo import models\nclass Plan(models.Model):\n    _name = "sale.plan"\n',
+        },
         depends=["sale"],
     )
     write_module(
@@ -335,14 +338,28 @@ def make_snapshot(
 
 def make_revision_1(path: Path) -> None:
     """Turn a snapshot into one as the first release published it."""
-    old = "xml_id, bare_id, model, view_type, inherit_id, priority, source_module, load_rank, file_path, line_no, arch, field_refs_json"
+    later = {
+        "views": ("name", "mode", "active", "seq"),
+        "modules": ("installs_with_json", "countries_json"),
+        "model_fields": ("class_seq",),
+        "model_methods": ("class_seq",),
+        "security_access": ("active", "domain", "changes_json"),
+        "security_rules": ("active", "changes_json"),
+        "security_groups": ("changes_json",),
+        "artifacts": ("changes_json",),
+        "routes": ("overrides",),
+    }
+    # One row for each module: a second class of the same module replaced the first one.
+    one = dict.fromkeys(("model_fields", "model_methods"), "GROUP BY 1, 2, 3 HAVING max(rowid)")
     with sqlite3.connect(path) as conn:
-        conn.executescript(
-            f"""CREATE TABLE old_views AS SELECT {old} FROM views ORDER BY seq; DROP TABLE views;
-            ALTER TABLE old_views RENAME TO views; DELETE FROM views WHERE xml_id LIKE '%_ir_ui_view'; ALTER TABLE modules DROP COLUMN installs_with_json;
-            ALTER TABLE modules DROP COLUMN countries_json;
-            DROP TABLE model_parents; DELETE FROM meta WHERE key = 'data_revision';"""
-        )
+        for table, columns in later.items():
+            old = [row[1] for row in conn.execute(f"PRAGMA table_info({table})") if row[1] not in columns]
+            conn.execute(f"CREATE TABLE old AS SELECT {', '.join(old)} FROM {table} {one.get(table, '')}")
+            conn.execute(f"DROP TABLE {table}")
+            conn.execute(f"ALTER TABLE old RENAME TO {table}")
+        conn.execute("DROP TABLE model_classes")
+        conn.execute("DELETE FROM views WHERE xml_id LIKE '%_ir_ui_view'")
+        conn.execute("DELETE FROM meta WHERE key = 'data_revision'")
     conn.close()
 
 

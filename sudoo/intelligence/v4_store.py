@@ -16,6 +16,8 @@ from typing import Any
 
 from lxml import etree
 
+from sudoo.intelligence.data_records import for_modules
+from sudoo.intelligence.model_reader import ModelReader, modules_of, origin
 from sudoo.intelligence.symbol_search import search_symbols
 from sudoo.intelligence.view_inheritance import combine_views, find_nodes, format_arch
 
@@ -28,10 +30,12 @@ V4_SCHEMA_VERSION = 4
 # older revision still work and are replaced as soon as the new ones are published.
 # 2: views know their mode, whether they are active, their name and their creation order, and are not cut.
 #    Access rights, rules and actions carry the real name of their model, and annotated fields are there.
-#    Modules know which others make Odoo install them and for companies in which countries, and models which module makes them build on another one.
+#    Modules know which others make Odoo install them and for companies in which countries.
 #    The view that Odoo creates for a web page is there.
-#    Methods have their whole text, also beyond 8,000 characters. Fields know their inverse field and what is given as
-#    code (compute, domain), and `attrs_json` of a selection has the values that a module adds.
+#    Methods have their whole text, also beyond 8,000 characters.
+#    Every class of a model is there with its parents (model_classes), so a second class of a module no longer
+#    replaces the first one. Fields say all their parts, records know every module that changes them, and routes
+#    know the handler they change.
 V4_DATA_REVISION = 2
 
 V4_DDL = """
@@ -70,19 +74,23 @@ CREATE TABLE IF NOT EXISTS models (
     source_modules_json TEXT NOT NULL DEFAULT '[]'
 );
 
-CREATE TABLE IF NOT EXISTS model_parents (
+CREATE TABLE IF NOT EXISTS model_classes (
+    seq INTEGER PRIMARY KEY,
     model_name TEXT NOT NULL,
-    parent_name TEXT NOT NULL,
     source_module TEXT NOT NULL,
-    PRIMARY KEY (model_name, parent_name, source_module)
+    inherit_json TEXT NOT NULL DEFAULT '[]',
+    inherits_json TEXT NOT NULL DEFAULT '{}',
+    log_access INTEGER,
+    file_path TEXT NOT NULL DEFAULT '',
+    line_no INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS idx_mcl_model ON model_classes(model_name);
 
 CREATE TABLE IF NOT EXISTS model_fields (
     model_name TEXT NOT NULL,
     field_name TEXT NOT NULL,
     source_module TEXT NOT NULL,
     load_rank INTEGER NOT NULL DEFAULT 0,
-    is_winner INTEGER NOT NULL DEFAULT 1,
     field_type TEXT NOT NULL DEFAULT '',
     comodel_name TEXT NOT NULL DEFAULT '',
     inverse_name TEXT NOT NULL DEFAULT '',
@@ -97,9 +105,9 @@ CREATE TABLE IF NOT EXISTS model_fields (
     attrs_json TEXT NOT NULL DEFAULT '{}',
     file_path TEXT NOT NULL DEFAULT '',
     line_no INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (model_name, field_name, source_module)
+    class_seq INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (model_name, field_name, class_seq)
 );
-CREATE INDEX IF NOT EXISTS idx_mf_model ON model_fields(model_name, is_winner);
 CREATE INDEX IF NOT EXISTS idx_mf_field ON model_fields(field_name);
 CREATE INDEX IF NOT EXISTS idx_mf_comodel ON model_fields(comodel_name);
 
@@ -108,7 +116,6 @@ CREATE TABLE IF NOT EXISTS model_methods (
     method_name TEXT NOT NULL,
     source_module TEXT NOT NULL,
     load_rank INTEGER NOT NULL DEFAULT 0,
-    is_winner INTEGER NOT NULL DEFAULT 1,
     signature TEXT NOT NULL DEFAULT '',
     decorators_json TEXT NOT NULL DEFAULT '[]',
     calls_super INTEGER NOT NULL DEFAULT 0,
@@ -118,9 +125,9 @@ CREATE TABLE IF NOT EXISTS model_methods (
     source TEXT NOT NULL DEFAULT '',
     file_path TEXT NOT NULL DEFAULT '',
     line_no INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (model_name, method_name, source_module)
+    class_seq INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (model_name, method_name, class_seq)
 );
-CREATE INDEX IF NOT EXISTS idx_mm_model ON model_methods(model_name, is_winner);
 CREATE INDEX IF NOT EXISTS idx_mm_name ON model_methods(method_name);
 
 CREATE TABLE IF NOT EXISTS model_constraints (
@@ -227,7 +234,10 @@ CREATE TABLE IF NOT EXISTS security_access (
     perm_write INTEGER NOT NULL DEFAULT 0,
     perm_create INTEGER NOT NULL DEFAULT 0,
     perm_unlink INTEGER NOT NULL DEFAULT 0,
-    source_module TEXT NOT NULL DEFAULT ''
+    source_module TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    domain TEXT NOT NULL DEFAULT '',
+    changes_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_sa_model ON security_access(model_name);
 CREATE INDEX IF NOT EXISTS idx_sa_group ON security_access(group_xml_id);
@@ -244,7 +254,9 @@ CREATE TABLE IF NOT EXISTS security_rules (
     perm_create INTEGER NOT NULL DEFAULT 1,
     perm_unlink INTEGER NOT NULL DEFAULT 1,
     source_module TEXT NOT NULL DEFAULT '',
-    file_path TEXT NOT NULL DEFAULT ''
+    file_path TEXT NOT NULL DEFAULT '',
+    changes_json TEXT NOT NULL DEFAULT '[]',
+    active INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_sr_model ON security_rules(model_name);
 
@@ -255,7 +267,8 @@ CREATE TABLE IF NOT EXISTS security_groups (
     privilege_xml_id TEXT NOT NULL DEFAULT '',
     implied_ids_json TEXT NOT NULL DEFAULT '[]',
     source_module TEXT NOT NULL DEFAULT '',
-    file_path TEXT NOT NULL DEFAULT ''
+    file_path TEXT NOT NULL DEFAULT '',
+    changes_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_sg_priv ON security_groups(privilege_xml_id);
 
@@ -279,7 +292,8 @@ CREATE TABLE IF NOT EXISTS routes (
     signature TEXT NOT NULL DEFAULT '',
     source_module TEXT NOT NULL DEFAULT '',
     file_path TEXT NOT NULL DEFAULT '',
-    line_no INTEGER NOT NULL DEFAULT 0
+    line_no INTEGER NOT NULL DEFAULT 0,
+    overrides TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_routes_pattern ON routes(route_pattern);
 CREATE INDEX IF NOT EXISTS idx_routes_mod ON routes(source_module);
@@ -291,7 +305,8 @@ CREATE TABLE IF NOT EXISTS artifacts (
     name TEXT NOT NULL DEFAULT '',
     fields_json TEXT NOT NULL DEFAULT '{}',
     source_module TEXT NOT NULL DEFAULT '',
-    file_path TEXT NOT NULL DEFAULT ''
+    file_path TEXT NOT NULL DEFAULT '',
+    changes_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_art_kind_model ON artifacts(kind, model_name);
 CREATE INDEX IF NOT EXISTS idx_art_mod ON artifacts(source_module);
@@ -324,19 +339,26 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fts_index USING fts5(
 """
 
 
-# Gives a revision 1 file the tables and columns of revision 2. A <template> carries its mode and its
-# state in its own opening tag. For other views the file does not say it, so they count as normal changes.
+# Gives a revision 1 file the tables and columns of revision 2.
+# Views: a <template> carries its mode and its state in its own opening tag. For other views the file does not say
+# it, so they count as normal changes.
+# Models: the file knows the modules of a model and all its parents together, so the first module gets the parents.
 _REVISION_1_TABLES = """
 CREATE TEMP VIEW modules AS SELECT *, '[]' AS installs_with_json, '[]' AS countries_json FROM main.modules;
-CREATE TEMP VIEW model_parents AS
-SELECT name AS model_name, value AS parent_name, '' AS source_module FROM main.models, json_each(inherit_chain_json)
-UNION ALL SELECT name, key, '' FROM main.models, json_each(inherits_map_json);
 CREATE TEMP VIEW views AS
 SELECT v.*, '' AS name, rowid AS seq,
     CASE WHEN inherit_id = '' OR (view_type = 'qweb' AND substr(arch, 1, instr(arch, '>')) LIKE '% primary="True"%')
         THEN 'primary' ELSE 'extension' END AS mode,
     NOT (view_type = 'qweb' AND substr(arch, 1, instr(arch, '>')) LIKE '% active="False"%') AS active
-FROM main.views AS v
+FROM main.views AS v;
+CREATE TEMP VIEW model_classes AS
+SELECT mo.load_rank AS seq, m.name AS model_name, mo.name AS source_module,
+    CASE WHEN j.key = 0 THEN m.inherit_chain_json ELSE json_array(m.name) END AS inherit_json,
+    CASE WHEN j.key = 0 THEN m.inherits_map_json ELSE '{}' END AS inherits_json,
+    CASE WHEN j.key = 0 AND m.model_type <> 'AbstractModel' THEN 1 END AS log_access
+FROM main.models AS m, json_each(m.source_modules_json) AS j JOIN main.modules AS mo ON mo.name = j.value;
+CREATE TEMP VIEW model_fields AS SELECT f.*, load_rank AS class_seq FROM main.model_fields AS f;
+CREATE TEMP VIEW model_methods AS SELECT f.*, load_rank AS class_seq FROM main.model_methods AS f;
 """
 
 
@@ -437,13 +459,14 @@ class V4SnapshotDB:
     def model_parents(self, model_name: str) -> list[tuple[str, str]]:
         """The models a model takes fields from, through `_inherit` or `_inherits`, each with the module that says so.
 
-        Data of an older revision does not know the module: it is "" there.
+        Data of an older revision does not know it, so there it is always the first module of the model.
         """
         rows = self._conn.execute(
-            "SELECT parent_name, source_module FROM model_parents WHERE model_name = ? AND parent_name != model_name",
+            "SELECT inherit_json, inherits_json, source_module FROM model_classes WHERE model_name = ? ORDER BY seq",
             (model_name,),
         )
-        return [(r["parent_name"], r["source_module"]) for r in rows]
+        found = [(name, r[2]) for r in rows for name in [*json.loads(r[0]), *json.loads(r[1])] if name != model_name]
+        return list(dict.fromkeys(found))
 
     def model_field_rows(self, model_name: str) -> list[dict[str, Any]]:
         rows = self._conn.execute(
@@ -485,32 +508,13 @@ class V4SnapshotDB:
         *,
         installed: frozenset[str] | None = None,
     ) -> dict[str, Any] | None:
+        """A model with everything it inherits. `inherited_from` tells for a field or method which model brings it."""
         row = self._conn.execute("SELECT * FROM models WHERE name = ?", (model_name,)).fetchone()
         if row is None:
             return None
 
-        # Every definition of a field in the order in which Odoo loads them. The last one wins.
-        field_stacks = self._field_definitions(model_name, installed)
-        for ancestor in self._ancestors(model_name) if field_stacks else ():
-            for name, definitions in self._field_definitions(ancestor, installed).items():
-                if name in field_stacks:  # a model that defines a field again goes on from what its parent says
-                    field_stacks[name] = definitions + field_stacks[name]
-
-        method_rows = self._conn.execute(
-            "SELECT model_name, method_name, source_module, load_rank, signature, decorators_json, "
-            "calls_super, file_path, line_no FROM model_methods WHERE model_name = ? "
-            "ORDER BY method_name, load_rank ASC",
-            (model_name,),
-        ).fetchall()
-        methods_eff: dict[str, dict[str, Any]] = {}
-        method_stacks: dict[str, list[str]] = {}
-        for mr in method_rows:
-            if installed is not None and mr["source_module"] not in installed:
-                continue
-            mname = mr["method_name"]
-            methods_eff[mname] = dict(mr)
-            method_stacks.setdefault(mname, []).append(mr["source_module"])
-
+        reader = ModelReader(self._conn, self.version, installed)
+        stacks = reader.methods(model_name)
         constraints = [
             dict(r)
             for r in self._conn.execute(
@@ -518,20 +522,20 @@ class V4SnapshotDB:
             ).fetchall()
             if installed is None or r["source_module"] in installed
         ]
-
         return {
             "name": row["name"],
             "description": row["description"],
             "model_type": row["model_type"],
-            "inherit_chain": json.loads(row["inherit_chain_json"]),
-            "inherits_map": json.loads(row["inherits_map_json"]),
+            "inherit_chain": reader.parents(model_name),
+            "inherits_map": reader.delegates(model_name),
             "source_modules": [
                 m for m in json.loads(row["source_modules_json"]) if installed is None or m in installed
             ],
-            "fields": {name: stack[-1] for name, stack in field_stacks.items()},
-            "field_stacks": field_stacks,
-            "methods": methods_eff,
-            "method_stacks": method_stacks,
+            "fields": reader.fields(model_name),
+            "methods": {
+                name: {**stack[-1], "inherited_from": origin(stack, model_name)} for name, stack in stacks.items()
+            },
+            "method_stacks": {name: modules_of(stack, model_name) for name, stack in stacks.items()},
             "constraints": constraints,
         }
 
@@ -542,42 +546,6 @@ class V4SnapshotDB:
         similar = difflib.get_close_matches(wanted, names, n=limit, cutoff=0.7)
         return list(dict.fromkeys([name for name in names if wanted in name] + similar))[:limit]
 
-    def _field_definitions(self, model_name: str, installed: frozenset[str] | None) -> dict[str, list[dict[str, Any]]]:
-        rows = self._conn.execute(
-            "SELECT * FROM model_fields WHERE model_name = ? ORDER BY field_name, load_rank", (model_name,)
-        )
-        definitions: dict[str, list[dict[str, Any]]] = {}
-        for row in rows:
-            if installed is None or row["source_module"] in installed:
-                definitions.setdefault(row["field_name"], []).append(dict(row))
-        return definitions
-
-    def _ancestors(self, model_name: str, *, linked: bool = False) -> list[str]:
-        """The models that a model builds on by `_inherit`, the nearest first. `linked` adds those of `_inherits`."""
-        models = [model_name]
-        for name in models:  # grows while it is read
-            row = self._conn.execute(
-                "SELECT inherit_chain_json, inherits_map_json FROM models WHERE name = ?", (name,)
-            ).fetchone()
-            parents = [*json.loads(row[0]), *(json.loads(row[1]) if linked else [])] if row else []
-            models.extend(parent for parent in dict.fromkeys(parents) if parent not in models)
-        return models[1:]
-
-    def inherited_names(self, model_name: str) -> dict[str, dict[str, str]]:
-        """The fields and methods that a model has from other models, each with the model that defines it."""
-        sources = {
-            # Of the records it is linked to by `_inherits` a model has the fields, not the methods.
-            "field": self._ancestors(model_name, linked=True),
-            "method": [*self._ancestors(model_name), "base"],  # every model builds on `base`
-        }
-        found: dict[str, dict[str, str]] = {"field": {}, "method": {}}
-        for kind, models in sources.items():
-            for model in models:
-                query = f"SELECT DISTINCT {kind}_name FROM model_{kind}s WHERE model_name = ?"
-                for (name,) in self._conn.execute(query, (model,)):
-                    found[kind].setdefault(name, model)
-        return found
-
     def get_method_stack(
         self,
         model_name: str,
@@ -585,28 +553,14 @@ class V4SnapshotDB:
         *,
         installed: frozenset[str] | None = None,
     ) -> list[dict[str, Any]]:
-        rows = self._conn.execute(
-            "SELECT * FROM model_methods WHERE model_name = ? AND method_name = ? ORDER BY load_rank ASC",
-            (model_name, method_name),
-        ).fetchall()
-        stack = [dict(r) for r in rows if installed is None or r["source_module"] in installed]
+        """Every definition of a method, also those of the models it inherits, in the order in which Odoo loads them.
 
-        # Also check mixin models in inherit_chain if not overridden or for base context
-        m_row = self._conn.execute("SELECT inherit_chain_json FROM models WHERE name = ?", (model_name,)).fetchone()
-        if m_row:
-            for parent in json.loads(m_row["inherit_chain_json"]):
-                if parent == model_name:
-                    continue
-                p_rows = self._conn.execute(
-                    "SELECT * FROM model_methods WHERE model_name = ? AND method_name = ? ORDER BY load_rank ASC",
-                    (parent, method_name),
-                ).fetchall()
-                for pr in p_rows:
-                    if installed is not None and pr["source_module"] not in installed:
-                        continue
-                    d = dict(pr)
-                    d["from_mixin"] = parent
-                    stack.insert(0, d)
+        `from_mixin` names the model when it is not the one that was asked for.
+        """
+        stack = ModelReader(self._conn, self.version, installed).method_stack(model_name, method_name)
+        for entry in stack:
+            if entry["model_name"] != model_name:
+                entry["from_mixin"] = entry["model_name"]
         return stack
 
     # ------------------------------------------------------------------
@@ -623,12 +577,13 @@ class V4SnapshotDB:
 
     @property
     def outdated_note(self) -> str:
-        """What to add to an answer about a screen when this file is older than the program, else ""."""
+        """What to add to an answer when this file is older than the program, else ""."""
         if self.data_revision >= V4_DATA_REVISION:
             return ""
         return (
-            f"The local Odoo {self.version} data is an older edition: long templates are cut, and changes of separate "
-            "copies of a screen can be mixed into the original, so check a surprising result in the Odoo source. "
+            f"The local Odoo {self.version} data is an older edition: long templates are cut, changes of separate "
+            "copies of a screen can be mixed into the original, and some fields, values, domains, overrides, routes and "
+            "settings are missing, so check a surprising result in the Odoo source. "
             f"To get the current data run `{self.update_command}` and start sudoo again."
         )
 
@@ -866,8 +821,17 @@ class V4SnapshotDB:
     def _rows_where(
         self, table: str, where: str, params: tuple[str, ...], installed: frozenset[str] | None
     ) -> list[dict[str, Any]]:
-        rows = self._conn.execute(f"SELECT * FROM {table} WHERE {where}", params)
-        return [dict(r) for r in rows if installed is None or r["source_module"] in installed]
+        found = self._conn.execute(f"SELECT * FROM {table} WHERE {where}", params)
+        rows = [for_modules(dict(r), installed) for r in found if installed is None or r["source_module"] in installed]
+        if table == "security_access" and self.has_joined_access:
+            # A record without a group allows nothing there. It limits everyone, so it is one of the rules.
+            return [row for row in rows if row["group_xml_id"]]
+        return rows
+
+    @property
+    def has_joined_access(self) -> bool:
+        """From Odoo 20.0 access rights and record rules are both `ir.access`."""
+        return float(self.version) >= 20
 
     def model_security(self, model: str, *, installed: frozenset[str] | None = None) -> dict[str, list[dict[str, Any]]]:
         """The access rights and record rules of this model alone, not of models with a similar name."""
@@ -928,13 +892,18 @@ class V4SnapshotDB:
         params: list[Any] = []
         if query:
             like = f"%{query.strip()}%"
-            where.append("(route_pattern LIKE ? OR controller_class LIKE ? OR method_name LIKE ?)")
-            params.extend([like, like, like])
+            # `/shop/category{...}` stands for every address that starts with `/shop/category`.
+            brace = "instr(route_pattern, '{')"
+            made_by_code = f"({brace} > 1 AND instr(?, substr(route_pattern, 1, {brace} - 1)) = 1)"
+            where.append(f"(route_pattern LIKE ? OR controller_class LIKE ? OR method_name LIKE ? OR {made_by_code})")
+            params.extend([like, like, like, query.strip()])
         if module:
             where.append("source_module = ?")
             params.append(module)
-        params.append(limit)
-        rows = self._conn.execute(f"SELECT * FROM routes WHERE {' AND '.join(where)} LIMIT ?", params).fetchall()
+        # The address itself comes first, then the ones that start with it.
+        order = "ORDER BY route_pattern = ? DESC, route_pattern LIKE ? DESC, length(route_pattern), id"
+        params.extend([query.strip(), f"{query.strip()}%", limit])
+        rows = self._conn.execute(f"SELECT * FROM routes WHERE {' AND '.join(where)} {order} LIMIT ?", params)
         return [dict(r) for r in rows]
 
     def query_artifacts(
@@ -963,7 +932,7 @@ class V4SnapshotDB:
             params.extend([like, like, like])
         params.append(limit)
         rows = self._conn.execute(f"SELECT * FROM artifacts WHERE {' AND '.join(where)} LIMIT ?", params).fetchall()
-        return [dict(r) for r in rows]
+        return [for_modules(dict(r), None) for r in rows]
 
     def get_module(self, module_name: str) -> dict[str, Any] | None:
         row = self._conn.execute("SELECT * FROM modules WHERE name = ?", (module_name,)).fetchone()
@@ -1003,27 +972,6 @@ class V4SnapshotDB:
             "upgrade_util",
         )
         return {t: int(self._conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]) for t in tables}
-
-
-def selection_values(definitions: list[dict[str, Any]]) -> list[str] | str:
-    """All values of a selection field, from its definitions in load order.
-
-    When they cannot be told it is the code that sets them, or "" when the data does not even have that.
-    """
-    values: list[str] | str = ""
-    for row in definitions:
-        attrs = json.loads(row["attrs_json"] or "{}")
-        given = json.loads(row["selection_json"] or "[]") or attrs.get("selection")
-        if given is not None:
-            values = given
-        elif "selection_add" not in attrs:
-            values = ""  # older data does not say whether this definition adds values
-        added = attrs.get("selection_add", [])
-        if isinstance(added, str):
-            values = added
-        elif isinstance(values, list):
-            values = values + [value for value in added if value not in values]
-    return values
 
 
 def _view_reference(view: dict[str, Any]) -> dict[str, Any]:
