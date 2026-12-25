@@ -20,7 +20,7 @@ ruff format --check sudoo tests
 pytest
 ```
 
-`bash scripts/check.sh` runs the linter and the tests that belong to your changes. `bash scripts/install-hooks.sh` makes git run it before every push.
+`bash scripts/check.sh` runs both in less than a minute. `bash scripts/install-hooks.sh` makes git run it before every push.
 
 ## Facts About Odoo Versions
 
