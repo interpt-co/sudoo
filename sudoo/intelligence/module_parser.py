@@ -643,11 +643,15 @@ def parse_models_enriched(module_path: Path) -> dict[str, ModelDef]:
                         source=method_source,
                     )
 
-            if model_def.name in models:
-                models[model_def.name].fields.update(model_def.fields)
-                models[model_def.name].methods.extend(model_def.methods)
-                models[model_def.name].method_defs.update(model_def.method_defs)
-                models[model_def.name].inherits.update(model_def.inherits)
+            if known := models.get(model_def.name):
+                known.fields.update(model_def.fields)
+                known.methods.extend(model_def.methods)
+                known.method_defs.update(model_def.method_defs)
+                known.inherits.update(model_def.inherits)
+                # A model that inherits its own name is an extension. One class that defines it is enough.
+                defined = any(known.name not in part.inherit for part in (known, model_def))
+                parents = dict.fromkeys(known.inherit + model_def.inherit)
+                known.inherit = [name for name in parents if not (defined and name == known.name)]
             else:
                 models[model_def.name] = model_def
 
