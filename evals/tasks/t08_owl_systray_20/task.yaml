@@ -1,5 +1,5 @@
 id: t08_owl_systray_20
-title: "Odoo 20.0 OWL 2 Systray Widget + Custom Service + Assets Bundle"
+title: "Odoo 20.0 Systray Widget + Custom Service + Assets Bundle"
 version: "20.0"
 layer: owl_js
 difficulty: hard
@@ -12,7 +12,7 @@ expected_min_tests: 3
 gotchas_tested:
   - "registry.category('services').add(...) with dependencies: ['orm'] and start(env, { orm })"
   - "registry.category('systray').add(name, { Component, isDisplayed }, { sequence })"
-  - "OWL 2 hooks: useState, onWillStart from @odoo/owl; useService from @web/core/utils/hooks"
+  - "OWL 3: proxy or signal instead of useState, no static props, `this.` in templates"
   - "Real Odoo 20.0 web.assets_backend asset compilation & template bundling"
 prompt: |
   Create a complete, installable Odoo 20.0 module named `eval_owl_systray` inside `eval_owl_systray/`.
@@ -23,10 +23,11 @@ prompt: |
      - Register all frontend JS, XML, and SCSS files under `assets["web.assets_backend"]`.
   2. Custom OWL Service (`static/src/services/task_counter_service.js`):
      - Register service `"eval_task_counter"` in `registry.category("services")`.
-     - Declare `dependencies: ["orm"]` and `start(env, { orm })` returning an object with `async getOpenCount()` calling `orm.searchCount("project.task", [["stage_id.fold", "=", false]])` (or similar valid `orm.searchCount` call on `project.task`).
+     - Declare `dependencies: ["orm"]` and `start(env, { orm })` returning an object with `async getOpenCount()` calling `orm.searchCount("project.task", [["stage_id.fold", "=", false]])`.
   3. Systray OWL Component (`static/src/systray/task_counter_systray.js` + `.xml` + `.scss`):
-     - Implement OWL 2 `Component` named `TaskCounterSystray` with `static template = "eval_owl_systray.TaskCounterSystray"` and `static props = {}`.
-     - Use `useService("eval_task_counter")`, `useService("action")`, `useState`, and `onWillStart` in `setup()` to load the count and allow clicking the systray item to open `project.task` list/kanban view via `action.doAction(...)`.
+     - Implement a component named `TaskCounterSystray` with the template `eval_owl_systray.TaskCounterSystray`, written for the version of OWL that Odoo 20.0 ships. It takes no props.
+     - Use `useService("eval_task_counter")`, `useService("action")` and `onWillStart` in `setup()` to load the count into the state of the component.
+     - The element with the class `o_eval_task_counter` shows the count, and a click on it opens the list/kanban view of `project.task` via `action.doAction(...)`.
      - Register in `registry.category("systray").add("eval_owl_systray.TaskCounter", { Component: TaskCounterSystray }, { sequence: 50 })`.
      - Create valid QWeb XML template `<t t-name="eval_owl_systray.TaskCounterSystray">` wrapped in `<templates xml:space="preserve">`.
      - Create SCSS file styling `.o_eval_task_counter`.
@@ -54,10 +55,25 @@ static_checks:
     path: "static/src/**/*.js"
     pattern: "registry\\.category\\([\"']systray[\"']\\)\\.add\\("
   - id: uses_on_will_start
-    description: "Uses OWL 2 onWillStart and useState hooks"
+    description: "Loads the count in onWillStart"
     kind: regex_present
     path: "static/src/**/*.js"
     pattern: "onWillStart\\("
+  - id: owl3_state
+    description: "Keeps the count in a proxy or a signal (OWL 3)"
+    kind: regex_present
+    path: "static/src/**/*.js"
+    pattern: "\\b(proxy|signal)\\("
+  - id: no_owl2_state
+    description: "Does not use useState or useRef, which 20.0 does not have"
+    kind: regex_absent
+    path: "static/src/**/*.js"
+    pattern: "\\b(useState|useRef)\\b"
+  - id: no_static_props
+    description: "Has no static props, with which a component of 20.0 does not open"
+    kind: regex_absent
+    path: "static/src/**/*.js"
+    pattern: "static\\s+(props|defaultProps)\\b"
   - id: qweb_xml_valid
     description: "Static QWeb template defines eval_owl_systray.TaskCounterSystray"
     kind: xml_xpath_present

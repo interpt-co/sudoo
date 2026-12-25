@@ -52,12 +52,26 @@ def _unknown(rpc_id: Any, name: str) -> dict[str, Any]:
     }
 
 
+# The tools of Sudoo Cloud that this program calls, with the arguments that each one takes and needs. The real server
+# refuses a call with another argument.
+SERVED: dict[str, tuple[set[str], set[str]]] = {
+    "list_odoo_projects": (set(), set()),
+    "list_odoo_branches": ({"project_id"}, {"project_id"}),
+    "get_odoo_branch_logs": ({"project_id", "branch_id", "tail"}, {"project_id", "branch_id"}),
+    "trigger_odoo_build": ({"project_id", "branch_id", "mode"}, {"project_id", "branch_id"}),
+    "control_odoo_branch": ({"project_id", "branch_id", "action"}, {"project_id", "branch_id", "action"}),
+    "promote_odoo_branch": ({"project_id", "branch_id", "merge_strategy"}, {"project_id", "branch_id"}),
+    "manage_odoo_backups": ({"project_id", "action", "branch_id", "snapshot_id"}, {"project_id", "action"}),
+}
+
+
 class FakeCloud:
-    """Stands in for Sudoo Cloud's /api/v1/t/mcp, mirroring the tools cloud-api actually serves."""
+    """Stands in for Sudoo Cloud's /api/v1/t/mcp and answers as cloud-api does."""
 
     def __init__(self, extra: dict[str, Any] | None = None) -> None:
         self.calls: list[dict[str, Any]] = []
         self.extra = extra or {}
+        self.projects = PROJECTS
 
     def __call__(self, url: str, token: str, payload: dict[str, Any], timeout: float = 30.0) -> dict[str, Any]:
         self.calls.append({"url": url, "token": token, "payload": payload})
@@ -66,17 +80,39 @@ class FakeCloud:
         name = payload["params"]["name"]
         args = payload["params"]["arguments"]
         rid = payload["id"]
+        if name not in SERVED:
+            return _unknown(rid, name)
+        takes, needs = SERVED[name]
+        assert needs <= set(args) <= takes, f"{name} does not take {args}"
         if name in self.extra:
             return self.extra[name](rid, args)
         if name == "list_odoo_projects":
-            return _ok(rid, PROJECTS)
+            return _ok(rid, self.projects)
+        if name == "list_odoo_branches":
+            project = next(p for p in self.projects["projects"] if p["id"] == args["project_id"])
+            branches = [{**b, "build_status": "passed"} for b in project["branches"]]
+            return _ok(rid, {"project_id": project["id"], "branches": branches})
         if name == "get_odoo_branch_logs":
             return _ok(rid, f"INFO odoo: {args['tail']} lines from {args['branch_id']}")
         if name == "trigger_odoo_build":
-            return _ok(rid, {"ok": True, "build_number": 7, "modules": ["acme_sale"]})
+            mode = args.get("mode") or "update_current"
+            return _ok(
+                rid,
+                {
+                    "ok": True,
+                    "status": "building",
+                    "mode": mode,
+                    "build_number": 7,
+                    "next": "It is still running. Call list_odoo_branches in a minute.",
+                },
+            )
         if name == "control_odoo_branch":
             return _ok(rid, {"ok": True, "action": args["action"], "status": "healthy"})
-        return _unknown(rid, name)
+        if name == "promote_odoo_branch":
+            return _ok(rid, {"ok": True, "status": "building"})
+        if args["action"] == "list":
+            return _ok(rid, {"project_id": args["project_id"], "backups": [{"snapshot_id": "snap_1"}]})
+        return _ok(rid, {"ok": True})
 
     def names(self) -> list[str]:
         return [c["payload"]["params"]["name"] for c in self.calls]
@@ -114,7 +150,7 @@ def test_instructions_cover_tools_and_cloud():
     text = SUDOO_MCP_INSTRUCTIONS
     for tool in ("odoo_search", "odoo_model", "odoo_method", "odoo_view", "odoo_diff", "odoo_check_module"):
         assert tool in text
-    for fact in ("https://sudoo.io", "/api/v1/t/mcp", "EUR 49", "EUR 99", "EUR 249", "Odoo.sh", "GDPR", "BYOK"):
+    for fact in ("https://sudoo.io", "/api/v1/t/mcp", "EUR 49", "EUR 99", "EUR 249", "Odoo.sh", "GDPR"):
         assert fact in text
     assert "MIT" in text
     assert "SUDOO_CLOUD_TOKEN" in text
@@ -130,9 +166,18 @@ def test_server_passes_instructions_to_fastmcp():
 def test_profiles_include_cloud_tools():
     assert TOOL_PROFILES["cloud"] == CLOUD_TOOL_NAMES
     assert TOOL_PROFILES["v2"] >= CLOUD_TOOL_NAMES
-    assert TOOL_PROFILES["v2_dev"] >= CLOUD_TOOL_NAMES
     assert TOOL_PROFILES["v2"] >= V2_TOOL_NAMES
     assert TOOL_PROFILES["all"] is None  # None keeps every registered tool, cloud included
+
+
+def test_the_token_is_added_to_a_sudoo_that_is_already_there(no_token):
+    """Claude Code refuses a second server with the same name, so the old entry has to go first."""
+    setup = json.loads(ct.sudoo_cloud_projects())["setup"]
+    first, second = setup["claude_code_example"]
+    assert first == "claude mcp remove sudoo"
+    assert second.startswith("claude mcp add sudoo --scope user -e SUDOO_CLOUD_TOKEN=<token> -- uvx")
+    assert "open it again" in setup["after_setup"]
+    assert all(line in (Path(__file__).parent.parent / "README.md").read_text() for line in (first, second))
 
 
 def test_global_server_registers_cloud_tools():
@@ -173,7 +218,6 @@ def test_cloud_info_works_without_token_or_network(no_token, monkeypatch):
     assert prices == {"Starter": 49, "Growth": 99, "Scale": 249}
     assert data["pricing"]["currency"] == "EUR"
     assert "pricing" in data["vs_odoo_sh"]
-    assert "BYOK" in data["byok_ai"] or "Bring your own" in data["byok_ai"]
     assert data["odoo_versions"] == ["16.0", "17.0", "18.0", "19.0"]
 
 
@@ -229,20 +273,13 @@ def test_projects_calls_list_odoo_projects(fake_cloud):
     assert fake_cloud.names() == ["list_odoo_projects"]
 
 
-def test_branches_falls_back_to_list_projects(fake_cloud):
+def test_branches_say_how_the_last_build_went(fake_cloud):
     data = json.loads(ct.sudoo_cloud_branches("acme-erp"))
     assert data["ok"] is True
     assert data["project_id"] == "odp_abc"
-    assert [b["stage"] for b in data["result"]] == ["production", "staging", "dev"]
-    assert fake_cloud.names() == ["get_odoo_project_branches", "list_odoo_projects"]
-
-
-def test_branches_uses_native_tool_when_available(fake_cloud):
-    fake_cloud.extra["get_odoo_project_branches"] = lambda rid, args: _ok(rid, {"branches": [{"id": "br_x"}]})
-    data = json.loads(ct.sudoo_cloud_branches("odp_abc"))
-    assert data["ok"] is True
-    assert data["result"] == {"branches": [{"id": "br_x"}]}
-    assert fake_cloud.names() == ["get_odoo_project_branches"]
+    assert [b["stage"] for b in data["result"]["branches"]] == ["production", "staging", "dev"]
+    assert data["result"]["branches"][0]["build_status"] == "passed"
+    assert fake_cloud.names() == ["list_odoo_projects", "list_odoo_branches"]
 
 
 def test_branches_unknown_project(fake_cloud):
@@ -252,12 +289,103 @@ def test_branches_unknown_project(fake_cloud):
     assert data["available_projects"][0]["id"] == "odp_abc"
 
 
-def test_deploy_resolves_stage_to_branch_id(fake_cloud):
+def test_deploy_keeps_the_data_of_the_branch_and_says_so(fake_cloud):
     data = json.loads(ct.sudoo_cloud_deploy("odp_abc", "staging"))
     assert data["ok"] is True
-    assert data["branch_id"] == "br_stag000001"
-    assert data["result"]["build_number"] == 7
-    assert fake_cloud.args_of("trigger_odoo_build") == {"project_id": "odp_abc", "branch_id": "br_stag000001"}
+    assert data["branch"] == {"id": "br_stag000001", "stage": "staging", "git_branch": "staging"}
+    assert data["mode"] == data["result"]["mode"] == "update_current"
+    assert fake_cloud.args_of("trigger_odoo_build") == {
+        "project_id": "odp_abc",
+        "branch_id": "br_stag000001",
+        "mode": "update_current",
+    }
+
+
+def test_deploy_starts_from_fresh_live_data_only_when_asked(fake_cloud):
+    assert json.loads(ct.sudoo_cloud_deploy("odp_abc", "staging", mode="new_build"))["mode"] == "new_build"
+    assert fake_cloud.args_of("trigger_odoo_build")["mode"] == "new_build"
+    assert json.loads(ct.sudoo_cloud_deploy("odp_abc", "staging", mode="fresh"))["error"] == "invalid_mode"
+    assert fake_cloud.names().count("trigger_odoo_build") == 1
+
+
+def test_the_assistant_reads_what_a_fresh_copy_erases(fake_cloud):
+    server = FastMCP("t")
+    register_cloud_tools(server)
+    text = server._tool_manager.get_tool("sudoo_cloud_deploy").description
+    assert "new_build erases it" in text and "Ask the person" in text
+    assert "ask the person first" in server._tool_manager.get_tool("sudoo_cloud_backups").description
+
+
+def test_the_next_step_names_a_tool_that_the_assistant_has(fake_cloud):
+    data = json.loads(ct.sudoo_cloud_deploy("odp_abc", "staging"))
+    assert "Call sudoo_cloud_branches in a minute" in data["result"]["next"]
+
+
+@pytest.fixture
+def two_staging_branches(fake_cloud):
+    """A Growth plan has two staging branches. The person tested the second one."""
+    second = {"id": "br_stag000002", "stage": "staging", "git_branch": "feature-b", "status": "healthy"}
+    project = PROJECTS["projects"][0]
+    fake_cloud.projects = {"projects": [{**project, "branches": [*project["branches"], second]}]}
+    return fake_cloud
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: ct.sudoo_cloud_promote("odp_abc"),
+        lambda: ct.sudoo_cloud_promote("odp_abc", "staging"),
+        lambda: ct.sudoo_cloud_deploy("odp_abc"),
+        lambda: ct.sudoo_cloud_control("odp_abc", "staging", "restart"),
+        lambda: ct.sudoo_cloud_logs("odp_abc"),
+        lambda: ct.sudoo_cloud_backups("odp_abc", "staging", "create"),
+    ],
+)
+def test_a_stage_with_two_branches_is_never_guessed(two_staging_branches, call):
+    data = json.loads(call())
+    assert (data["ok"], data["error"]) == (False, "ambiguous_branch")
+    assert [(c["id"], c["git_branch"]) for c in data["choices"]] == [
+        ("br_stag000001", "staging"),
+        ("br_stag000002", "feature-b"),
+    ]
+    assert two_staging_branches.names() == ["list_odoo_projects"]
+
+
+@pytest.mark.parametrize("name", ["feature-b", "br_stag000002"])
+def test_promote_puts_the_named_branch_live_and_names_it(two_staging_branches, name):
+    data = json.loads(ct.sudoo_cloud_promote("odp_abc", name))
+    assert data["ok"] is True
+    assert data["promoted"] == {"id": "br_stag000002", "stage": "staging", "git_branch": "feature-b"}
+    assert data["to"] == {"id": "br_prod000001", "stage": "production", "git_branch": "main"}
+    assert two_staging_branches.args_of("promote_odoo_branch") == {
+        "project_id": "odp_abc",
+        "branch_id": "br_stag000002",
+    }
+
+
+def test_two_projects_with_one_name_are_never_guessed(fake_cloud):
+    """The server lets two projects have the same name. Only the slug of the second gets a suffix."""
+    first = {**PROJECTS["projects"][0], "id": "odp_1", "name": "Shop", "slug": "shop"}
+    fake_cloud.projects = {"projects": [first, {**first, "id": "odp_2", "slug": "shop-2"}]}
+    for name in ("Shop", "shop"):
+        data = json.loads(ct.sudoo_cloud_promote(name))
+        assert (data["ok"], data["error"]) == (False, "ambiguous_project")
+        assert [c["id"] for c in data["choices"]] == ["odp_1", "odp_2"]
+    assert "promote_odoo_branch" not in fake_cloud.names()
+    for name in ("shop-2", "odp_2"):
+        assert json.loads(ct.sudoo_cloud_promote(name))["project_id"] == "odp_2"
+
+
+def test_a_refused_promotion_does_not_read_as_done(fake_cloud):
+    refusal = {"isError": True, "content": [{"type": "text", "text": "The tests failed."}]}
+    fake_cloud.extra["promote_odoo_branch"] = lambda rid, _args: {
+        "status": 200,
+        "body": {"jsonrpc": "2.0", "id": rid, "result": refusal},
+        "text": "",
+    }
+    data = json.loads(ct.sudoo_cloud_promote("odp_abc"))
+    assert data["ok"] is False and data["branch"]["id"] == "br_stag000001"
+    assert "promoted" not in data and "to" not in data
 
 
 def test_deploy_never_sends_commit_sha(fake_cloud):
@@ -277,7 +405,7 @@ def test_deploy_unknown_branch_lists_choices(fake_cloud):
 def test_logs_maps_lines_to_tail_and_clamps(fake_cloud):
     data = json.loads(ct.sudoo_cloud_logs("odp_abc", "main", lines=5000))
     assert data["ok"] is True
-    assert data["branch_id"] == "br_prod000001"
+    assert data["branch"]["id"] == "br_prod000001"
     assert data["lines"] == 300
     assert fake_cloud.args_of("get_odoo_branch_logs") == {
         "project_id": "odp_abc",
@@ -288,8 +416,8 @@ def test_logs_maps_lines_to_tail_and_clamps(fake_cloud):
 
 
 def test_logs_accepts_git_branch_name_and_branch_id(fake_cloud):
-    assert json.loads(ct.sudoo_cloud_logs("odp_abc", "feature-x", lines=1))["branch_id"] == "br_dev0000001"
-    assert json.loads(ct.sudoo_cloud_logs("odp_abc", "br_stag000001"))["branch_id"] == "br_stag000001"
+    assert json.loads(ct.sudoo_cloud_logs("odp_abc", "feature-x", lines=1))["branch"]["id"] == "br_dev0000001"
+    assert json.loads(ct.sudoo_cloud_logs("odp_abc", "br_stag000001"))["branch"]["id"] == "br_stag000001"
 
 
 def test_control_calls_control_odoo_branch(fake_cloud):
@@ -308,38 +436,29 @@ def test_control_rejects_bad_action_locally(fake_cloud):
     assert fake_cloud.calls == []
 
 
-def test_promote_reports_unavailable_when_server_lacks_tool(fake_cloud):
-    data = json.loads(ct.sudoo_cloud_promote("odp_abc"))
-    assert data["ok"] is False
-    assert data["available"] is False
-    assert data["project_id"] == "odp_abc"
-    assert fake_cloud.args_of("promote_odoo_branch") == {
-        "project_id": "odp_abc",
-        "branch_id": "br_stag000001",
-        "target_branch_id": "br_prod000001",
-    }
-
-
-def test_promote_uses_native_tool_when_available(fake_cloud):
-    fake_cloud.extra["promote_odoo_branch"] = lambda rid, args: _ok(rid, {"ok": True, "promoted": True})
-    data = json.loads(ct.sudoo_cloud_promote("odp_abc", "staging", "production"))
-    assert data["ok"] is True
-    assert data["result"] == {"ok": True, "promoted": True}
-    assert data["target_branch_id"] == "br_prod000001"
-
-
-def test_backups_unavailable_and_native(fake_cloud):
+def test_backups_are_of_production_whatever_its_git_branch_is_called(fake_cloud):
+    project = PROJECTS["projects"][0]
+    renamed = [{**b, "git_branch": "live-19"} if b["stage"] == "production" else b for b in project["branches"]]
+    fake_cloud.projects = {"projects": [{**project, "branches": renamed}]}
     data = json.loads(ct.sudoo_cloud_backups("odp_abc"))
-    assert data["available"] is False
+    assert data["ok"] is True
+    assert data["branch"]["git_branch"] == "live-19"
+    assert data["result"]["backups"] == [{"snapshot_id": "snap_1"}]
+    assert json.loads(ct.sudoo_cloud_promote("odp_abc"))["to"]["git_branch"] == "live-19"
+
+
+def test_a_backup_can_be_put_back(fake_cloud):
+    data = json.loads(ct.sudoo_cloud_backups("odp_abc", "staging", "restore"))
+    assert data["error"] == "missing_snapshot_id"
+    assert fake_cloud.calls == []
+    data = json.loads(ct.sudoo_cloud_backups("odp_abc", "staging", "restore", snapshot_id="snap_1"))
+    assert (data["ok"], data["action"]) == (True, "restore")
     assert fake_cloud.args_of("manage_odoo_backups") == {
         "project_id": "odp_abc",
-        "branch_id": "br_prod000001",
-        "action": "list",
+        "branch_id": "br_stag000001",
+        "action": "restore",
+        "snapshot_id": "snap_1",
     }
-    fake_cloud.extra["manage_odoo_backups"] = lambda rid, args: _ok(rid, {"backups": [{"id": "bk_1"}]})
-    data = json.loads(ct.sudoo_cloud_backups("odp_abc", "main", "create"))
-    assert data["ok"] is True
-    assert data["action"] == "create"
 
 
 def test_backups_rejects_bad_action(fake_cloud):

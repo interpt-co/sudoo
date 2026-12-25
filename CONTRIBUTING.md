@@ -8,7 +8,7 @@ Thanks for helping make Odoo development with AI coding agents faster and more r
 git clone https://github.com/interpt-co/sudoo.git
 cd sudoo
 uv venv && source .venv/bin/activate
-uv pip install -e ".[dev,mcp]"
+uv pip install -e ".[dev]"
 pre-commit install
 ```
 
@@ -21,6 +21,26 @@ pytest --ignore=tests/test_rag
 ```
 
 `bash scripts/check.sh` runs the linter and the tests that belong to your changes. `bash scripts/install-hooks.sh` makes git run it before every push.
+
+## Facts About Odoo Versions
+
+What changed from one Odoo version to the next is written in one place, `sudoo/knowledge/data/<from>_to_<to>.yaml`. The guide, `odoo_diff`, `odoo_check_module` and `sudoo migrate` read it from there. Do not write such a fact into the code or into another text.
+
+- `changes` holds the rules. `do` says what to write from the new version on, and `before` what to write in older versions. Both are shown in the checklist of `odoo_guide` for the version that is asked for, so each must be right without the other. Use `until` for a rule that a later step replaces.
+- `code` lists what stands in a file that still has the old form, and `view.xpath` finds it in a view. `sudoo migrate analyze` looks for it in all files of a module, and `odoo_check_module` calls it an error when the rule is `critical`. So put only something into `code` that is never right in the new version, for example a name with its bracket (`toggle_active(`). What can be right as well goes into `maybe`.
+- `field_renames`, `field_removals`, `model_renames`, `model_removals`, `module_merges` and `module_removals` are checked against real Odoo. `model`, `field`, `old` and `module` can be a list of names. A module that went into another one, or got a new name, is a merge and not a removal. When the new place is only in Odoo Enterprise, say so in the `note`.
+- `enterprise` at a field names the module of Odoo Enterprise that still has a field of the old name. The module check then calls it an error only when it knows every module in `depends`.
+- `field_returns` and `module_returns` name what an earlier list removed and this version has again.
+
+Look every fact up in the Odoo source of both versions. After a change to a list, write down again where the names exist, from the Community snapshots:
+
+```bash
+sudoo snapshot pull --all
+python -m tests.test_knowledge.version_facts
+pytest tests/test_knowledge
+```
+
+The tests fail when a name is not in the old version, is still in the new one, or when a module that is gone is missing in the list. They cannot tell where a module went: look in the git history of Odoo (`git log --diff-filter=DR --name-status -- addons/<module>/__manifest__.py`). CI looks the names up again in the published snapshots. When you index a newer Odoo source for the snapshots, run the same commands, so the lists follow.
 
 ## Important Licensing Rule
 
@@ -49,4 +69,4 @@ Raise the version in `pyproject.toml` and at both places in `server.json`, then 
 
 1. Keep PRs focused and include unit tests for new rules, validator checks, or MCP tools.
 2. Ensure `ruff check`, `ruff format --check`, and `pytest` pass locally.
-3. Update `README.md` or playbooks if you add a new Odoo version gotcha or MCP tool.
+3. Update `README.md` if you add an MCP tool, and the change lists if you add a fact about an Odoo version.

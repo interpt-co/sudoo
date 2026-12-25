@@ -1,0 +1,296 @@
+# What changed from Odoo 19.0 to 20.0. CONTRIBUTING.md explains the format and how the entries are checked.
+version:
+  from: "19.0"
+  to: "20.0"
+
+changes:
+  - id: sec_ir_access_20
+    title: "Access rights and record rules are one list since 20.0: security/ir.access.csv"
+    severity: critical
+    topics: [security, migrations]
+    models: [ir.access, ir.model.access, ir.rule]
+    keywords: [ir.model.access.csv, ir.model.access, ir.rule, ir.access, ir.access.csv, record rule, multi-company, company_ids]
+    code: [ir.model.access, ir.model.access.csv, ir.rule]
+    summary: "20.0 removed ir.model.access and ir.rule. Both are ir.access now, with an operation (letters of crud) and a domain. A row with a group gives that group the operations on the records of the domain. A row without a group limits everybody to the records of the domain. An install with ir.model.access.csv or a record of ir.rule fails."
+    do: "Declare rights in `security/ir.access.csv` with the columns `id,name,model_id,group_id/id,operation,domain`. `model_id` is the name of the model, such as `my.model`. A row with a group gives rights, a row with an empty group limits everybody, for example to the companies of the user."
+    before: "Declare rights in `security/ir.model.access.csv`, and record rules as `<record model=\"ir.rule\">`. The model `ir.access` only exists from Odoo 20.0."
+    wrong: |-
+      # security/ir.model.access.csv
+      id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+      access_my_model,my.model,model_my_model,base.group_user,1,1,1,0
+    right: |-
+      # security/ir.access.csv
+      id,name,model_id,group_id/id,operation,domain
+      access_my_model_user,my.model user,my.model,base.group_user,cru,
+      access_my_model_company,my.model multi-company,my.model,,crud,"[('company_id', 'in', company_ids + [False])]"
+
+  - id: orm_osv_removed_20
+    title: "The package odoo.osv is gone in 20.0"
+    severity: critical
+    topics: [orm, migrations, security]
+    keywords: [osv, expression, expression.AND, expression.OR, domain, Domain]
+    code: ["odoo.osv", "odoo.osv.expression"]
+    summary: "from odoo.osv import expression stops the module with an ImportError. The class odoo.fields.Domain has existed since 19.0 and does the same."
+    do: "Combine domains with `Domain` from `odoo.fields`: `Domain.AND([...])`, `Domain.OR([...])`, `&`, `|` and `~`."
+    wrong: |-
+      from odoo.osv import expression
+      dom = expression.AND([d1, d2])
+    right: |-
+      from odoo.fields import Domain
+      dom = Domain.AND([d1, d2])
+
+  - id: orm_binary_value_20
+    title: "Binary fields hold a BinaryValue instead of base64 bytes since 20.0"
+    severity: critical
+    topics: [orm, reports, migrations]
+    models: [ir.attachment]
+    keywords: [Binary, base64, b64encode, b64decode, datas, attachment]
+    maybe: ["b64decode(", "b64encode(", "'datas'", "\"datas\""]
+    summary: "Reading a binary field gives a BinaryValue: .content holds the bytes and .to_base64() the text. Writing bytes raises TypeError: use BinaryValue instead of bytes. Text is read as base64. ir.attachment lost datas, its content is raw, and raw takes bytes."
+    do: "Read files with `record.field.content`. Create attachments with `raw` and plain bytes."
+    before: "A binary field holds base64: read files with `base64.b64decode(record.field)` and write them with `base64.b64encode(data)`. The class BinaryValue only exists from Odoo 20.0."
+    wrong: |-
+      data = base64.b64decode(record.document)
+      self.env['ir.attachment'].create({'name': 'x.pdf', 'datas': base64.b64encode(data)})
+    right: |-
+      data = record.document.content
+      self.env['ir.attachment'].create({'name': 'x.pdf', 'raw': data})
+
+  - id: orm_read_group_20
+    title: "read_group() has the arguments and the result of _read_group() since 20.0"
+    severity: critical
+    topics: [orm, performance, migrations]
+    keywords: [read_group, _read_group, aggregate, group]
+    code: [".read_group("]
+    summary: "The old read_group(domain, fields, groupby, lazy=...) with its list of dicts is gone. In 20.0 read_group(domain, groupby, aggregates) returns tuples with ids, so old calls fail or give other data."
+    do: "Count and sum with `_read_group(domain, groupby=[...], aggregates=[...])`, never with `read_group()`, which is for calls from outside."
+    wrong: "rows = self.read_group(domain, ['amount:sum'], ['partner_id'], lazy=False)"
+    right: "rows = self._read_group(domain, groupby=['partner_id'], aggregates=['amount:sum'])"
+
+  - id: orm_removed_methods_20
+    title: "Old methods that 18.0 and 19.0 still accepted were removed in 20.0"
+    severity: critical
+    topics: [orm, security, migrations]
+    keywords: [check_access_rights, check_access_rule, _check_recursion, toggle_active, copy_translations, _filter_access_rules, check_access, has_access]
+    code: [check_access_rights, check_access_rule, check_field_access_rights, _filter_access_rules, "_check_recursion(", "_check_m2m_recursion(", "toggle_active(", "name=\"toggle_active\"", copy_translations]
+    summary: "20.0 removed check_access_rights(), check_access_rule(), _filter_access_rules(), _check_recursion(), _check_m2m_recursion(), toggle_active() and copy_translations(). A call raises an AttributeError, and an override is never called."
+    do: "Use `check_access()`, `has_access()` and `_filtered_access()` for rights, `_has_cycle()` for loops in a hierarchy, and `action_archive()` / `action_unarchive()` for archiving."
+    wrong: |-
+      records.check_access_rights('write')
+      if not self._check_recursion():
+    right: |-
+      records.check_access('write')
+      if self._has_cycle():
+
+  - id: orm_registry_cache_20
+    title: "registry.clear_cache() was removed in 20.0"
+    severity: critical
+    topics: [orm, performance, migrations]
+    keywords: [clear_cache, ormcache, clear_caches]
+    code: ["registry.clear_cache(", "clear_caches("]
+    summary: "The cache of @ormcache belongs to the transaction now. ormcache itself is imported from odoo.api, the import from odoo.tools still works with a warning."
+    do: "Empty the cache of `@ormcache` methods with `self.env.transaction.invalidate_ormcache()`."
+    before: "Empty the cache of `@ormcache` methods with `self.env.registry.clear_cache()`, or `self.clear_caches()` on the model in 16.0."
+    wrong: "self.env.registry.clear_cache()"
+    right: "self.env.transaction.invalidate_ormcache()"
+
+  - id: owl_version_3_20
+    title: "Odoo 20.0 ships OWL 3: useState, useRef and static props no longer work"
+    severity: critical
+    topics: [owl, migrations]
+    keywords: [useState, useRef, reactive, "static props", defaultProps, proxy, signal, useProps, t-esc, t-ref, t-model, OWL, Component]
+    code: [useState, useRef, useExternalListener, "static props", "static defaultProps"]
+    summary: "useState, useRef, reactive, useExternalListener and useChildSubEnv are no longer in @odoo/owl, and a component with static props or static defaultProps throws an error when it is opened. A template only knows this, so state.x and props.x are undefined there."
+    do: "Write components for OWL 3. State is `proxy({...})` or `signal()`. Props are `props = useProps({ name: t.string(), size: t.number().optional(0) })`, with `t` from `@odoo/owl` and `...standardFieldProps` in a field widget. In templates write `this.` before every name of the component (`this.state.x`, `this.props.name`, `t-on-click=\"this.onClick\"`), and `t-out` instead of `t-esc`. An element is `inputRef = signal.ref()` with `t-ref=\"this.inputRef\"`, read with `this.inputRef()`. Listen with `useListener`."
+    before: "Write components for OWL 2. State is `this.state = useState({...})`, props are checked with `static props = {...}`, an element is `useRef('name')` with `t-ref=\"name\"`, and templates read `state.x` and `props.x`. The functions `proxy`, `signal` and `useProps` only exist from Odoo 20.0."
+    wrong: |-
+      import { Component, useState } from "@odoo/owl";
+      export class Counter extends Component {
+          static template = "my_module.Counter";
+          static props = { start: { type: Number, optional: true } };
+          setup() { this.state = useState({ count: this.props.start || 0 }); }
+      }
+      // <button t-on-click="() => state.count++"><t t-esc="state.count"/></button>
+    right: |-
+      import { Component, proxy, t, useProps } from "@odoo/owl";
+      export class Counter extends Component {
+          static template = "my_module.Counter";
+          props = useProps({ start: t.number().optional(0) });
+          setup() { this.state = proxy({ count: this.props.start }); }
+      }
+      // <button t-on-click="() => this.state.count++"><t t-out="this.state.count"/></button>
+
+  - id: owl_effects_20
+    title: "useEffect() has no list of dependencies since 20.0"
+    severity: critical
+    topics: [owl, migrations]
+    keywords: [useEffect, onWillRender, onRendered, useEnv, useSubEnv, useLayoutEffect]
+    code: [onRendered, useChildSubEnv]
+    summary: "In OWL 3 useEffect(fn) runs at once and again when a value it read has changed. useOnChange(() => [a, b], (a, b) => ...) replaces the form with a list. onRendered is gone. useEnv, useSubEnv, useLayoutEffect and onWillRender still come from @web/owl2/utils, as a help for old code."
+    do: "Use `useEffect(() => { ... })` without a second argument, or `useOnChange(() => [this.props.id], (id) => { ... })`."
+    before: "`useEffect(fn, () => [deps])` runs after the screen is drawn, when a value of the list has changed."
+    wrong: "useEffect(() => { this.load(); }, () => [this.props.id]);"
+    right: "useOnChange(() => [this.props.id], () => { this.load(); });"
+
+  - id: owl_template_directives_20
+    title: "t-slot, t-portal and t-raw were removed from the templates in 20.0"
+    severity: critical
+    topics: [owl, migrations]
+    keywords: [t-slot, t-call-slot, t-portal, t-esc, t-raw, t-model, slot]
+    code: ["t-portal=", "t-slot=", "t-raw="]
+    summary: "A template with one of them stops with an error. A slot is filled in with t-call-slot, t-set-slot stays as it is. Portal is a component of @odoo/owl. t-model needs a signal, or t-model.proxy for a value inside proxy(). t-esc still works and writes a warning."
+    do: "Write `<t t-call-slot=\"default\"/>` for a slot, and `t-model.proxy=\"this.state.name\"` for an input that is bound to the state."
+    before: "Write `<t t-slot=\"default\"/>` for a slot, and `t-model=\"state.name\"` for an input that is bound to the state."
+    wrong: "<t t-slot=\"default\"/><input t-model=\"state.name\"/>"
+    right: "<t t-call-slot=\"default\"/><input t-model.proxy=\"this.state.name\"/>"
+
+  - id: web_public_widget_removed_20
+    title: "publicWidget was removed in 20.0: write an Interaction"
+    severity: critical
+    topics: [owl, assets, migrations]
+    keywords: [publicWidget, public_widget, Interaction, jquery]
+    code: [publicWidget, public_widget]
+    summary: "@web/legacy/js/public/public_widget no longer exists, so a website script that imports it is not loaded. jQuery is not on every page any more, it is a bundle of its own (web._assets_jquery)."
+    do: "Write website scripts as an `Interaction` from `@web/public/interaction` in `registry.category(\"public.interactions\")`, without jQuery."
+    wrong: "import publicWidget from \"@web/legacy/js/public/public_widget\";"
+    right: |-
+      import { Interaction } from "@web/public/interaction";
+      import { registry } from "@web/core/registry";
+      export class Share extends Interaction {
+          static selector = ".s_share";
+          dynamicContent = { a: { "t-on-click": this.onClick } };
+          onClick(ev) {}
+      }
+      registry.category("public.interactions").add("my_module.share", Share);
+
+  - id: views_icons_20
+    title: "Font Awesome icons are no longer loaded in 20.0"
+    severity: warning
+    topics: [views, owl, reports, migrations]
+    keywords: [icon, fa, "font awesome", oi]
+    code: ["icon=\"fa-", "class=\"fa "]
+    summary: "20.0 uses the names of Material Symbols. A button with icon='fa-money' and an <i class='fa fa-user'/> stay empty."
+    do: "Write `icon=\"payments\"` on a button and `<i class=\"oi\" data-icon=\"person\"/>` in a template, with a name of Material Symbols."
+    before: "Write `icon=\"fa-money\"` on a button and `<i class=\"fa fa-user\"/>` in a template. The Material Symbols names only work from Odoo 20.0."
+    wrong: "<button name=\"action_pay\" icon=\"fa-money\"/>"
+    right: "<button name=\"action_pay\" icon=\"payments\"/>"
+
+  - id: views_date_filter_20
+    title: "A date filter no longer takes start_month, end_month, start_year and end_year (20.0+)"
+    severity: critical
+    topics: [views, migrations]
+    keywords: [start_month, end_month, start_year, end_year]
+    code: ["start_month=", "end_month=", "start_year=", "end_year="]
+    view: {type: attribute_removal, old: "start_month, end_month, start_year, end_year on <filter date=...>", new: "a <filter> without them", xpath: "//filter[@start_month or @end_month or @start_year or @end_year]"}
+    summary: "Odoo 20.0 refuses a search view that has one of these four attributes."
+    do: "Write `<filter name=\"date\" date=\"create_date\"/>` without `start_month`, `end_month`, `start_year` or `end_year`."
+    wrong: "<filter name=\"date\" date=\"date_order\" start_year=\"-4\"/>"
+    right: "<filter name=\"date\" date=\"date_order\"/>"
+
+  - id: migrations_upgrade_code_20
+    title: "Odoo can rewrite much of a module for 20.0 itself"
+    severity: tip
+    topics: [migrations]
+    keywords: [upgrade_code]
+    summary: "The command upgrade_code of Odoo 20.0 changes the source files of a module: access files, constraints, icons, base64 in XML. The conversion to OWL 3 is a script of its own. Look at every change and test the module, the conversion is not complete."
+    do: "Let Odoo do the first pass on a copy of the module in git: `odoo-bin upgrade_code --from 19.0 --addons-path <folder>` and `odoo-bin upgrade_code --script owl3-migration --addons-path <folder>`. Then read the changes."
+
+field_renames:
+  - {model: [mrp.bom, mrp.bom.byproduct, mrp.bom.line, mrp.production, mrp.unbuild, mrp.workcenter.capacity, mrp.workorder, product.replenish, product.supplierinfo, purchase.order.line, purchase.report, purchase.requisition.line, stock.lot, stock.move.line, stock.quant, stock.storage.category.capacity], old: product_uom_id, new: uom_id, note: "sale.order.line and account.move.line keep `product_uom_id`"}
+  - {model: [stock.move, stock.warehouse.orderpoint, repair.order], old: product_uom, new: uom_id}
+  - {model: [stock.move, purchase.order.line, mrp.production], old: location_final_id, new: forecasted_location_id}
+  - {model: res.partner.bank, old: acc_number, new: account_number}
+  - {model: res.partner.bank, old: acc_type, new: account_type}
+  - {model: res.partner.bank, old: acc_holder_name, new: holder_name}
+  - {model: res.partner.bank, old: sanitized_acc_number, new: sanitized_account_number}
+  - {model: res.partner.bank, old: bank_id, new: bank_name, note: "Text. The BIC is in `bank_bic`, there is no model for banks any more"}
+  - {model: account.journal, old: bank_acc_number, new: bank_account_number}
+  - {model: account.journal, old: bank_id, new: bank_name, note: "Text"}
+  - {model: account.move, old: checked, new: review_state, note: "A selection instead of a yes or no"}
+  - {model: product.template, old: expense_policy, new: reinvoice_policy}
+  - {model: product.template, old: visible_expense_policy, new: visible_reinvoice_policy}
+  - {model: mail.message, old: starred, new: is_bookmarked}
+  - {model: mail.message, old: starred_partner_ids, new: bookmarked_partner_ids}
+  - {model: [hr.leave, hr.leave.allocation], old: holiday_status_id, new: work_entry_type_id, note: "The model hr.leave.type became hr.work.entry.type"}
+  - {model: [hr.employee, hr.version], old: contract_type_id, new: employee_type_id, note: "The model hr.contract.type became hr.employee.type"}
+  - {model: ir.attachment, old: datas, new: raw, note: "Bytes, not base64"}
+  - {model: res.currency, old: date, new: rate_date}
+
+field_removals:
+  - {model: res.partner, field: [company_registry, company_type, company_name], note: "Use `is_company` and `parent_id`. Registration numbers are in `additional_identifiers`"}
+  - {model: res.company, field: company_registry, note: "Registration numbers are in `additional_identifiers`"}
+  - {model: res.groups, field: [model_access, rule_groups], note: "Rights and rules are records of ir.access"}
+  - {model: uom.uom, field: rounding, note: "Round with `uom._compute_quantity()` or `uom.round()`"}
+  - {model: account.account, field: group_id, note: "Accounts have a parent account, `parent_id`"}
+  - {model: account.tax.group, field: [tax_payable_account_id, tax_receivable_account_id, advance_tax_payment_account_id], note: "The accounts are on the kinds of tax return in Odoo Enterprise, model account.return.type of account_reports"}
+  - {model: sale.order, field: require_payment, note: "An order asks for a payment when `prepayment_percent` is set"}
+  - {model: [stock.move, stock.move.line], field: scrap_id, note: "Scrap is a stock.move with `is_scrap`"}
+  - {model: project.task, field: email_cc}
+  - {model: website, field: [social_facebook, social_instagram, social_linkedin, social_twitter, social_youtube, social_tiktok, social_github, social_discord], note: "The addresses are on the company, res.company"}
+
+field_returns:
+  - {model: sale.order, field: analytic_account_id}
+
+model_renames:
+  - {old: ir.model.access, new: ir.access, note: "One row with the letters of crud in `operation`"}
+  - {old: ir.rule, new: ir.access, note: "A row with a `domain`. Without a group it limits everybody"}
+  - {old: stock.scrap, new: stock.move, note: "A move with `is_scrap`"}
+  - {old: hr.leave.type, new: hr.work.entry.type}
+  - {old: hr.contract.type, new: hr.employee.type}
+  - {old: hr.departure.wizard, new: hr.employee.departure}
+
+model_removals:
+  - {model: res.bank, note: "The name and the BIC of the bank are on res.partner.bank, `bank_name` and `bank_bic`"}
+  - {model: account.group, note: "Accounts have a parent account, `parent_id`"}
+  - {model: [stock.return.picking, stock.return.picking.line], note: "Use `action_return()` of stock.picking"}
+  - {model: stock.quantity.history}
+  - {model: [hr.work.entry, hr.work.entry.regeneration.wizard]}
+  - {model: crm.lead2opportunity.partner}
+  - {model: mail.thread.cc, note: "The Cc address of an incoming email is no longer kept on the record"}
+  - {model: utm.source.mixin}
+  - {model: product.template.attribute.exclusion, note: "Use `excluded_value_ids` on product.template.attribute.value"}
+  - {model: barcodes.barcode_events_mixin}
+  - {model: l10n_latam.identification.type}
+  - {model: mailing.list.merge}
+  - {model: hr.expense.post.wizard}
+
+module_merges:
+  - {old: base_vat, new: base, note: "Only the online check of European numbers is a module of its own, `l10n_eu_account_vies`"}
+  - {old: base_iban, new: account}
+  - {old: [hr_homeworking, hr_org_chart, hr_hourly_cost], new: hr}
+  - {old: hr_homeworking_calendar, new: hr_calendar}
+  - {old: [hr_holidays_homeworking, hr_work_entry_holidays], new: hr_holidays}
+  - {old: stock_picking_batch, new: stock}
+  - {old: delivery_stock_picking_batch, new: stock_delivery}
+  - {old: account_add_gln, new: account}
+  - {old: account_peppol_response, new: account_peppol}
+  - {old: l10n_cn_city, new: l10n_cn}
+  - {old: [l10n_dk_nemhandel, l10n_dk_nemhandel_response], new: l10n_dk}
+  - {old: l10n_ec_stock, new: l10n_ec}
+  - {old: l10n_fr_hr_work_entry_holidays, new: l10n_fr_hr_holidays}
+  - {old: l10n_lk_invoice, new: l10n_lk}
+  - {old: l10n_pl_bank_verification, new: l10n_pl}
+  - {old: l10n_ro_cpv_code, new: l10n_ro_edi}
+  - {old: l10n_ro_edi_stock_batch, new: l10n_ro_edi_stock}
+  - {old: l10n_hu_edi_receive, new: l10n_hu_edi}
+  - {old: l10n_sa_withholding_tax, new: l10n_sa}
+  - {old: [pos_restaurant_adyen, pos_self_order_adyen], new: pos_adyen}
+  - {old: [pos_restaurant_stripe, pos_self_order_stripe], new: pos_stripe}
+  - {old: pos_self_order_viva_com, new: pos_viva_com}
+  - {old: purchase_requisition_sale, new: purchase_alternative_sale}
+  - {old: website_sale_autocomplete, new: website_address_autocomplete}
+  - {old: website_sale_collect_wishlist, new: website_sale_collect}
+  - {old: [website_sale_comparison, website_sale_comparison_wishlist, website_sale_wishlist], new: website_sale}
+  - {old: website_sale_stock_wishlist, new: website_sale_stock}
+
+module_removals:
+  - module: [account_peppol_advanced_fields, iot_box_image, transifex]
+  - {module: [delivery_mondialrelay, website_sale_mondialrelay], note: "The Sendcloud modules of Odoo Enterprise have the pick-up points of Mondial Relay, `delivery_sendcloud` and `website_delivery_sendcloud`"}
+  - {module: iot_base, note: "Part of `iot` in Odoo Enterprise now"}
+  - {module: l10n_dk_oioubl, note: "Danish electronic invoices are in `l10n_dk`, in the newer format OIOUBL 2.1"}
+  - {module: l10n_latam_base, note: "The identification numbers of a contact are in `additional_identifiers`, in the module `account`"}
+  - {module: l10n_uy_pos, note: "Odoo Enterprise has `l10n_uy_edi_pos` in its place"}
+  - {module: mrp_subcontracting_repair, note: "It was empty at the end, depend on `mrp_subcontracting` and `repair`"}
+  - {module: [l10n_tr_nilvera, l10n_tr_nilvera_edispatch, l10n_tr_nilvera_einvoice], note: "Part of Odoo Enterprise now"}
+  - {module: l10n_tr_nilvera_base_vat, note: "It only joined two modules, `l10n_tr_nilvera` of Odoo Enterprise and the check of tax numbers, which is in `base` now"}
+  - {module: [l10n_tr_gib_invoice_scenarios, l10n_tr_nilvera_einvoice_extended], note: "Part of `l10n_tr_nilvera_einvoice` in Odoo Enterprise now"}

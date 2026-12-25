@@ -12,13 +12,12 @@ Exposes:
 - POST /v1/tool/{n}  -> run one of those tools with a JSON object of arguments
                         (bare, or wrapped as ``{"arguments": {...}}``) and return
                         ``{"ok": true, "result": "<markdown>"}``. Lets cloud-api's
-                        remote MCP server proxy the full odoo_* tool surface.
+                        remote MCP server proxy the odoo_* lookups.
 """
 
 from __future__ import annotations
 
 import logging
-import os
 import re
 import time
 from pathlib import Path
@@ -30,18 +29,18 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from sudoo.intelligence.deep_diff import DeepDiffEngine
-from sudoo.intelligence.sqlite_store import SQLiteSnapshotStore
+from sudoo.exceptions import KnowledgeError
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.knowledge.loader import KnowledgeLoader
 from sudoo.knowledge.playbooks import get_matching_gotchas, render_guide
-from sudoo.mcp.server import SUPPORTED_VERSIONS, TOOL_PROFILES
+from sudoo.mcp.server import TOOL_PROFILES
 from sudoo.mcp.v2_tools import _V4_REG, V2_SUPPORTED_VERSIONS, V4Registry, register_v2_tools
+from sudoo.utils.local_data import snapshot_folder
 
 logger = logging.getLogger(__name__)
 
 # Read-only v2 tools that only touch the SQLite snapshots and bundled playbooks.
-# odoo_read_source / odoo_search_source read the host filesystem and stay MCP-only.
+# odoo_read_source, odoo_search_source and odoo_check_module read the host filesystem and stay MCP-only.
 BRIDGE_TOOL_NAMES: tuple[str, ...] = (
     "odoo_search",
     "odoo_model",
@@ -52,7 +51,6 @@ BRIDGE_TOOL_NAMES: tuple[str, ...] = (
     "odoo_artifacts",
     "odoo_guide",
     "odoo_diff",
-    "odoo_check_module",
 )
 
 
@@ -83,23 +81,10 @@ class AnalyzeRequest(BaseModel):
         return len(named) > 0
 
 
-def _resolve_v4_cache_dir(cache_dir: Path | None = None) -> Path:
-    if cache_dir is not None:
-        return cache_dir.expanduser()
-    env_dir = os.environ.get("SUDOO_CACHE_DIR", "").strip()
-    if env_dir:
-        return Path(env_dir).expanduser()
-    xdg = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    v4_dir = xdg / "sudoo" / "snapshots_v4"
-    if v4_dir.is_dir():
-        return v4_dir
-    return xdg / "sudoo" / "snapshots"
-
-
 def _available_v4_versions(cache_dir: Path) -> list[str]:
     if not cache_dir.is_dir():
         return []
-    return sorted(p.stem for p in cache_dir.glob("*.sqlite") if p.stem in SUPPORTED_VERSIONS)
+    return sorted(p.stem for p in cache_dir.glob("*.sqlite") if p.stem in V2_SUPPORTED_VERSIONS)
 
 
 def _norm_lang(raw: str) -> str:
@@ -272,7 +257,7 @@ def _localize_dev_summary(
 def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
     """Build the FastAPI app bridging interpt Cloud Odoo Studio to sudoo-mcp v2."""
     app = FastAPI(title="sudoo-mcp HTTP bridge", version="2.0.0")
-    resolved_cache = _resolve_v4_cache_dir(cache_dir)
+    resolved_cache = cache_dir.expanduser() if cache_dir else snapshot_folder()
     kb = KnowledgeLoader()
     dbs: dict[str, V4SnapshotDB] = {}
 
@@ -364,7 +349,7 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
         return {"ok": True, "tool": tool_name, "result": text, "elapsed_ms": elapsed_ms}
 
     @app.post("/v1/analyze")
-    def analyze(body: AnalyzeRequest) -> dict[str, Any]:
+    def analyze(body: AnalyzeRequest) -> Any:
         t0 = time.perf_counter()
         module_name = body.primary_module
         has_modules = body.has_named_modules
@@ -378,7 +363,10 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
 
         if is_upgrade:
             t_kb = time.perf_counter()
-            changes = kb.load(from_ver, to_ver)
+            try:
+                changes = kb.load(from_ver, to_ver)
+            except KnowledgeError as exc:
+                return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
             kb_ms = max(1, int((time.perf_counter() - t_kb) * 1000))
 
             core_model_lbl = {
@@ -505,6 +493,16 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                     "it": f"Aggiorna il pattern XML `{old_v}` -> `{new_v}` per la compatibilità con Odoo {to_ver}.",
                 }.get(lang, f"Update XML view pattern ({old_v} -> {new_v}) for Odoo {to_ver}.")
 
+            if changes.gap_note:
+                missing = ", ".join(f"{old} -> {new}" for old, new in changes.missing_steps)
+                plan_items.append(
+                    {
+                        "severity": "warning",
+                        "title": f"No change list for {missing}",
+                        "detail": changes.gap_note,
+                        "locations": [],
+                    }
+                )
             for r in changes.field_renames:
                 plan_items.append(
                     {
@@ -539,7 +537,7 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                 note_v = getattr(vc, "note", "") or _view_detail(old_v, new_v)
                 plan_items.append(
                     {
-                        "severity": "warning",
+                        "severity": vc.severity,
                         "title": f"{view_chg_lbl} ({vc_type_lbl}): {old_v} -> {new_v}",
                         "detail": note_v if lang == "en" else _view_detail(old_v, new_v),
                         "locations": [f"{module_name}/views/"] if has_modules else [xml_views_lbl],
@@ -596,30 +594,6 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                             "output": f"SQLite v4 live diff on {probe_model}: {removed_n} fields removed, {added_n} fields added.",
                         }
                     )
-            else:
-                sqlite_from = resolved_cache / f"{from_ver}.sqlite"
-                sqlite_to = resolved_cache / f"{to_ver}.sqlite"
-                if sqlite_from.is_file() and sqlite_to.is_file():
-                    try:
-                        t_diff = time.perf_counter()
-                        v3_store = SQLiteSnapshotStore()
-                        old_v3 = v3_store.get_model(sqlite_from, probe_model)
-                        new_v3 = v3_store.get_model(sqlite_to, probe_model)
-                        diff_ms = max(1, int((time.perf_counter() - t_diff) * 1000))
-                        if old_v3 and new_v3:
-                            mdiff = DeepDiffEngine()._diff_single_model(old_v3, new_v3)
-                            removed_n = len(mdiff.field_diffs.removed) if mdiff else 0
-                            renamed_n = len(mdiff.field_diffs.renamed) if mdiff else 0
-                            tools_trace.append(
-                                {
-                                    "name": "diff_model",
-                                    "args": f'model="{probe_model}", from_version="{from_ver}", to_version="{to_ver}"',
-                                    "duration": f"{diff_ms}ms",
-                                    "output": f"SQLite indexed diff: {renamed_n} field renames, {removed_n} field removals.",
-                                }
-                            )
-                    except Exception:  # noqa: BLE001
-                        pass
 
             crit = sum(1 for i in plan_items if i["severity"] == "critical")
             warn = sum(1 for i in plan_items if i["severity"] == "warning")

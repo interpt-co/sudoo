@@ -114,28 +114,3 @@ def validate_version(version_str: str) -> OdooVersion:
             f"Minimum supported version is {MIN_SUPPORTED_VERSION[0]}.{MIN_SUPPORTED_VERSION[1]}"
         )
     return version
-
-
-def get_python_version(version_str: str) -> str:
-    """Get the Python version for an Odoo version string."""
-    version = parse_version(version_str)
-    return version.python_version
-
-
-def version_to_branch(version_str: str) -> str:
-    """Convert a version string to a git branch name."""
-    version = parse_version(version_str)
-    return version.branch
-
-
-def branch_to_version(branch: str) -> str:
-    """Convert a git branch name to a version string."""
-    if branch == "master":
-        return "master"
-
-    # Handle saas-X.Y format
-    if branch.startswith("saas-"):
-        return "saas~" + branch[5:]
-
-    # Handle X.0 format
-    return branch

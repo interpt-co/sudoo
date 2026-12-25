@@ -16,6 +16,7 @@ from typing import Any
 from lxml import etree
 
 from sudoo.intelligence.check_report import ModuleCheckReport
+from sudoo.intelligence.field_use_checks import LINKED, OUTER, OWN, FieldUses, is_expression
 from sudoo.intelligence.module_scope import Missing, ModuleScope
 from sudoo.intelligence.module_source import ModuleSource, qualify
 from sudoo.intelligence.view_inheritance import (
@@ -27,8 +28,10 @@ from sudoo.intelligence.view_inheritance import (
 )
 from sudoo.intelligence.view_records import read_view, view_id, view_nodes
 from sudoo.intelligence.view_syntax import check_syntax, translated_attribute
+from sudoo.knowledge.playbooks import changed_by
 
-# Marks a field that the view under test puts on the screen, with its line in the file.
+# Marks an element that the view under test puts on the screen, with its line in the file. With the name of an attribute
+# behind it, it marks an attribute that the view sets on an element of another view.
 _LINE = "sudoo-line"
 # A list, form, ... inside a field shows the records of that field, so its own fields are looked up there.
 _SUBVIEWS = frozenset({"form", "list", "tree", "kanban", "graph", "pivot", "calendar", "search", "activity", "gantt"})
@@ -63,6 +66,7 @@ class ViewChecker:
         self.scope = scope
         self.db = scope.db
         self.vnum = vnum
+        self._lists = changed_by("views_list_not_tree_18", vnum) is not None
         self.report = report
         self._own: dict[str, View] = {}  # views that do not come from Odoo itself, by external id
         self._without_schema: set[str] = set()
@@ -327,13 +331,13 @@ class ViewChecker:
             )
 
     def _anchor_hint(self, view: View, screen: CombinedView, change: str, fields: list[str]) -> str:
-        if self.vnum >= 18.0 and "/tree" in change:
+        if self._lists and "/tree" in change:
             return "Replace `/tree` with `/list` in your xpath."
         lists = [field.get("name") or "" for field in screen.root.iter("field") if len(field)]
         for model in [view["model"], *(self.scope.comodel(view["model"], name) for name in lists)]:
             for name in fields:
-                if hint := self.scope.renamed(model, name):
-                    return f"`{name}`: {hint}"
+                if gone := self.scope.renamed(model, name):
+                    return f"`{name}`: {gone.fix}"
         return ""
 
     def _modules_that_place(
@@ -400,7 +404,7 @@ class ViewChecker:
     # ------------------------------------------------------------------
 
     def _check_fields(self, rel: str, node: etree._Element, view: View, screen: CombinedView) -> None:
-        """Look up every field the view puts on the screen in the model that the field belongs to there."""
+        """Look up every field that the view shows or uses in the model that it belongs to there."""
         model = view["model"] or screen.applied[0]["model"]
         if model and self.scope.model(model) is None:
             missing = self.scope.missing_model(model)
@@ -414,14 +418,15 @@ class ViewChecker:
                 missing.fix,
             )
             return
-        todo = [(screen.root, model)]
+        uses = FieldUses(rel, self.scope, self.report)
+        todo = [(screen.root, model, "")]
         while todo:
-            element, model = todo.pop()
+            element, model, outer = todo.pop()
             name = element.get("name") or ""
             comodel = ""
             if element.tag in ("field", "groupby") and model and re.fullmatch(r"\w+", name):
                 comodel = self.scope.comodel(model, name)
-                if line := element.attrib.pop(_LINE, None):
+                if line := element.get(_LINE):
                     self.report.fields_verified += 1
                     if self.scope.first_missing_field(model, [name]):
                         missing = self.scope.missing_field(model, name)
@@ -434,13 +439,18 @@ class ViewChecker:
                             missing.fix
                             or f"Call `odoo_model('{model}', '{self.db.version}')` to verify exact field names.",
                         )
-            inner = comodel if element.tag == "groupby" else model
-            todo += [(c, comodel if element.tag == "field" and c.tag in _SUBVIEWS else inner) for c in element]
+            for attribute, text in element.items():
+                if is_expression(attribute) and (line := element.get(_LINE) or element.get(f"{_LINE}-{attribute}")):
+                    models = {OWN: model, LINKED: comodel, OUTER: outer}
+                    uses.check_attribute(view["xml_id"], element.tag, attribute, text, int(line), models)
+            for child in element:
+                is_inside = element.tag == "groupby" or (element.tag == "field" and child.tag in _SUBVIEWS)
+                todo.append((child, comodel, model) if is_inside else (child, model, outer))
 
     def _check_format(self, rel: str, node: etree._Element, view: View, screen: CombinedView) -> None:
         """Validate the finished screen with the format file that Odoo uses for this kind of view."""
         kind = screen.root.tag
-        if kind not in _RNG_TYPES or kind == ("tree" if self.vnum >= 18.0 else "list"):
+        if kind not in _RNG_TYPES or kind == ("tree" if self._lists else "list"):
             return
         errors = self._format_errors(screen.root)
         if errors is None:
@@ -458,18 +468,17 @@ class ViewChecker:
                 return  # not caused by this view
         if errors:
             hint = ""
-            if kind == "search" and self.vnum >= 19.0 and any("element group" in error for error in errors):
-                hint = (
-                    "In Odoo 19.0+, `<group>` inside `<search>` must have NO `expand` or `string` attributes: "
-                    "use a bare `<group>`!"
-                )
+            bare_group = changed_by("views_search_group_19", self.vnum)
+            if kind == "search" and bare_group and any("element group" in error for error in errors):
+                hint = bare_group.do
             text = f"Odoo's official format for `<{kind}>` refuses it: {'; '.join(errors)}"
             self._report("critical", "rng", rel, node, view, text, hint)
 
     def _format_errors(self, root: etree._Element) -> list[str] | None:
         """Like Odoo, take out the search panel and the views inside fields first: they are not part of the format."""
-        for field in root.iter("field"):
-            field.attrib.pop(_LINE, None)
+        for element in root.iter(etree.Element):
+            for name in [name for name in element.attrib if name.startswith(_LINE)]:
+                del element.attrib[name]
         inside = " | ".join(f".//field/{kind}" for kind in ("form", "tree", "list", "kanban", "graph", "calendar"))
         for part in root.xpath(f"{inside} | self::search/searchpanel"):
             part.getparent().remove(part)
@@ -513,12 +522,16 @@ def _is_page(view: View) -> bool:
 
 
 def _arch_with_lines(arch: etree._Element, anchors: list[etree._Element]) -> str:
-    """The content of a view, with a mark on every field it puts on the screen.
+    """The content of a view, with a mark on everything that it puts on the screen.
 
-    A field with a position, or right at the top of a change, only points at a field that is there.
+    An element with a position, or right at the top of a change, only points at an element that is there.
     """
     copied = copy.deepcopy(arch)
-    for field, original in zip(copied.iterdescendants("field"), arch.iterdescendants("field")):
-        if not original.get("position") and original not in anchors:
-            field.set(_LINE, str(original.sourceline))
+    for element, original in list(zip(copied.iterdescendants(etree.Element), arch.iterdescendants(etree.Element))):
+        name = original.get("name") or ""
+        if original.tag == "attribute" and is_expression(name):
+            mark = etree.SubElement(element.getparent(), "attribute", name=f"{_LINE}-{name}")
+            mark.text = str(original.sourceline)
+        elif not original.get("position") and original not in anchors:
+            element.set(_LINE, str(original.sourceline))
     return etree.tostring(copied, encoding="unicode", with_tail=False)

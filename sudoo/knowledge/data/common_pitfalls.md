@@ -34,7 +34,7 @@ cr.execute("""
 - `hidden-xs` -> `d-none d-sm-block`
 - `col-xs-*` -> `col-*`
 
-**Fix**: Use Bootstrap conversion helpers (SQL-based class replacement on view arch_db, or `util.edit_view` with `UpdateAttributes` operations).
+**Fix**: Change the classes in the XML files of your module. For Studio views, change the `class` attributes with `util.edit_view`. Never with SQL on `arch_db`, which is a JSON column since 16.0.
 
 ### `%refd` in Comments
 **Problem**: The `%refd` pattern in XML comments can cause upgrade script failures when views are being processed.
@@ -47,12 +47,12 @@ cr.execute("""
 **Symptom**: Upgrade hangs for hours on ALTER TABLE.
 **Fix**:
 1. Create new column with desired type
-2. Copy data in batches using `parallel_execute()`
+2. Copy data in batches using `util.explode_execute()`
 3. Drop old column, rename new column
 
 ### Large Data Migrations
 **Problem**: ORM-based data migration on large tables is extremely slow.
-**Fix**: Always use SQL for bulk operations. Use `parallel_execute()` for tables > 100K rows.
+**Fix**: Always use SQL for bulk operations. Use `util.explode_execute()` for tables > 100K rows.
 
 ## Module Issues
 
