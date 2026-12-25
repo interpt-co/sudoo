@@ -20,6 +20,8 @@ ruff format --check sudoo tests
 pytest --ignore=tests/test_rag
 ```
 
+`bash scripts/check.sh` runs the linter and the tests that belong to your changes. `bash scripts/install-hooks.sh` makes git run it before every push.
+
 ## Important Licensing Rule
 
 `sudoo` is MIT-licensed and public snapshots are indexed strictly from **LGPL-3 Odoo Community** source code (`--community-only`). Never commit Odoo Enterprise source code, Enterprise-derived snapshots, or proprietary modules to this repository.
