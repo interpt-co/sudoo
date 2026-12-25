@@ -18,6 +18,7 @@ from lxml import etree
 
 from sudoo.intelligence.symbol_search import search_symbols
 from sudoo.intelligence.view_inheritance import combine_views, find_nodes, format_arch
+from sudoo.utils.local_data import sudoo_command
 
 logger = logging.getLogger(__name__)
 
@@ -531,10 +532,10 @@ class V4SnapshotDB:
     @property
     def update_command(self) -> str:
         """The command that puts current data in the place of this file. A download never replaces Enterprise data."""
-        command = ["sudoo", "snapshot", "pull", self.version]
+        command = ["snapshot", "pull", self.version]
         if not self.is_community:
-            command = ["sudoo", "snapshot", "build-v4", self.version, "--source", str(Path(self.source_root).parent)]
-        return shlex.join([*command, "--output", str(self.path.parent)])
+            command = ["snapshot", "build-v4", self.version, "--source", str(Path(self.source_root).parent)]
+        return f"{sudoo_command()} {shlex.join([*command, '--output', str(self.path.parent)])}"
 
     @property
     def outdated_note(self) -> str:

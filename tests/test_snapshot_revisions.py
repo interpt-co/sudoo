@@ -138,9 +138,12 @@ def test_an_older_file_stays_in_use_when_the_new_download_fails(published, damag
     release.publish(release.current, new)
     packed = release.current / "19.0.sqlite.gz"
     packed.write_bytes(damage(packed.read_bytes()))
-    # Also without a checksum, which would have found it.
-    for verify in (True, False):
-        path = snapshot_downloader.download_v4_snapshot("19.0", old.parent, verify_checksum=verify)
+    damaged = f"{hashlib.sha256(packed.read_bytes()).hexdigest()}  {packed.name}\n"
+    # Also when the damage is older than the checksum, which then does not find it.
+    for sums in ((release.current / "SHA256SUMS.txt").read_text(), damaged):
+        (release.current / "SHA256SUMS.txt").write_text(sums)
+        snapshot_downloader._CHECKSUM_CACHE.clear()
+        path = snapshot_downloader.download_v4_snapshot("19.0", old.parent)
         assert _revision(path) == 1
     assert [file.name for file in old.parent.iterdir()] == ["19.0.sqlite"]
 

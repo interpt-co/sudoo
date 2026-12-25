@@ -13,6 +13,7 @@ import logging
 import os
 import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ from sudoo.knowledge.playbooks import format_inline_gotchas, get_matching_gotcha
 from sudoo.mcp.answer_parts import first_few, in_parts, listing
 from sudoo.mcp.odoo_source import read_source, search_source
 from sudoo.mcp.version_diff import compare_versions
+from sudoo.utils.local_data import snapshot_folder, source_folder, sudoo_command
 
 logger = logging.getLogger(__name__)
 
@@ -37,32 +39,12 @@ class V4Registry:
 
     def __init__(self, cache_dir: Path | None = None) -> None:
         self._lock = threading.Lock()
+        self._turns: dict[str, threading.Lock] = {}  # one per version: a download holds up only its own version
         self._dbs: dict[str, V4SnapshotDB] = {}
         self._cache_dir = cache_dir
 
-    def _resolve_cache_dir(self) -> Path:
-        if self._cache_dir is not None:
-            return self._cache_dir.expanduser()
-        env_dir = os.environ.get("SUDOO_CACHE_DIR", "").strip()
-        if env_dir:
-            return Path(env_dir).expanduser()
-        xdg = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-        v4_dir = xdg / "sudoo" / "snapshots_v4"
-        if v4_dir.is_dir() and any(v4_dir.glob("*.sqlite")):
-            return v4_dir
-        repo_v4 = Path(__file__).resolve().parent.parent.parent / ".cache" / "snapshots_v4"
-        if repo_v4.is_dir() and any(repo_v4.glob("*.sqlite")):
-            return repo_v4
-        return v4_dir
-
-    def _resolve_source_root(self) -> Path | None:
-        env_src = os.environ.get("ODOO_SOURCE_PATH", "").strip()
-        if env_src:
-            p = Path(env_src).expanduser()
-            if p.is_dir():
-                return p
-        default = Path.home() / "work" / "src" / "odoo"
-        return default if default.is_dir() else None
+    def _folder(self) -> Path:
+        return self._cache_dir.expanduser() if self._cache_dir else snapshot_folder()
 
     def normalize_version(self, version: str) -> str:
         v = (version or "").strip()
@@ -73,39 +55,46 @@ class V4Registry:
         return v
 
     def available_versions(self) -> list[str]:
-        cache_dir = self._resolve_cache_dir()
-        if not cache_dir.is_dir():
-            return []
-        found = sorted(p.stem for p in cache_dir.glob("*.sqlite") if p.stem in V2_SUPPORTED_VERSIONS)
-        return found
+        return sorted(p.stem for p in self._folder().glob("*.sqlite") if p.stem in V2_SUPPORTED_VERSIONS)
 
     def get_db(self, version: str) -> V4SnapshotDB:
         v = self.normalize_version(version)
         with self._lock:
-            if v in self._dbs:
-                return self._dbs[v]
-            cache_dir = self._resolve_cache_dir()
-            db_path = cache_dir / f"{v}.sqlite"
-            if not db_path.is_file():
-                alt = cache_dir.parent / "snapshots_v4" / f"{v}.sqlite"
-                if alt.is_file():
-                    db_path = alt
-                elif is_auto_download_enabled():
-                    db_path = download_v4_snapshot(v, cache_dir)
-                else:
-                    raise FileNotFoundError(
-                        f"SQLite v4 snapshot for Odoo {v} not found at {db_path}. "
-                        f"Pull it with `sudoo snapshot pull {v}` or build locally with `sudoo snapshot build-v4 {v}`."
-                    )
-            elif is_auto_download_enabled():
-                db_path = download_v4_snapshot(v, cache_dir)  # only downloads when there is newer data
-            db = V4SnapshotDB(db_path)
-            self._dbs[v] = db
-            return db
+            turn = self._turns.setdefault(v, threading.Lock())
+        with turn:
+            if v not in self._dbs:
+                self._dbs[v] = V4SnapshotDB(self._find_or_download(v))
+            return self._dbs[v]
+
+    def get_dbs(self, *versions: str) -> list[V4SnapshotDB]:
+        """The data of several versions. What is missing is downloaded at the same time, not one after the other."""
+        with ThreadPoolExecutor(max_workers=len(versions)) as pool:
+            return list(pool.map(self.get_db, versions))
+
+    def _find_or_download(self, version: str) -> Path:
+        folder = self._folder()
+        if is_auto_download_enabled():
+            return download_v4_snapshot(version, folder)  # downloads only what is missing or older
+        path = folder / f"{version}.sqlite"
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"There is no data for Odoo {version}: {path} does not exist, and downloads are switched off with "
+                f"SUDOO_AUTO_DOWNLOAD. `{sudoo_command()} snapshot pull {version}` downloads it, and "
+                f"`{sudoo_command()} snapshot build-v4 {version}` builds it from an Odoo source folder."
+            )
+        return path
+
+    def renew_old_data(self) -> None:
+        """Get newer data for the versions that are already here, before the first question about them."""
+        for version in self.available_versions():
+            try:
+                self.get_db(version)
+            except Exception as exc:  # the question about this version tells it to the person
+                logger.warning("The data of Odoo %s cannot be opened: %s", version, exc)
 
     def get_version_source_dir(self, version: str) -> Path:
         v = self.normalize_version(version)
-        src = self._resolve_source_root()
+        src = source_folder()
         if src is None:
             named = os.environ.get("ODOO_SOURCE_PATH", "").strip()
             reason = f"ODOO_SOURCE_PATH is {named}, which is not a folder" if named else "ODOO_SOURCE_PATH is not set"
@@ -802,8 +791,8 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             part: A long answer comes in parts and says so. Pass 2 for the next part, and so on.
         """
         try:
-            db_to = reg.get_db(to_version)
-            head, body = compare_versions(reg.get_db(from_version), db_to, target.strip(), kind, filter_text or "")
+            db_from, db_to = reg.get_dbs(from_version, to_version)
+            head, body = compare_versions(db_from, db_to, target.strip(), kind, filter_text or "")
         except Exception as exc:
             return f"Error: {exc}"
         gotchas = get_matching_gotchas(db_to.version, models=[target], query=target, limit=4)

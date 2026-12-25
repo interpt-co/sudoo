@@ -7,6 +7,15 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def no_personal_settings(monkeypatch, tmp_path_factory):
+    """The settings of the person who runs the tests must not change a result, nor be changed by a test."""
+    folder = tmp_path_factory.mktemp("settings")
+    monkeypatch.setattr("sudoo.config.SUDOO_CONFIG_DIR", folder)
+    monkeypatch.setattr("sudoo.config._LEGACY_CONFIG_DIR", folder)
+    monkeypatch.setattr("sudoo.config._config", None)
+
+
 @pytest.fixture
 def temp_dir():
     """Create a temporary directory for tests."""
