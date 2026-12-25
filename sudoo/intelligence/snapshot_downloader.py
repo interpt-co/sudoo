@@ -24,7 +24,7 @@ from pathlib import Path
 
 from sudoo.exceptions import SnapshotError
 from sudoo.intelligence.v4_store import V4_DATA_REVISION, V4_SCHEMA_VERSION
-from sudoo.utils.local_data import sudoo_command
+from sudoo.utils.local_data import data_command
 
 logger = logging.getLogger(__name__)
 
@@ -151,7 +151,7 @@ def download_v4_snapshot(
     logger.info("Downloading Odoo %s Community v4 snapshot from %s ...", v, url)
     _ARRIVED[v] = 0.0
     try:
-        _replace(target, v, url, _expected_checksum(resolved_base, asset_name), timeout)
+        _replace(target, v, url, _expected_checksum(resolved_base, v, cache_dir), timeout)
     except Exception as exc:  # noqa: BLE001
         if _is_snapshot(target) and not force:  # the older file still works, or another program was faster
             logger.warning("Could not get the newer Odoo %s data, using the data that is there: %s", v, exc)
@@ -165,15 +165,16 @@ def download_v4_snapshot(
     return target
 
 
-def _expected_checksum(base_url: str, asset_name: str) -> str:
+def _expected_checksum(base_url: str, version: str, cache_dir: Path) -> str:
     """Data without a checksum is refused, because nobody could tell whether it is the published data."""
+    asset_name = f"{version}.sqlite.gz"
     expected = _checksums(base_url).get(asset_name)
     if not expected:
         versions = ", ".join(name.removesuffix(".sqlite.gz") for name in sorted(_checksums(base_url))) or "none"
         raise SnapshotError(
             f"{base_url}/SHA256SUMS.txt does not list {asset_name}, so there is nothing to download that could be "
             f"checked. Published versions there: {versions}. With an Odoo source folder you can build the data: "
-            f"`{sudoo_command()} snapshot build-v4 {asset_name.removesuffix('.sqlite.gz')}`."
+            f"`{data_command('build-v4', version, cache_dir)}`."
         )
     return expected
 
@@ -230,8 +231,8 @@ def _what_to_do(version: str, url: str, cache_dir: Path, exc: Exception) -> str:
         advice = "Ask again, so that it is downloaded once more."
     return (
         f"The data of Odoo {version} is not on this computer yet and could not be downloaded, so there is no answer. "
-        f"Reason: {reason}. Address: {url}. Folder: {cache_dir}.\n{advice} `{sudoo_command()} snapshot pull "
-        f"{version}` in a terminal tries it again. SUDOO_SNAPSHOT_BASE_URL can name another address with the same "
-        f"files, and SUDOO_CACHE_DIR another folder. With an Odoo source folder, `{sudoo_command()} snapshot "
-        f"build-v4 {version}` builds the data without a download."
+        f"Reason: {reason}. Address: {url}. Folder: {cache_dir}.\n{advice} "
+        f"`{data_command('pull', version, cache_dir)}` in a terminal tries it again. SUDOO_SNAPSHOT_BASE_URL can name "
+        "another address with the same files, and SUDOO_CACHE_DIR another folder. With an Odoo source folder, "
+        f"`{data_command('build-v4', version, cache_dir)}` builds the data without a download."
     )

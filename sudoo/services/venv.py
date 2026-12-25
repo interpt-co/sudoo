@@ -6,7 +6,7 @@ from pathlib import Path
 
 from sudoo.config import get_config
 from sudoo.exceptions import PyenvNotFound, VenvError
-from sudoo.utils.terminal import console, info
+from sudoo.utils.terminal import info, warning
 from sudoo.utils.version import parse_version
 
 
@@ -128,7 +128,7 @@ def install_requirements(version: str, requirements_paths: list[Path] | None = N
         text=True,
     )
     if result.returncode != 0:
-        console.print(f"[yellow]Warning: Failed to install base packages: {result.stderr}[/yellow]")
+        warning(f"Failed to install base packages: {result.stderr}")
 
     # Install from requirements files
     if requirements_paths:
@@ -140,7 +140,7 @@ def install_requirements(version: str, requirements_paths: list[Path] | None = N
                     text=True,
                 )
                 if result.returncode != 0:
-                    console.print(f"[yellow]Warning: Failed to install {req_path}: {result.stderr}[/yellow]")
+                    warning(f"Failed to install {req_path}: {result.stderr}")
 
 
 def ensure_venv(version: str, use_pyenv: bool | None = None) -> Path:

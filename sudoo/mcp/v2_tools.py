@@ -27,7 +27,7 @@ from sudoo.knowledge.playbooks import format_inline_gotchas, get_matching_gotcha
 from sudoo.mcp.answer_parts import first_few, in_parts, listing
 from sudoo.mcp.odoo_source import read_source, search_source
 from sudoo.mcp.version_diff import compare_versions
-from sudoo.utils.local_data import snapshot_folder, source_folder, sudoo_command
+from sudoo.utils.local_data import data_command, snapshot_folder, source_folder
 
 logger = logging.getLogger(__name__)
 
@@ -79,8 +79,8 @@ class V4Registry:
         if not path.is_file():
             raise FileNotFoundError(
                 f"There is no data for Odoo {version}: {path} does not exist, and downloads are switched off with "
-                f"SUDOO_AUTO_DOWNLOAD. `{sudoo_command()} snapshot pull {version}` downloads it, and "
-                f"`{sudoo_command()} snapshot build-v4 {version}` builds it from an Odoo source folder."
+                f"SUDOO_AUTO_DOWNLOAD. `{data_command('pull', version, folder)}` in a terminal downloads it, and "
+                f"`{data_command('build-v4', version, folder)}` builds it from an Odoo source folder."
             )
         return path
 

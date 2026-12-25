@@ -13,8 +13,8 @@ structured onboarding response instead of failing.
 The remote server identifies branches by id (``br_...``). The tools here accept
 a branch id, a stage (``production``, ``staging``, ``dev``) or a git branch name
 (``main``) and resolve it through ``list_odoo_projects`` first. A plan can have
-several staging and dev branches. When a word fits more than one, nothing is done
-and the answer lists the choices.
+several staging and dev branches, and two projects can have one name. When a word
+fits more than one, nothing is done and the answer lists the choices.
 """
 
 from __future__ import annotations
@@ -29,6 +29,8 @@ from typing import Any
 
 import requests
 from mcp.server.fastmcp import FastMCP
+
+from sudoo.utils.local_data import PACKAGE
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +151,7 @@ def _setup_block() -> dict[str, Any]:
         },
         "claude_code_example": [
             "claude mcp remove sudoo",
-            "claude mcp add sudoo --scope user -e SUDOO_CLOUD_TOKEN=<token> -- uvx --from sudoo sudoo-mcp",
+            f"claude mcp add sudoo --scope user -e SUDOO_CLOUD_TOKEN=<token> -- uvx --from {PACKAGE} sudoo-mcp",
         ],
         "after_setup": (
             "The first command takes away the entry without a token, because Claude Code refuses a second one with the "
@@ -222,7 +224,8 @@ def _post_jsonrpc(url: str, token: str, payload: dict[str, Any], timeout: float 
     return {"status": resp.status_code, "body": body, "text": text}
 
 
-# The server calls its tools by other names than this program. Its advice on the next step has to fit the tools here.
+# The server calls its tools by other names than this program, and has some that are missing here. Its advice on the
+# next step has to be one that can be followed here.
 _LOCAL_NAMES = {
     "list_odoo_projects": "sudoo_cloud_projects",
     "list_odoo_branches": "sudoo_cloud_branches",
@@ -231,6 +234,13 @@ _LOCAL_NAMES = {
     "get_odoo_branch_logs": "sudoo_cloud_logs",
     "control_odoo_branch": "sudoo_cloud_control",
     "manage_odoo_backups": "sudoo_cloud_backups",
+    "get_odoo_project": "sudoo_cloud_branches",
+    "write_odoo_files": "a git push to this branch",
+    "delete_odoo_project": "deleting the project in the console",
+    # An answer about the plan has the address of the page for it in billing_url.
+    "Call get_odoo_checkout_url": "Send the person to billing_url",
+    "get_odoo_checkout_url": "the page at billing_url",
+    "get_odoo_portal_url": "the same page",
 }
 _REMOTE_NAME = re.compile(rf"\b({'|'.join(_LOCAL_NAMES)})\b")
 
@@ -309,12 +319,25 @@ def _list_projects() -> tuple[list[dict[str, Any]] | None, dict[str, Any] | None
     return [p for p in projects if isinstance(p, dict)], None
 
 
-def _find_project(projects: list[dict[str, Any]], project_id: str) -> dict[str, Any] | None:
+def _find_projects(projects: list[dict[str, Any]], project_id: str) -> list[dict[str, Any]]:
+    """Every project that the word can mean. An id means one, a name can mean several."""
     key = (project_id or "").strip()
-    for p in projects:
-        if key and key in (p.get("id"), p.get("slug"), p.get("name")):
-            return p
-    return None
+    by_id = [p for p in projects if key and p.get("id") == key]
+    names = [(p, {str(p.get("slug") or "").casefold(), str(p.get("name") or "").strip().casefold()}) for p in projects]
+    return by_id or [p for p, known_as in names if key and key.casefold() in known_as]
+
+
+def _about(project: dict[str, Any]) -> dict[str, Any]:
+    """Which project an answer is about, so that the person can see that it is the right one."""
+    return {"project_id": project.get("id"), "project": project.get("name")}
+
+
+def _project_choices(projects: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    live = [next(iter(_find_branches(p, "production")), {}) for p in projects]
+    return [
+        {"id": p.get("id"), "name": p.get("name"), "slug": p.get("slug"), "url": branch.get("url")}
+        for p, branch in zip(projects, live)
+    ]
 
 
 def _find_branches(project: dict[str, Any], branch: str) -> list[dict[str, Any]]:
@@ -337,21 +360,26 @@ def _choices(branches: list[Any]) -> list[dict[str, Any]]:
 
 
 def _resolve_project(project_id: str) -> tuple[dict[str, Any], str | None]:
-    """Return ``(project, error_json)``; error_json is set when there is no such project."""
+    """Return ``(project, error_json)``; error_json is set when it is not clear which project is meant."""
     projects, err = _list_projects()
     if err is not None or projects is None:
         return {}, _dumps(err)
-    project = _find_project(projects, project_id)
-    if project is not None:
-        return project, None
-    return {}, _dumps(
-        {
-            "ok": False,
-            "error": "project_not_found",
-            "project_id": project_id,
-            "available_projects": [{"id": p.get("id"), "name": p.get("name")} for p in projects],
+    found = _find_projects(projects, project_id)
+    if len(found) == 1:
+        return found[0], None
+    answer: dict[str, Any] = {"ok": False, "project_id": project_id}
+    if found:
+        answer |= {
+            "error": "ambiguous_project",
+            "message": (
+                f"Nothing was done. {len(found)} projects are called '{project_id}'. Ask the person which one they "
+                "mean, by the url of its live Odoo, and call again with its id."
+            ),
+            "choices": _project_choices(found),
         }
-    )
+    else:
+        answer |= {"error": "project_not_found", "available_projects": _project_choices(projects)}
+    return {}, _dumps(answer)
 
 
 def _resolve(project_id: str, branch: str) -> tuple[dict[str, Any], dict[str, Any], str | None]:
@@ -362,7 +390,7 @@ def _resolve(project_id: str, branch: str) -> tuple[dict[str, Any], dict[str, An
     found = _find_branches(project, branch)
     if len(found) == 1:
         return project, found[0], None
-    answer: dict[str, Any] = {"ok": False, "project_id": project.get("id"), "branch": branch}
+    answer: dict[str, Any] = {"ok": False, **_about(project), "branch": branch}
     if found:
         answer |= {
             "error": "ambiguous_branch",
@@ -383,7 +411,10 @@ def _resolve(project_id: str, branch: str) -> tuple[dict[str, Any], dict[str, An
 
 def _result(res: dict[str, Any], **extra: Any) -> str:
     if res.get("ok"):
-        return _dumps({"ok": True, **extra, "result": res.get("data")})
+        data = res.get("data")
+        # The server also answers when what it was asked for went wrong, for example a build that failed.
+        went_well = not (isinstance(data, dict) and data.get("ok") is False)
+        return _dumps({"ok": went_well, **extra, "result": data})
     return _dumps({**{k: v for k, v in res.items() if k != "ok"}, "ok": False, **extra})
 
 
@@ -437,9 +468,7 @@ def sudoo_cloud_branches(project_id: str) -> str:
     project, err = _resolve_project(project_id)
     if err is not None:
         return err
-    return _result(
-        _call_cloud_tool("list_odoo_branches", {"project_id": project.get("id")}), project_id=project.get("id")
-    )
+    return _result(_call_cloud_tool("list_odoo_branches", {"project_id": project.get("id")}), **_about(project))
 
 
 def sudoo_cloud_deploy(
@@ -466,7 +495,7 @@ def sudoo_cloud_deploy(
     project, br, err = _resolve(project_id, branch)
     if err is not None:
         return err
-    extra: dict[str, Any] = {"project_id": project.get("id"), "branch": _branch_name(br), "mode": how}
+    extra: dict[str, Any] = {**_about(project), "branch": _branch_name(br), "mode": how}
     if commit_sha:
         extra["note"] = (
             f"Builds run from the head of `{br.get('git_branch')}`; commit_sha {commit_sha} is only "
@@ -493,8 +522,10 @@ def sudoo_cloud_promote(project_id: str, source_branch: str = "staging") -> str:
     if err is not None:
         return err
     res = _call_cloud_tool("promote_odoo_branch", {"project_id": project.get("id"), "branch_id": src.get("id")})
+    if not res.get("ok"):
+        return _result(res, **_about(project), branch=_branch_name(src))
     live = next(iter(_find_branches(project, "production")), {})
-    return _result(res, project_id=project.get("id"), promoted=_branch_name(src), to=_branch_name(live))
+    return _result(res, **_about(project), promoted=_branch_name(src), to=_branch_name(live))
 
 
 def sudoo_cloud_logs(project_id: str, branch: str = "staging", lines: int = 120) -> str:
@@ -514,7 +545,7 @@ def sudoo_cloud_logs(project_id: str, branch: str = "staging", lines: int = 120)
     res = _call_cloud_tool(
         "get_odoo_branch_logs", {"project_id": project.get("id"), "branch_id": br.get("id"), "tail": tail}
     )
-    return _result(res, project_id=project.get("id"), branch=_branch_name(br), lines=tail)
+    return _result(res, **_about(project), branch=_branch_name(br), lines=tail)
 
 
 def sudoo_cloud_control(project_id: str, branch: str, action: str) -> str:
@@ -536,7 +567,7 @@ def sudoo_cloud_control(project_id: str, branch: str, action: str) -> str:
     res = _call_cloud_tool(
         "control_odoo_branch", {"project_id": project.get("id"), "branch_id": br.get("id"), "action": act}
     )
-    return _result(res, project_id=project.get("id"), branch=_branch_name(br), action=act)
+    return _result(res, **_about(project), branch=_branch_name(br), action=act)
 
 
 def sudoo_cloud_backups(
@@ -567,7 +598,7 @@ def sudoo_cloud_backups(
     if act == "restore":
         arguments["snapshot_id"] = snapshot_id
     res = _call_cloud_tool("manage_odoo_backups", arguments)
-    return _result(res, project_id=project.get("id"), branch=_branch_name(br), action=act)
+    return _result(res, **_about(project), branch=_branch_name(br), action=act)
 
 
 _CLOUD_TOOLS = (

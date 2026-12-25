@@ -9,7 +9,6 @@ from __future__ import annotations
 import difflib
 import json
 import logging
-import shlex
 import sqlite3
 import threading
 from pathlib import Path
@@ -19,7 +18,7 @@ from lxml import etree
 
 from sudoo.intelligence.symbol_search import search_symbols
 from sudoo.intelligence.view_inheritance import combine_views, find_nodes, format_arch
-from sudoo.utils.local_data import sudoo_command
+from sudoo.utils.local_data import data_command
 
 logger = logging.getLogger(__name__)
 
@@ -551,10 +550,10 @@ class V4SnapshotDB:
     @property
     def update_command(self) -> str:
         """The command that puts current data in the place of this file. A download never replaces Enterprise data."""
-        command = ["snapshot", "pull", self.version]
-        if not self.is_community:
-            command = ["snapshot", "build-v4", self.version, "--source", str(Path(self.source_root).parent)]
-        return f"{sudoo_command()} {shlex.join([*command, '--output', str(self.path.parent)])}"
+        if self.is_community:
+            return data_command("pull", self.version, self.path.parent)
+        source = str(Path(self.source_root).parent)
+        return data_command("build-v4", self.version, self.path.parent, "--source", source)
 
     @property
     def outdated_note(self) -> str:

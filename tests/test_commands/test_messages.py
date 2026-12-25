@@ -60,7 +60,7 @@ def test_the_install_hint_of_the_search_index_is_complete(monkeypatch):
     for command in (["status"], ["query", "x"], ["index", "19.0"], ["rebuild", "19.0"]):
         code, text = run("rag", *command)
         assert code == 1
-        assert 'pip install "sudoo[rag]"' in text
+        assert 'pip install "sudoo[rag] @ https://' in text
 
 
 def test_the_severity_of_a_change_is_shown():
@@ -80,10 +80,25 @@ def test_generated_code_is_shown_as_it_is(tmp_path):
     assert "keys = [red] values = data[bold]" in text
 
 
-def test_an_own_change_list_is_added(tmp_path, mock_config):
-    changes = tmp_path / "18.0_to_19.0.yaml"
-    changes.write_text("version: {from: '18.0', to: '19.0'}\nfield_renames: []\n")
-    code, text = run("kb", "update", "--file", str(changes))
-    assert code == 0
-    assert (mock_config.kb_path / changes.name).is_file()
-    assert run("kb", "update", "--git", "https://github.com/odoo/odoo")[0] == 2
+def test_an_upgrade_without_a_change_list_is_never_called_harmless(tmp_path, mock_config):
+    """An empty report would say that nothing has to change. A list of the person's own fills the gap."""
+    module = tmp_path / "my_module"
+    module.mkdir()
+    (module / "__manifest__.py").write_text("{'name': 'My', 'version': '30.0.1.0.0'}")
+    looked_up = [("analyze", str(module)), ("scripts", str(module)), ("breaking-changes", "--from", "30.0")]
+    for command in looked_up:
+        code, text = run("migrate", *command, "--to", "31.0")
+        assert code == ExitCode.KNOWLEDGE_ERROR
+        assert "no change list for 30.0 to 31.0" in text
+    assert not (module / "migrations").exists()
+
+    changes = tmp_path / "my changes.yaml"
+    for broken in ("version: {from: '30.0'", "field_renames: [{model: x}]", "- a", "", "version: {from: 1, to: 2}"):
+        changes.write_text(broken)
+        code, text = run("kb", "update", "--file", str(changes))
+        assert code == ExitCode.KNOWLEDGE_ERROR
+        assert "Traceback" not in text
+    changes.write_text("version: {from: '30.0', to: '31.0'}\nfield_removals: [{model: res.partner, field: title}]\n")
+    assert run("kb", "update", "--file", str(changes))[0] == 0
+    code, text = run("migrate", *looked_up[-1], "--to", "31.0")
+    assert (code, "res.partner.title" in text) == (0, True)

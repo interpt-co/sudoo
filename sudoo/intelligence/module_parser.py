@@ -161,7 +161,7 @@ def parse_manifest(module_path: Path) -> ManifestData:
     if not manifest_file.is_file():
         raise SudooError(f"No manifest found in {module_path}")
 
-    source = manifest_file.read_text()
+    source = manifest_file.read_text(errors="replace")
     try:
         tree = ast.parse(source)
     except SyntaxError as e:

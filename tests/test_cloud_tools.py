@@ -364,6 +364,31 @@ def test_promote_puts_the_named_branch_live_and_names_it(two_staging_branches, n
     }
 
 
+def test_two_projects_with_one_name_are_never_guessed(fake_cloud):
+    """The server lets two projects have the same name. Only the slug of the second gets a suffix."""
+    first = {**PROJECTS["projects"][0], "id": "odp_1", "name": "Shop", "slug": "shop"}
+    fake_cloud.projects = {"projects": [first, {**first, "id": "odp_2", "slug": "shop-2"}]}
+    for name in ("Shop", "shop"):
+        data = json.loads(ct.sudoo_cloud_promote(name))
+        assert (data["ok"], data["error"]) == (False, "ambiguous_project")
+        assert [c["id"] for c in data["choices"]] == ["odp_1", "odp_2"]
+    assert "promote_odoo_branch" not in fake_cloud.names()
+    for name in ("shop-2", "odp_2"):
+        assert json.loads(ct.sudoo_cloud_promote(name))["project_id"] == "odp_2"
+
+
+def test_a_refused_promotion_does_not_read_as_done(fake_cloud):
+    refusal = {"isError": True, "content": [{"type": "text", "text": "The tests failed."}]}
+    fake_cloud.extra["promote_odoo_branch"] = lambda rid, _args: {
+        "status": 200,
+        "body": {"jsonrpc": "2.0", "id": rid, "result": refusal},
+        "text": "",
+    }
+    data = json.loads(ct.sudoo_cloud_promote("odp_abc"))
+    assert data["ok"] is False and data["branch"]["id"] == "br_stag000001"
+    assert "promoted" not in data and "to" not in data
+
+
 def test_deploy_never_sends_commit_sha(fake_cloud):
     data = json.loads(ct.sudoo_cloud_deploy("odp_abc", "staging", commit_sha="abc123"))
     assert "commit_sha" not in fake_cloud.args_of("trigger_odoo_build")
