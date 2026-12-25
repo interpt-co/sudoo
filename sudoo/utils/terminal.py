@@ -5,7 +5,6 @@ A message is text, never markup: rich would take ``[rag]`` in it for a style and
 
 from rich.console import Console
 from rich.markup import escape
-from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.prompt import Confirm, Prompt
 from rich.table import Table
 
@@ -33,11 +32,6 @@ def info(message: str) -> None:
     console.print(f"[bold blue]Info:[/bold blue] {escape(message)}")
 
 
-def dim(message: str) -> None:
-    """Print a dimmed message."""
-    console.print(f"[dim]{escape(message)}[/dim]")
-
-
 def confirm(message: str, default: bool = False) -> bool:
     """Ask for confirmation."""
     return Confirm.ask(message, default=default)
@@ -51,27 +45,6 @@ def prompt(message: str, default: str | None = None) -> str:
 def create_table(title: str | None = None, show_header: bool = True) -> Table:
     """Create a styled table."""
     return Table(title=title, show_header=show_header, header_style="bold magenta")
-
-
-def create_spinner_progress() -> Progress:
-    """Create a progress bar with spinner for indeterminate tasks."""
-    return Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        console=console,
-    )
-
-
-def create_download_progress() -> Progress:
-    """Create a progress bar for downloads with size tracking."""
-    return Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        BarColumn(),
-        TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
-        TimeElapsedColumn(),
-        console=console,
-    )
 
 
 def unstable_warning(feature: str) -> None:

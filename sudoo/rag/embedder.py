@@ -8,7 +8,6 @@ except ImportError:
     SentenceTransformer = None
 
 MODEL_NAME = "nomic-ai/nomic-embed-text-v1.5"
-EMBEDDING_DIM = 768
 BATCH_SIZE = 64
 # nomic-embed-text requires task prefix for best results
 SEARCH_PREFIX = "search_query: "

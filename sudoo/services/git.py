@@ -67,45 +67,6 @@ def clone_or_pull(repo_url: str, dest_path: Path, branch: str | None = None) -> 
             raise GitError(f"Failed to clone {repo_url}: {e}") from e
 
 
-def setup_worktree(
-    main_repo_path: Path,
-    worktree_path: Path,
-    branch: str,
-) -> bool:
-    """
-    Set up a git worktree for a specific branch.
-
-    Returns True if the worktree was created or updated.
-    """
-    try:
-        main_repo = Repo(main_repo_path)
-    except InvalidGitRepositoryError as e:
-        raise GitError(f"{main_repo_path} is not a git repository") from e
-
-    if worktree_path.exists():
-        # Worktree exists, just update
-        try:
-            worktree_repo = Repo(worktree_path)
-            origin = worktree_repo.remotes.origin
-            origin.fetch()
-            origin.pull()
-            return True
-        except (InvalidGitRepositoryError, GitCommandError) as e:
-            raise GitError(f"Failed to update worktree at {worktree_path}: {e}") from e
-
-    # Create worktree
-    info(f"Creating worktree at {worktree_path} for branch {branch}")
-    try:
-        # Fetch the branch first
-        main_repo.remotes.origin.fetch(branch)
-
-        # Add worktree
-        main_repo.git.worktree("add", str(worktree_path), branch)
-        return True
-    except GitCommandError as e:
-        raise GitError(f"Failed to create worktree: {e}") from e
-
-
 def pull_odoo_repos(version: str, repos: list[str] | None = None) -> None:
     """
     Pull/clone Odoo repositories for a specific version.
@@ -172,17 +133,3 @@ def clone_customer_repo(
         clone_or_pull(repo_url, dest_path, branch)
 
     return dest_path
-
-
-def get_worktree_list(repo_path: Path) -> list[str]:
-    """Get list of worktrees for a repository."""
-    try:
-        repo = Repo(repo_path)
-        result = repo.git.worktree("list", "--porcelain")
-        worktrees = []
-        for line in result.split("\n"):
-            if line.startswith("worktree "):
-                worktrees.append(line.split(" ", 1)[1])
-        return worktrees
-    except (InvalidGitRepositoryError, GitCommandError):
-        return []

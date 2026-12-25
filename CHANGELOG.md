@@ -43,7 +43,7 @@
 
 ### Removed
 - The first generation of MCP tools, which needed data files in a format that is no longer published. `--include-rag` is gone: the profile `all` has the rag tools when `sudoo[rag]` is installed.
-- `sudoo snapshot build` and `build-all`, which wrote the old format, `sudoo kb update --git`, which never worked.
+- `sudoo snapshot build` and `build-all`, which wrote the old format, `sudoo kb update --git`, which never worked, and the `--cache` option of `sudoo rag index`, which read it.
 - The Docker workspace with its own AI agent: `sudoo workspace`, `sudoo migrate generate --summon` and the `sudoo-agent` command. It could not be built outside our own company, and it needed an Anthropic API key. Your own assistant does the work. If you ever tried `--summon`, delete the folder `.sudoo-workspace` in your project: it holds a copy of your Claude login and of the settings of your MCP servers, also when the start failed.
 - The tools that worked only inside that workspace (`install_module`, `update_module`, `restart_odoo`, `run_odoo_tests`, `validate_module`, `db_*`, `prompt_user`, `signal_*`). Your assistant can use `sudoo test`, `sudoo run` and `sudoo db` instead, and `odoo_check_module` checks a module. The profiles `v2_dev`, `workspace`, `dev`, `intelligence` and `upgrade` are gone with them, and a client that still asks for one gets `v2`.
 - `sudoo scaffold create`, `modify`, `add-model` and `add-report`, which needed an Anthropic API key. Your assistant writes the module itself, with the `odoo_*` tools to check it.
