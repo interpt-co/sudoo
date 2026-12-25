@@ -75,12 +75,7 @@ def build_mcp_config_dict(arm: ArmConfig, *, include_pythonpath: bool = True) ->
     if arm.mcp_profile is None:
         return {"mcpServers": {}}
 
-    cache_dir = arm.mcp_cache_dir
-    if not cache_dir:
-        if arm.name == "sudoo_v1":
-            cache_dir = str(SUDOO_REPO_ROOT / ".cache" / "snapshots")
-        else:
-            cache_dir = str(SUDOO_REPO_ROOT / ".cache" / "snapshots_v4")
+    cache_dir = arm.mcp_cache_dir or str(SUDOO_REPO_ROOT / ".cache" / "snapshots_v4")
 
     env = {
         "ODOO_SOURCE_PATH": str(ODOO_SOURCE_ROOT),

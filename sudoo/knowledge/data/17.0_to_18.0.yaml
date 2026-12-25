@@ -87,5 +87,5 @@ gotchas:
   - severity: info
     area: studio
     description: "Studio view customization points shifted in 18.0. Many xpaths targeting standard fields may break if the field moved or was restructured."
-    migration: "After upgrade, run analyze_studio to detect broken xpaths and fix them before promoting to production."
+    migration: "After the upgrade, open the Studio screens on a test copy and fix broken xpaths before promoting to production."
     since: "18.0"
