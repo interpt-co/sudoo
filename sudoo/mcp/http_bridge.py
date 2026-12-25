@@ -12,7 +12,7 @@ Exposes:
 - POST /v1/tool/{n}  -> run one of those tools with a JSON object of arguments
                         (bare, or wrapped as ``{"arguments": {...}}``) and return
                         ``{"ok": true, "result": "<markdown>"}``. Lets cloud-api's
-                        remote MCP server proxy the full odoo_* tool surface.
+                        remote MCP server proxy the odoo_* lookups.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ from sudoo.utils.local_data import snapshot_folder
 logger = logging.getLogger(__name__)
 
 # Read-only v2 tools that only touch the SQLite snapshots and bundled playbooks.
-# odoo_read_source / odoo_search_source read the host filesystem and stay MCP-only.
+# odoo_read_source, odoo_search_source and odoo_check_module read the host filesystem and stay MCP-only.
 BRIDGE_TOOL_NAMES: tuple[str, ...] = (
     "odoo_search",
     "odoo_model",
@@ -50,7 +50,6 @@ BRIDGE_TOOL_NAMES: tuple[str, ...] = (
     "odoo_artifacts",
     "odoo_guide",
     "odoo_diff",
-    "odoo_check_module",
 )
 
 
