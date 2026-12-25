@@ -24,7 +24,6 @@ import logging
 import re
 import sqlite3
 import time
-from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
 
@@ -98,33 +97,27 @@ def _parse_manifest_full(addon_dir: Path) -> dict[str, Any] | None:
     }
 
 
-def _topological_order(modules: dict[str, dict[str, Any]]) -> dict[str, int]:
-    """Compute Odoo module load ranks via topological sort with alphabetical tiebreak."""
-    in_deg: dict[str, int] = dict.fromkeys(modules, 0)
-    children: dict[str, list[str]] = defaultdict(list)
-    for m, info in modules.items():
-        for dep in info["depends"]:
-            if dep in modules and dep != m:
-                children[dep].append(m)
-                in_deg[m] += 1
+def _load_order(modules: dict[str, dict[str, Any]], version: str) -> dict[str, int]:
+    """The place of every module in the order in which Odoo loads them.
 
-    ready = sorted(m for m, d in in_deg.items() if d == 0)
-    q = deque(ready)
-    order: list[str] = []
-    while q:
-        cur = q.popleft()
-        order.append(cur)
-        for nxt in sorted(children.get(cur, [])):
-            in_deg[nxt] -= 1
-            if in_deg[nxt] == 0:
-                q.append(nxt)
+    Odoo sorts by the longest way down to `base`, then by name over all modules at the same distance.
+    From 19.0 a `test_` module follows directly after the last module it depends on.
+    """
+    tests_follow = version not in ("16.0", "17.0", "18.0")
+    keys: dict[str, tuple[int, str]] = {}
 
-    # Append any remaining cycle nodes deterministically
-    seen = set(order)
-    for m in sorted(modules):
-        if m not in seen:
-            order.append(m)
-    return {m: idx for idx, m in enumerate(order)}
+    def sort_key(name: str, path: tuple[str, ...] = ()) -> tuple[int, str]:
+        if name in keys:
+            return keys[name]
+        # Only `base` stands alone: a module that names no dependency still needs it. ``path`` stops a circle.
+        path = (*path, name)
+        depends = [dep for dep in modules[name]["depends"] if dep in modules] or ["base"]
+        last = max((sort_key(dep, path) for dep in depends if dep in modules and dep not in path), default=(-1, ""))
+        follows = tests_follow and name.startswith("test_")
+        keys[name] = (last[0], f"{last[1]} {name}") if follows else (last[0] + 1, name)
+        return keys[name]
+
+    return {name: rank for rank, name in enumerate(sorted(modules, key=sort_key))}
 
 
 # ---------------------------------------------------------------------------
@@ -879,7 +872,7 @@ def build_v4_snapshot(
             if mf is not None:
                 addon_entries[cand.name] = (edition, cand, mf)
 
-    load_ranks = _topological_order({m: info[2] for m, info in addon_entries.items()})
+    load_ranks = _load_order({m: info[2] for m, info in addon_entries.items()}, version)
     logger.info("Building v4 snapshot for Odoo %s: %d addons discovered", version, len(addon_entries))
 
     # Aggregated model registry
