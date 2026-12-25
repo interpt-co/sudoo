@@ -98,7 +98,7 @@ When a custom view's `inherit_id` target no longer exists:
 Studio views are customer-created. They represent direct business requirements:
 
 1. **Understand what the view does** — Before fixing, understand what the customer intended
-2. **Use edit_view for fixes** — Never raw SQL on ir_ui_view.arch_db. Use `util.edit_view`, which saves the change in every language
+2. **Use edit_view for fixes** - Never raw SQL on ir_ui_view.arch_db. Use `util.edit_view`, which saves the change in every language
 3. **Prefer surgical fixes** - Change only the xpath, field or attribute that is broken. Don't rewrite the entire view.
 4. **Rewrite if heavily broken** - If too many of its xpaths are broken, write down what the view shows, and build it again on the standard view of the new version. `util.reset_cowed_views()` does not help here: it resets the copies that websites made of a view, not Studio views.
 
