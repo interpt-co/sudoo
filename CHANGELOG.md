@@ -16,6 +16,7 @@
 - `odoo_check_module` knows what the module itself adds, what another custom module in the same folder adds, and which Odoo modules `depends` really installs. A place, field or model from a module that is not in `depends` is reported with the module to add: the one that needs the fewest other modules, for a field of a mixin the module that uses the mixin, or another custom module in the same folder.
 - `odoo_check_module` reports records, data files, relational fields and window actions of a model that is not installed, changes to a view that name another model than the view (Odoo never shows them), and changes that find their place by a translated text such as `string` (Odoo refuses them).
 - `odoo_check_module` accepts a field that a module points to another model, `_inherit` written as an expression, changes to the view that Odoo creates for a `website.page` record, a view of another model that the module opens by its id, `__init__.py` and helper files in `migrations/`, and data files in `static/`. A change to a view that is switched off, such as an option of the web shop, is tested as if it were on.
+- `odoo_check_module` looks at nothing outside of the module: a path with `..` in the manifest is a warning.
 - `odoo_check_module` reports data and access files that the manifest does not list, and models and wizards without access rights. An access file may stand before a groups file that it does not need.
 - Version rules: `_sql_constraints` is ignored since 19.0 (critical), `kanban-box` still works in 18.0 (warning) and is gone in 19.0, `groups_id` became `group_ids` on menus, views and actions too, and `odoo.osv` is no longer mentioned before 19.0, where its replacement does not exist. A `create()` without `@api.model_create_multi` is critical only where it fails.
 - Access rights, record rules and actions of models with an underscore in their name (such as `l10n_latam.document.type`) are found under the real name.
@@ -34,9 +35,7 @@
 - HTTP bridge: a refused tool call says which arguments are missing and which ones the tool takes.
 
 ### Added
-- HTTP bridge: `POST /v1/check` runs the module check on the files in the request.
-
-### Added
+- HTTP bridge: `POST /v1/check` runs the module check on the files in the request. Each check has a process of its own with a limit for time and memory. The answer names the modules that there was no time for.
 - "Not found" answers from a Community snapshot say that Enterprise and custom modules are not covered, also when a filter, a route, a view type or one side of a comparison finds nothing. Every answer names the edition it is about. In `odoo_check_module` everything that such a module could bring along is a warning that says so, never a critical finding.
 
 ### Changed

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import re
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -12,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from sudoo.intelligence.v4_indexer import build_v4_snapshot
 from sudoo.knowledge.playbooks import GOTCHA_RULES
-from sudoo.mcp import http_bridge, sent_modules, upgrade_texts
+from sudoo.mcp import check_process, http_bridge, upgrade_texts
 from sudoo.mcp.http_bridge import create_http_bridge_app
 from tests.test_v4_mcp import _make_mini_odoo_tree
 
@@ -114,6 +116,19 @@ def upgrade(bridge: TestClient, files: dict[str, str] | None = None, lang: str =
     return answer.json()
 
 
+def check(bridge: TestClient, files: dict[str, str], version: str = "19.0", **more) -> dict:
+    answer = bridge.post("/v1/check", json={"version": version, "files": files, **more})
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+@pytest.fixture
+def workplace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The folder in which the modules of a request are written down."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    return tmp_path
+
+
 def develop(bridge: TestClient, prompt: str) -> dict:
     body = {"task_kind": "feature", "from_version": "19.0", "to_version": "19.0", "prompt": prompt}
     return bridge.post("/v1/analyze", json=body).json()
@@ -137,7 +152,7 @@ def test_a_refused_call_says_what_is_missing_and_what_the_tool_takes(bridge: Tes
 # the module check
 
 
-def test_the_check_reads_the_files_it_is_sent(bridge: TestClient):
+def test_the_check_reads_the_files_it_is_sent(bridge: TestClient, workplace: Path):
     answer = bridge.post("/v1/check", json={"version": "19.0", "files": SHOP}).json()
     (shop,) = answer["modules"]
     assert (shop["name"], shop["folder"]) == ("shop", "addons/shop")
@@ -146,7 +161,7 @@ def test_the_check_reads_the_files_it_is_sent(bridge: TestClient):
 
     fine = bridge.post("/v1/check", json={"version": "18.0", "files": SHOP}).json()["modules"][0]
     assert fine["critical"] == 0, fine["findings"]
-    assert not list(Path(tempfile.gettempdir()).glob("sudoo-modules-*"))
+    assert not list(workplace.iterdir())
 
 
 def test_one_module_of_a_repository_can_be_asked_for(bridge: TestClient):
@@ -181,42 +196,135 @@ def test_the_check_takes_no_folder_of_this_machine(bridge: TestClient, tmp_path:
         assert refused.status_code == 422 and "not a path inside a repository" in refused.json()["error"], path
 
 
-def test_a_module_the_check_cannot_read_does_not_hide_the_others(bridge: TestClient, monkeypatch: pytest.MonkeyPatch):
-    real = sent_modules.check_custom_module
+def with_manifest(**manifest) -> dict[str, str]:
+    """The report module with some other values in its manifest."""
+    path = "my_report/__manifest__.py"
+    return {**REPORT, path: repr({**ast.literal_eval(REPORT[path]), **manifest})}
 
-    def check(module: Path, *args, **kwargs):
-        if module.name == "shop":
-            raise RecursionError
-        return real(module, *args, **kwargs)
 
-    monkeypatch.setattr(sent_modules, "check_custom_module", check)
-    report, shop = bridge.post("/v1/check", json={"version": "19.0", "files": {**SHOP, **REPORT}}).json()["modules"]
+def test_a_manifest_does_not_lead_the_check_out_of_the_module(bridge: TestClient, tmp_path: Path):
+    """The answer is the same for a file that this machine has and for one that it does not have."""
+    (tmp_path / "there.csv").write_text("id,name")
+    up = "../" * 20
+    for start in (up + str(tmp_path).lstrip("/"), str(tmp_path)):
+        said = set()
+        for name in ("there.csv", "nowhere.csv"):
+            files = with_manifest(
+                data=["report/label.xml", f"{start}/{name}"],
+                assets={"web.assets_backend": [f"my_report/{start}/{name}"]},
+            )
+            (module,) = check(bridge, files)["modules"]
+            assert module["critical"] == 0 and [f["severity"] for f in module["findings"]] == ["warning"] * 2
+            assert all("outside of the module" in f["message"] for f in module["findings"])
+            said.add(str(module["findings"]).replace(name, ""))
+        assert len(said) == 1
+
+
+def test_a_module_the_check_cannot_read_does_not_hide_the_others(bridge: TestClient):
+    # More levels than Python reads
+    files = {**SHOP, **REPORT, "addons/shop/models/line.py": f"x = {'a.' * 50_000}b\n"}
+    report, shop = check(bridge, files)["modules"]
     assert report["warnings"] == 0
     assert shop["warnings"] == 1 and "could not be checked" in shop["findings"][0]["message"]
 
 
-def test_too_much_at_once_is_refused(bridge: TestClient, monkeypatch: pytest.MonkeyPatch):
-    def check() -> tuple[int, str]:
-        answer = bridge.post("/v1/check", json={"version": "19.0", "files": REPORT})
-        return answer.status_code, answer.json().get("code", "")
+# To look for a file in a deep folder in every possible way takes longer than anybody waits.
+ENDLESS = {
+    "till/__manifest__.py": repr(
+        {
+            "name": "Till",
+            "version": "18.0.1.0.0",
+            "license": "LGPL-3",
+            "depends": ["sale"],
+            "assets": {"web.assets_backend": [f"till/{'**/' * 30}nothing.js"]},
+        }
+    ),
+    "till/__init__.py": "",
+    f"till/{'deep/' * 30}README.md": "About the till. " * 200,
+}
 
-    monkeypatch.setattr(sent_modules, "MAX_FILES", 2)
-    assert check() == (422, "refused_files")
+
+def test_a_check_that_takes_too_long_is_stopped_and_its_place_is_free(
+    bridge: TestClient, workplace: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(check_process, "STOP_AFTER_S", 6.0)
+    started = time.monotonic()
+    answers = [bridge.post("/v1/check", json={"version": "19.0", "files": ENDLESS}) for _ in range(2)]
+    assert [(a.status_code, a.json()["code"]) for a in answers] == [(413, "too_much")] * 2
+    assert time.monotonic() - started < 30
+    assert not list(workplace.iterdir())
+
+    # What was finished until then is not lost, and the plan says what it does not know.
+    both = check(bridge, {**ENDLESS, **REPORT})
+    assert [m["name"] for m in both["modules"]] == ["my_report"] and both["not_checked"] == ["till"]
+    plan = upgrade(bridge, {**ENDLESS, **REPORT})
+    assert plan["migration_plan"]["module"] == "my_report" and "no time to read: till" in plan["summary"]
+    nothing = upgrade(bridge, ENDLESS)["summary"]
+    assert "No module code was read" in nothing and "Ask again in a minute and name one" in nothing
+
     monkeypatch.undo()
-    monkeypatch.setattr(sent_modules, "MAX_CHARS", 20)
-    assert check() == (422, "refused_files")
-    monkeypatch.undo()
+    assert check(bridge, REPORT)["not_checked"] == []
+
+
+def test_too_much_at_once_is_refused(bridge: TestClient, monkeypatch: pytest.MonkeyPatch):
+    def refusal(files: dict[str, str]) -> tuple[int, str]:
+        answer = bridge.post("/v1/check", json={"version": "19.0", "files": files})
+        return answer.status_code, answer.json()["code"]
+
+    assert refusal({**REPORT, **{f"my_report/{n}.txt": "" for n in range(8_000)}}) == (422, "refused_files")
+    assert refusal({**REPORT, "my_report/a.py": "#" * 8_000_000}) == (422, "refused_files")
     monkeypatch.setattr(http_bridge, "MAX_BODY", 100)
-    assert check() == (413, "refused_files")
-    monkeypatch.undo()
+    assert refusal(REPORT) == (413, "refused_files")
+
+
+def test_only_a_request_with_files_waits_for_its_turn(bridge: TestClient, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(http_bridge, "WAIT_FOR_A_TURN_S", 0.01)
-    turns, bridge.app.state.turns = bridge.app.state.turns, asyncio.Semaphore(0)
+    body = {"task_kind": "upgrade", "from_version": "18.0", "to_version": "19.0", "version": "19.0"}
+    turns = bridge.app.state.turns
     try:
-        assert check() == (503, "busy")
-        assert bridge.get("/v1/tools").status_code == 200
+        for path, files in (("check", REPORT), ("analyze", REPORT), ("analyze", {"README.md": "x" * 200_000})):
+            bridge.app.state.turns = asyncio.Semaphore(0)  # somebody else has all of them
+            answer = bridge.post(f"/v1/{path}", json={**body, "files": files})
+            assert (answer.status_code, answer.json()["code"]) == (503, "busy")
+        assert develop(bridge, "Add a delivery deadline to purchase orders")["diffs"]
+        assert "No module code was read" in upgrade(bridge)["summary"]
     finally:
         bridge.app.state.turns = turns
-    assert check() == (200, "")
+
+
+def test_a_module_may_build_on_another_one_of_the_repository(bridge: TestClient):
+    compute = "    heat = fields.Char(compute='_heat')\n\n    @api.depends('oven')\n    def _heat(self):\n        self.heat = 'x'\n"
+    files = {**sale_module("bakery", "sale", "partner_id", "oven", "    oven = fields.Char()\n")}
+    files |= sale_module("toaster", "bakery", "oven", "heat", compute)
+    for version, more in (("18.0", {}), ("19.0", {"from_version": "18.0"})):
+        for module in check(bridge, files, version, **more)["modules"]:
+            assert module["critical"] == 0, module["findings"]
+
+
+def test_a_field_made_with_studio_is_nothing_critical(bridge: TestClient):
+    files = sale_module("bakery", "sale", "x_studio_oven", "oven", "    oven = fields.Char()\n")
+    (module,) = check(bridge, files)["modules"]
+    assert module["critical"] == 0
+    assert any("x_studio_oven" in f["message"] and "Studio" in f["message"] for f in module["findings"])
+
+
+def sale_module(name: str, depends: str, after: str, field: str, body: str) -> dict[str, str]:
+    """A module that adds a field to a sales order and shows it after another one."""
+    manifest = {"name": name, "version": "1.0", "license": "LGPL-3", "depends": [depends], "data": ["views/order.xml"]}
+    code = (
+        f"from odoo import api, fields, models\n\n\nclass Order(models.Model):\n    _inherit = 'sale.order'\n\n{body}"
+    )
+    return {
+        f"addons/{name}/__manifest__.py": repr(manifest),
+        f"addons/{name}/__init__.py": "from . import models\n",
+        f"addons/{name}/models/__init__.py": "from . import order\n",
+        f"addons/{name}/models/order.py": code,
+        f"addons/{name}/views/order.xml": f"""<odoo><record id="order_form" model="ir.ui.view">
+  <field name="name">order</field><field name="model">sale.order</field>
+  <field name="inherit_id" ref="sale.view_order_form"/>
+  <field name="arch" type="xml"><field name="{after}" position="after"><field name="{field}"/></field></field>
+</record></odoo>""",
+    }
 
 
 def test_a_version_without_data_is_named(bridge: TestClient):

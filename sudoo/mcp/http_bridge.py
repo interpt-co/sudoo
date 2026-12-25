@@ -24,10 +24,13 @@ import logging
 import os
 import re
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from fastapi import Body, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, Field, ValidationError
@@ -36,10 +39,11 @@ from starlette.concurrency import run_in_threadpool
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.knowledge.loader import KnowledgeLoader
 from sudoo.knowledge.playbooks import render_guide
+from sudoo.mcp.check_process import TooMuch, check_apart
 from sudoo.mcp.request_facts import detect_field, detect_model, place_for_field, screen_to_extend
-from sudoo.mcp.sent_modules import RefusedFiles, check_sent_modules
+from sudoo.mcp.sent_modules import Checked, RefusedFiles
 from sudoo.mcp.server import SUPPORTED_VERSIONS, TOOL_PROFILES
-from sudoo.mcp.upgrade_plan import build_plan, upgrade_findings
+from sudoo.mcp.upgrade_plan import build_plan
 from sudoo.mcp.v2_tools import _V4_REG, V2_SUPPORTED_VERSIONS, V4Registry, register_v2_tools
 
 logger = logging.getLogger(__name__)
@@ -60,12 +64,23 @@ BRIDGE_TOOL_NAMES: tuple[str, ...] = (
 )
 
 
-# The requests that carry the files of a repository. Each takes memory and keeps one processor busy, so only a few
-# are read at once and the lookups of everybody else stay quick.
-_WITH_FILES = ("/v1/analyze", "/v1/check")
+# A request with the files of a repository takes memory and keeps a processor busy, so only a few are read at once.
+# Everything else is small and never waits. Waiting and checking together end before a caller gives up: an
+# assistant waits about a minute for a tool.
 MAX_BODY = 12_000_000
+SMALL_BODY = 100_000
 FILES_AT_ONCE = 2
-WAIT_FOR_A_TURN_S = 20.0
+WAIT_FOR_A_TURN_S = 8.0
+
+_Body = TypeVar("_Body", bound=BaseModel)
+
+
+class _Refused(Exception):
+    """An answer other than the one that was asked for: the status, a word for programs and a sentence."""
+
+    def __init__(self, status: int, code: str, error: str) -> None:
+        super().__init__(error)
+        self.status, self.content = status, {"ok": False, "error": error, "code": code}
 
 
 class AnalyzeRequest(BaseModel):
@@ -77,6 +92,7 @@ class AnalyzeRequest(BaseModel):
     modules: list[str] = Field(default_factory=list)
     # The files of the repository by path. An upgrade plan is only about what stands in them.
     files: dict[str, str] = Field(default_factory=dict)
+    code_left_out: bool = False  # there are modules, but the caller could not send them
     provider: str = Field(default="anthropic")
     model: str = Field(default="claude-haiku-4-5")
     lang: str = Field(default="en")
@@ -229,23 +245,37 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
 
     app.state.turns = asyncio.Semaphore(FILES_AT_ONCE)
 
-    @app.middleware("http")
-    async def take_turns(request: Request, call_next: Any) -> Any:
-        """Let a request with files wait for its turn before its body is read."""
-        if request.url.path not in _WITH_FILES:
-            return await call_next(request)
-        if int(request.headers.get("content-length") or MAX_BODY + 1) > MAX_BODY:
-            error = {"ok": False, "error": "The files are too large to be checked at once.", "code": "refused_files"}
-            return JSONResponse(status_code=413, content=error)
+    @app.exception_handler(_Refused)
+    async def refused(_request: Request, exc: _Refused) -> JSONResponse:
+        return JSONResponse(status_code=exc.status, content=exc.content)
+
+    @asynccontextmanager
+    async def turn() -> AsyncIterator[None]:
         try:
             await asyncio.wait_for(app.state.turns.acquire(), WAIT_FOR_A_TURN_S)
         except asyncio.TimeoutError:
-            error = {"ok": False, "error": "Other checks are running right now.", "code": "busy"}
-            return JSONResponse(status_code=503, content=error)
+            raise _Refused(503, "busy", "Other checks are running right now.") from None
         try:
-            return await call_next(request)
+            yield
         finally:
             app.state.turns.release()
+
+    def length_of(request: Request) -> int:
+        length = int(request.headers.get("content-length") or MAX_BODY + 1)
+        if length > MAX_BODY:
+            raise _Refused(413, "refused_files", "The files are too large to be checked at once.")
+        return length
+
+    async def read(request: Request, kind: type[_Body]) -> _Body:
+        try:
+            return kind.model_validate_json(await request.body())
+        except ValidationError as exc:
+            raise RequestValidationError(exc.errors(include_context=False)) from None
+
+    def snapshot(version: str | None) -> Path | None:
+        """The data of a version for the process that checks modules."""
+        db = _get_v4(version) if version else None
+        return db.path if db else None
 
     @app.get("/healthz")
     def healthz() -> dict[str, Any]:
@@ -312,21 +342,27 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
         return {"ok": True, "tool": tool_name, "result": text, "elapsed_ms": elapsed_ms}
 
     @app.post("/v1/check", response_model=None)
-    def check(body: CheckRequest) -> Any:
+    async def check(request: Request) -> dict[str, Any]:
         """Check the modules in the files of the request against one Odoo version."""
-        db = _get_v4(body.version)
+        length_of(request)
+        async with turn():
+            return await run_in_threadpool(_check, await read(request, CheckRequest))
+
+    def _check(body: CheckRequest) -> dict[str, Any]:
+        db = snapshot(body.version)
         if db is None:
             versions = ", ".join(_available_v4_versions(resolved_cache)) or "none"
             error = f"There is no data for Odoo {body.version} here. Versions: {versions}."
-            return JSONResponse(status_code=404, content={"ok": False, "error": error, "code": "unknown_version"})
+            raise _Refused(404, "unknown_version", error)
+        step = (body.from_version, body.version) if body.from_version not in (None, body.version) else None
         try:
-            if body.from_version and body.from_version != body.version:
-                changes = kb.load(body.from_version, body.version)
-                checked = upgrade_findings(changes, body.files, _get_v4(body.from_version), db, only=body.modules)
-            else:
-                checked = check_sent_modules(body.files, db, only=body.modules)
+            checked = check_apart(
+                body.files, db, versions=step, db_from=snapshot(step[0]) if step else None, only=body.modules
+            )
         except RefusedFiles as exc:
-            return JSONResponse(status_code=422, content={"ok": False, "error": str(exc), "code": "refused_files"})
+            raise _Refused(422, "refused_files", str(exc)) from None
+        except TooMuch:
+            raise _Refused(413, "too_much", "One check has not enough time for this much code.") from None
         return {
             "ok": True,
             "version": body.version,
@@ -341,19 +377,32 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                         for f in module.findings
                     ],
                 }
-                for module in checked
+                for module in sorted(checked.modules, key=lambda module: module.name)
             ],
+            "not_checked": sorted(checked.not_checked),
         }
 
-    def _upgrade(body: AnalyzeRequest, t0: float) -> dict[str, Any]:
-        changes = kb.load(body.from_version, body.to_version)
-        lang = _norm_lang(body.lang)
-        db_from, db_to = _get_v4(body.from_version), _get_v4(body.to_version)
+    def _read_modules(body: AnalyzeRequest, lang: str) -> Checked | None:
+        """What the step breaks in the files of the request, or None when they could not be read."""
         try:
-            built = build_plan(changes, body.files, db_from, db_to, lang)
-        except RefusedFiles as exc:
-            logger.warning("Upgrade plan without the module's files: %s", exc)
-            built = build_plan(changes, {}, db_from, db_to, lang)
+            return check_apart(
+                body.files,
+                snapshot(body.to_version),
+                versions=(body.from_version, body.to_version),
+                db_from=snapshot(body.from_version),
+                first=body.prompt,
+                lang=lang,
+            )
+        except (RefusedFiles, TooMuch) as exc:
+            logger.warning("Upgrade plan without the files of the request: %r", exc)
+            return None
+
+    def _upgrade(body: AnalyzeRequest, t0: float) -> dict[str, Any]:
+        lang = _norm_lang(body.lang)
+        changes = kb.load(body.from_version, body.to_version)
+        checked = _read_modules(body, lang) if body.files else None
+        left_out = body.code_left_out or (bool(body.files) and checked is None)
+        built = build_plan(changes, lang, checked, left_out=left_out)
         counts = built["plan"]["counts"]
         return {
             "ok": True,
@@ -370,8 +419,18 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
             "diffs": [],
         }
 
-    @app.post("/v1/analyze")
-    def analyze(body: AnalyzeRequest) -> dict[str, Any]:
+    @app.post("/v1/analyze", response_model=None)
+    async def analyze(request: Request) -> dict[str, Any]:
+        if length_of(request) > SMALL_BODY:
+            async with turn():
+                return await run_in_threadpool(_analyze, await read(request, AnalyzeRequest))
+        body = await read(request, AnalyzeRequest)
+        if not body.files:
+            return await run_in_threadpool(_analyze, body)
+        async with turn():
+            return await run_in_threadpool(_analyze, body)
+
+    def _analyze(body: AnalyzeRequest) -> dict[str, Any]:
         t0 = time.perf_counter()
         if body.task_kind == "upgrade":
             return _upgrade(body, t0)

@@ -16,7 +16,7 @@ from typing import Any
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.knowledge.loader import VersionChanges, ViewChange
 from sudoo.knowledge.playbooks import _ver_num, get_matching_gotchas
-from sudoo.mcp.sent_modules import Finding, ModuleFindings, check_sent_modules, module_folders
+from sudoo.mcp.sent_modules import Checked, Finding, ModuleFindings, SentModules
 from sudoo.mcp.upgrade_texts import text
 
 MAX_LOCATIONS = 20
@@ -166,8 +166,8 @@ def _find(files: Mapping[str, str], codes: set[str]) -> dict[str, list[tuple[str
 class _Fields:
     """Tells whether a field name in a file can only be the one that changed."""
 
-    def __init__(self, files: Mapping[str, str], db: V4SnapshotDB | None) -> None:
-        self.files, self.db = files, db
+    def __init__(self, db: V4SnapshotDB | None) -> None:
+        self.db = db
         self._fields: dict[str, frozenset[str]] = {}
 
     def _of(self, model: str) -> frozenset[str]:
@@ -176,63 +176,60 @@ class _Fields:
             self._fields[model] = frozenset(info["fields"]) if info else frozenset()
         return self._fields[model]
 
-    def certain(self, change: KnownChange, path: str) -> bool:
+    def certain(self, change: KnownChange, content: str) -> bool:
         """The file names the model that lost the field, and no other model that still has one of that name."""
-        named = set(_MODEL_NAME.findall(self.files[path]))
+        named = set(_MODEL_NAME.findall(content))
         others = named - set(change.field_of)
         return named != others and not any(change.code[0] in self._of(model) for model in others)
 
 
-def upgrade_findings(
-    changes: VersionChanges,
-    files: Mapping[str, str],
-    db_from: V4SnapshotDB | None,
-    db_to: V4SnapshotDB | None,
-    lang: str = "en",
-    only: list[str] | None = None,
-) -> list[ModuleFindings]:
-    """What the step to a newer version breaks in each module.
+class UpgradeCheck:
+    """Finds what the step to a newer version breaks in the modules of a repository.
 
     That is what the module check finds for the new version and not for the old one, and the known changes whose old
-    form stands in the code on a line the check says nothing about. Raises RefusedFiles.
+    form stands in the code on a line the check says nothing about.
     """
-    modules = _newly_refused(files, db_from, db_to, changes.from_version, only)
-    known = known_changes(changes, lang)
-    fields = _Fields(files, db_to)
-    for module in modules:
+
+    def __init__(
+        self,
+        changes: VersionChanges,
+        sent: SentModules,
+        db_from: V4SnapshotDB | None,
+        db_to: V4SnapshotDB | None,
+        lang: str = "en",
+    ) -> None:
+        self.sent, self.db_from, self.db_to, self.lang = sent, db_from, db_to, lang
+        self.known = known_changes(changes, lang)
+        self.fields = _Fields(db_to)
+
+    def check(self, name: str) -> ModuleFindings:
+        module = self._newly_refused(name)
+        files = self.sent.files[name]
         told = {(f.path, f.line) for f in module.findings}
-        own_files = {path: content for path, content in files.items() if path.startswith(f"{module.folder}/")}
-        found = _find(own_files, {code for change in known for code in change.code})
-        for change in known:
+        found = _find(files, {code for change in self.known for code in change.code})
+        for change in self.known:
             hits = dict.fromkeys(hit for code in change.code for hit in found.get(code, []) if hit not in told)
             for path, line in hits:
                 severity, detail = change.severity, change.detail
-                if change.field_of and not fields.certain(change, path):
-                    severity, detail = "warning", f"{detail} {text(lang, 'unsure', old=change.code[0])}"
+                if change.field_of and not self.fields.certain(change, files[path]):
+                    severity, detail = "warning", f"{detail} {text(self.lang, 'unsure', old=change.code[0])}"
                 module.findings.append(Finding(severity, "upgrade", path, line, change.title, detail))
         module.findings.sort(key=lambda f: _ORDER.get(f.severity, 2))
-    return modules
+        return module
 
+    def _newly_refused(self, name: str) -> ModuleFindings:
+        if self.db_to is None:
+            return self.sent.findings(name)
 
-def _newly_refused(
-    files: Mapping[str, str],
-    db_from: V4SnapshotDB | None,
-    db_to: V4SnapshotDB | None,
-    from_version: str,
-    only: list[str] | None,
-) -> list[ModuleFindings]:
-    if db_to is None:
-        return [ModuleFindings(name, folder) for name, folder in module_folders(files).items()]
+        def key(f: Finding) -> tuple[str, int, str, str]:
+            return f.path, f.line, f.category, re.sub(r"\d\d\.0\+?", "", f.message)
 
-    def key(f: Finding) -> tuple[str, int, str, str]:
-        return f.path, f.line, f.category, re.sub(r"\d\d\.0\+?", "", f.message)
-
-    modules = check_sent_modules(files, db_to, from_version=from_version, only=only)
-    old = check_sent_modules(files, db_from, only=only) if db_from else []
-    before = {key(f) for module in old for f in module.findings}
-    for module in modules:
-        module.findings = [f for f in module.findings if f.severity != "info" and key(f) not in before]
-    return modules
+        module = self.sent.check(name, self.db_to)
+        if any(f.severity != "info" for f in module.findings) and self.db_from:
+            before = {key(f) for f in self.sent.check(name, self.db_from).findings}
+            module.findings = [f for f in module.findings if key(f) not in before]
+        module.findings = [f for f in module.findings if f.severity != "info"]
+        return module
 
 
 def _as_items(modules: list[ModuleFindings]) -> list[dict[str, Any]]:
@@ -252,29 +249,30 @@ def _as_items(modules: list[ModuleFindings]) -> list[dict[str, Any]]:
 
 
 def build_plan(
-    changes: VersionChanges,
-    files: Mapping[str, str],
-    db_from: V4SnapshotDB | None,
-    db_to: V4SnapshotDB | None,
-    lang: str,
+    changes: VersionChanges, lang: str, checked: Checked | None = None, *, left_out: bool = False
 ) -> dict[str, Any]:
-    """The plan and its summary. Raises RefusedFiles when the files cannot be checked."""
+    """The plan and its summary: about the modules that were read, or about Odoo itself when none was.
+
+    ``left_out`` says that there are modules, but they could not be read."""
     from_version, to = changes.from_version, changes.to_version
-    folders = module_folders(files)
-    names = ", ".join(sorted(folders))
-    read = sum(1 for path in files if any(path.startswith(f"{folder}/") for folder in folders.values()))
-    if folders:
-        items = _as_items(upgrade_findings(changes, files, db_from, db_to, lang))
+    names = ", ".join(sorted(module.name for module in checked.modules)) if checked else ""
+    if checked and names:
+        items = _as_items(checked.modules)
     else:
         items = [
             {"severity": c.severity, "title": c.title, "detail": c.detail, "locations": list(c.where)}
             for c in known_changes(changes, lang)
         ]
     counts = {severity: sum(1 for i in items if i["severity"] == severity) for severity in _ORDER}
-    sentence = "not_read" if not folders else "read" if items else "nothing_found"
+    sentence = "not_read" if not names else "read" if items else "nothing_found"
+    read = sum(module.files for module in checked.modules) if checked else 0
     summary = text(lang, sentence, modules=names, files=read, old=from_version, to=to, **counts)
     if len(items) > MAX_ITEMS:
         summary += " " + text(lang, "first_ones", shown=MAX_ITEMS)
+    if left_out:
+        summary += " " + text(lang, "left_out")
+    if checked and names and checked.not_checked:
+        summary += " " + text(lang, "no_time", modules=", ".join(checked.not_checked))
     return {
         "summary": summary,
         "plan": {
