@@ -249,7 +249,13 @@ _LOCAL_NAMES = {
 _CHANGED_ON_BOTH_SIDES = (
     "Both versions are kept, and nothing was sent to the repository. Ask the person to open the project's Git page in "
     "the console and to push the branches from there. The version in Sudoo is then the newest one in the repository, and "
-    "the other one is in its history. Pull, bring back the changes that are missing now, and push."
+    "the other one is in its history. Pull, and bring back the changes that are missing now, "
+)
+_THEN_PUSH = "in a commit on this branch. Push it, and look with sudoo_cloud_branches how it went."
+# A push to the live branch would change the Odoo that people work in, without anybody having tried it.
+_THEN_TRY_IT_FIRST = (
+    "but on the staging branch. Push that one, let the person try it there, and put it live with sudoo_cloud_promote "
+    "when they agree."
 )
 _REMOTE_NAME = re.compile(rf"\b({'|'.join(_LOCAL_NAMES)})\b")
 
@@ -483,7 +489,8 @@ def sudoo_cloud_branches(project_id: str) -> str:
     res = _call_cloud_tool("list_odoo_branches", {"project_id": project.get("id")})
     for branch in (res["data"].get("branches") or []) if isinstance(res.get("data"), dict) else []:
         if isinstance(branch, dict) and isinstance(branch.get("changed_on_both_sides"), dict):
-            branch["changed_on_both_sides"]["next"] = _CHANGED_ON_BOTH_SIDES
+            then = _THEN_TRY_IT_FIRST if branch.get("stage") == "production" else _THEN_PUSH
+            branch["changed_on_both_sides"]["next"] = _CHANGED_ON_BOTH_SIDES + then
     return _result(res, **_about(project))
 
 
