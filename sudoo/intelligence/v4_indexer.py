@@ -15,7 +15,6 @@ Indexes EVERY Odoo layer with per-module provenance and topological load order:
 from __future__ import annotations
 
 import ast
-import csv
 import datetime as dt
 import hashlib
 import json
@@ -28,6 +27,7 @@ from typing import Any
 
 from lxml import etree
 
+from sudoo.intelligence.data_records import RecordCollector
 from sudoo.intelligence.js_components import read_components
 from sudoo.intelligence.module_parser import (
     _ast_to_str,
@@ -43,7 +43,7 @@ from sudoo.intelligence.module_parser import (
     _parse_parameters,
 )
 from sudoo.intelligence.v4_store import V4_DATA_REVISION, V4_DDL, V4_SCHEMA_VERSION
-from sudoo.intelligence.view_records import VIEW_COLUMNS, ViewCollector, qualify_xml_id
+from sudoo.intelligence.view_records import VIEW_COLUMNS, ViewCollector
 from sudoo.utils.paths import ODOO_MANIFEST_NAMES
 
 logger = logging.getLogger(__name__)
@@ -51,19 +51,6 @@ logger = logging.getLogger(__name__)
 
 def _cj(obj: Any) -> str:
     return json.dumps(obj, default=str, separators=(",", ":"))
-
-
-# Artifact models we care about indexing (skip noisy demo/accounting/city rows)
-CURATED_ARTIFACT_MODELS: dict[str, str] = {
-    "ir.actions.act_window": "action_window",
-    "ir.actions.server": "action_server",
-    "ir.actions.report": "action_report",
-    "ir.actions.client": "action_client",
-    "ir.ui.menu": "menu",
-    "ir.cron": "cron",
-    "mail.template": "mail_template",
-    "ir.sequence": "sequence",
-}
 
 
 # ---------------------------------------------------------------------------
@@ -408,203 +395,28 @@ def _parse_addon_routes(addon_dir: Path, rel_addon_root: str, module_name: str) 
 # ---------------------------------------------------------------------------
 
 
-def _xml_files(addon_dir: Path, manifest: dict[str, Any]) -> list[Path]:
-    """The XML files that Odoo loads when it installs a module, in this order. It does not look at any other file."""
-    return [addon_dir / name for name in dict.fromkeys(manifest["data"]) if name.endswith(".xml")]
-
-
-def _model_ref(ref: str) -> str:
-    """`sale.model_sale_order` becomes `model_sale_order`. A plain model name stays as it is."""
-    short = ref.strip().split(".")[-1]
-    return short if short.startswith("model_") else ref.strip()
-
-
-def _with_model_names(rows: list[tuple], models: dict[str, Any]) -> list[tuple]:
-    """Replace `model_l10n_latam_document_type` by the name of the model, in the third column of each row.
-
-    An external id has an underscore for every dot, so only the list of models tells them apart.
-    """
-    names = {f"model_{name.replace('.', '_')}": name for name in models}
-    return [
-        (*row[:2], names.get(row[2], row[2].removeprefix("model_").replace("_", ".")), *row[3:])
-        if row[2].startswith("model_")
-        else row
-        for row in rows
-    ]
-
-
-def _parse_addon_xml_and_security(
+def _read_data_files(
     addon_dir: Path,
     rel_addon_root: str,
     module_name: str,
     load_rank: int,
     manifest: dict[str, Any],
     views: ViewCollector,
-) -> tuple[list[tuple], list[tuple], list[tuple], list[tuple], list[tuple]]:
-    """Add the module's views to ``views`` and parse its ACL CSV, security XML and curated artifacts."""
-    acl_rows: list[tuple] = []
-    rule_rows: list[tuple] = []
-    group_rows: list[tuple] = []
-    priv_rows: list[tuple] = []
-    artifact_rows: list[tuple] = []
-
-    # 1a. ir.model.access.csv (Odoo <= 19.0)
-    for csv_path in sorted(addon_dir.glob("**/ir.model.access.csv")):
-        try:
-            with csv_path.open(encoding="utf-8", errors="replace", newline="") as fh:
-                reader = csv.DictReader(fh)
-                for row in reader:
-                    rid = (row.get("id") or "").strip()
-                    if not rid:
-                        continue
-                    grp = (row.get("group_id:id") or row.get("group_id/id") or "").strip()
-                    if grp and "." not in grp:
-                        grp = f"{module_name}.{grp}"
-                    acl_rows.append(
-                        (
-                            qualify_xml_id(rid, module_name),
-                            (row.get("name") or "").strip(),
-                            _model_ref(row.get("model_id:id") or row.get("model_id/id") or ""),
-                            grp,
-                            1 if (row.get("perm_read") or "").strip() == "1" else 0,
-                            1 if (row.get("perm_write") or "").strip() == "1" else 0,
-                            1 if (row.get("perm_create") or "").strip() == "1" else 0,
-                            1 if (row.get("perm_unlink") or "").strip() == "1" else 0,
-                            module_name,
-                        )
-                    )
-        except Exception:
-            continue
-
-    # 1b. ir.access.csv (Odoo 20.0+ unified ACL + record-rule model `ir.access`)
-    for csv_path in sorted(addon_dir.glob("**/ir.access.csv")):
-        file_rel_csv = f"{rel_addon_root}/{csv_path.relative_to(addon_dir)}"
-        try:
-            with csv_path.open(encoding="utf-8", errors="replace", newline="") as fh:
-                reader = csv.DictReader(fh)
-                for row in reader:
-                    rid = (row.get("id") or "").strip()
-                    if not rid:
-                        continue
-                    m_clean = _model_ref(row.get("model_id") or row.get("model_id/id") or row.get("model_id:id") or "")
-                    grp = (row.get("group_id/id") or row.get("group_id:id") or "").strip()
-                    if grp and "." not in grp:
-                        grp = f"{module_name}.{grp}"
-                    op = (row.get("operation") or "").strip().lower()
-                    dom = (row.get("domain") or "").strip()
-                    qid = qualify_xml_id(rid, module_name)
-                    pr = 1 if "r" in op else 0
-                    pw = 1 if "u" in op else 0
-                    pc = 1 if "c" in op else 0
-                    pd = 1 if "d" in op else 0
-                    acl_rows.append((qid, (row.get("name") or "").strip(), m_clean, grp, pr, pw, pc, pd, module_name))
-                    if dom or not grp:
-                        rule_rows.append(
-                            (
-                                qid,
-                                (row.get("name") or rid).strip(),
-                                m_clean,
-                                dom or "[(1, '=', 1)]",
-                                _cj([grp] if grp else []),
-                                0 if grp else 1,
-                                pr,
-                                pw,
-                                pc,
-                                pd,
-                                module_name,
-                                file_rel_csv,
-                            )
-                        )
-        except Exception:
-            continue
-
-    # 2. XML files
-    for xml_file in _xml_files(addon_dir, manifest):
-        try:
-            tree = etree.parse(str(xml_file))
-        except Exception:
-            continue
-        root = tree.getroot()
-        file_rel = f"{rel_addon_root}/{xml_file.relative_to(addon_dir)}"
-
-        # 2a. <template> and <record model="ir.ui.view">
-        views.add_file(root, module_name, load_rank, file_rel)
-
-        # 2b. <menuitem id="..." .../> shorthand -> curated menu artifact
-        for mi in root.iter("menuitem"):
-            mid = (mi.get("id") or "").strip()
-            if not mid:
+    records: RecordCollector,
+) -> None:
+    """Add the module's views, access rights and other records, in the order in which Odoo loads the files."""
+    for name in dict.fromkeys(manifest["data"]):
+        path = addon_dir / name
+        file_rel = f"{rel_addon_root}/{name}"
+        if path.name in ("ir.model.access.csv", "ir.access.csv") and path.is_file():
+            records.add_access_file(path, module_name, file_rel)
+        elif path.suffix == ".xml":
+            try:
+                root = etree.parse(str(path)).getroot()
+            except (etree.XMLSyntaxError, OSError):
                 continue
-            qmid = qualify_xml_id(mid, module_name)
-            fdict = {k: v for k, v in mi.attrib.items() if k != "id"}
-            artifact_rows.append((qmid, "menu", "", mi.get("name") or mid, _cj(fdict), module_name, file_rel))
-
-        # 2c. <record id="..." model="...">
-        for rec in root.iter("record"):
-            rmodel = (rec.get("model") or "").strip()
-            rid = (rec.get("id") or "").strip()
-            if not rmodel or not rid or rmodel == "ir.ui.view":
-                continue
-            qid = qualify_xml_id(rid, module_name)
-
-            # Extract fields dict for security / curated artifacts
-            fvals: dict[str, str] = {}
-            for fe in rec.findall("field"):
-                fn = fe.get("name") or ""
-                if not fn:
-                    continue
-                if fe.get("ref"):
-                    fvals[fn] = f"ref({fe.get('ref')})"
-                elif fe.get("eval"):
-                    fvals[fn] = f"eval({fe.get('eval')})"
-                elif fe.text and fe.text.strip():
-                    fvals[fn] = fe.text.strip()[:500]
-
-            if rmodel == "ir.rule":
-                mname = _model_ref(fvals.get("model_id", "").removeprefix("ref(").rstrip(")"))
-                grps_raw = fvals.get("groups", "")
-                grps = re.findall(r"ref\(['\"]([^'\"]+)['\"]\)", grps_raw)
-                grps = [qualify_xml_id(g, module_name) for g in grps]
-                is_global = 0 if grps else 1
-                if "global" in fvals and "False" in fvals["global"]:
-                    is_global = 0
-                rule_rows.append(
-                    (
-                        qid,
-                        fvals.get("name", rid),
-                        mname,
-                        fvals.get("domain_force", ""),
-                        _cj(grps),
-                        is_global,
-                        0 if fvals.get("perm_read") in ("0", "False", "eval(False)") else 1,
-                        0 if fvals.get("perm_write") in ("0", "False", "eval(False)") else 1,
-                        0 if fvals.get("perm_create") in ("0", "False", "eval(False)") else 1,
-                        0 if fvals.get("perm_unlink") in ("0", "False", "eval(False)") else 1,
-                        module_name,
-                        file_rel,
-                    )
-                )
-            elif rmodel == "res.groups":
-                cat = fvals.get("category_id", "").replace("ref(", "").rstrip(")")
-                priv = fvals.get("privilege_id", "").replace("ref(", "").rstrip(")")
-                if priv and "." not in priv:
-                    priv = f"{module_name}.{priv}"
-                implied = [
-                    qualify_xml_id(g, module_name)
-                    for g in re.findall(r"ref\(['\"]([^'\"]+)['\"]\)", fvals.get("implied_ids", ""))
-                ]
-                group_rows.append((qid, fvals.get("name", rid), cat, priv, _cj(implied), module_name, file_rel))
-            elif rmodel == "res.groups.privilege":
-                cat = fvals.get("category_id", "").replace("ref(", "").rstrip(")")
-                priv_rows.append((qid, fvals.get("name", rid), cat, module_name))
-            elif rmodel in CURATED_ARTIFACT_MODELS:
-                kind = CURATED_ARTIFACT_MODELS[rmodel]
-                tmodel = fvals.get("res_model") or fvals.get("model") or ""
-                if not tmodel and "model_" in fvals.get("model_id", ""):
-                    tmodel = _model_ref(fvals["model_id"].removeprefix("ref(").rstrip(")"))
-                artifact_rows.append((qid, kind, tmodel, fvals.get("name", rid), _cj(fvals), module_name, file_rel))
-
-    return acl_rows, rule_rows, group_rows, priv_rows, artifact_rows
+            views.add_file(root, module_name, load_rank, file_rel)
+            records.add_xml(root, module_name, file_rel)
 
 
 # ---------------------------------------------------------------------------
@@ -809,11 +621,7 @@ def build_v4_snapshot(
     all_methods: list[tuple] = []
     all_constraints: list[tuple] = []
     views = ViewCollector()
-    all_acls: list[tuple] = []
-    all_rules: list[tuple] = []
-    all_groups: list[tuple] = []
-    all_privs: list[tuple] = []
-    all_artifacts: list[tuple] = []
+    records = RecordCollector(version)
     all_routes: list[tuple] = []
     all_comps: list[tuple] = []
     all_regs: list[tuple] = []
@@ -879,12 +687,7 @@ def build_v4_snapshot(
         all_routes.extend(_parse_addon_routes(addon_dir, rel_root, mod_name))
 
         # Views, security, artifacts
-        a_r, r_r, g_r, p_r, art_r = _parse_addon_xml_and_security(addon_dir, rel_root, mod_name, rank, mf, views)
-        all_acls.extend(a_r)
-        all_rules.extend(r_r)
-        all_groups.extend(g_r)
-        all_privs.extend(p_r)
-        all_artifacts.extend(art_r)
+        _read_data_files(addon_dir, rel_root, mod_name, rank, mf, views, records)
 
         # Frontend OWL/JS/QWeb/Assets
         co_r, rg_r, pa_r, qw_r, bu_r = _parse_addon_frontend(addon_dir, rel_root, mod_name, mf["assets"])
@@ -894,9 +697,7 @@ def build_v4_snapshot(
         all_qweb.extend(qw_r)
         all_bundles.extend(bu_r)
 
-    all_acls = _with_model_names(all_acls, models_agg)
-    all_rules = _with_model_names(all_rules, models_agg)
-    all_artifacts = _with_model_names(all_artifacts, models_agg)
+    record_rows = records.rows(models_agg)
     rng_rows = _collect_rng_schemas(version_root)
     uu_rows = _parse_upgrade_util(upgrade_util_dir)
 
@@ -940,11 +741,11 @@ def build_v4_snapshot(
         cur.executemany(
             f"INSERT INTO views({', '.join(VIEW_COLUMNS)}) VALUES ({', '.join('?' * len(VIEW_COLUMNS))})", view_rows
         )
-        cur.executemany("INSERT OR REPLACE INTO security_access VALUES (?,?,?,?,?,?,?,?,?)", all_acls)
-        cur.executemany("INSERT OR REPLACE INTO security_rules VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", all_rules)
-        cur.executemany("INSERT OR REPLACE INTO security_groups VALUES (?,?,?,?,?,?,?)", all_groups)
-        cur.executemany("INSERT OR REPLACE INTO security_privileges VALUES (?,?,?,?)", all_privs)
-        cur.executemany("INSERT OR REPLACE INTO artifacts VALUES (?,?,?,?,?,?,?)", all_artifacts)
+        for table, rows in record_rows.items():
+            if rows:
+                columns = ", ".join(rows[0])
+                values = ", ".join(f":{column}" for column in rows[0])
+                cur.executemany(f"INSERT OR REPLACE INTO {table}({columns}) VALUES ({values})", rows)
         cur.executemany(
             "INSERT INTO routes(route_pattern,controller_class,method_name,route_type,auth,methods_json,csrf,website,signature,source_module,file_path,line_no) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             all_routes,
@@ -1052,12 +853,8 @@ def build_v4_snapshot(
         "js_registries": len(all_regs),
         "qweb_templates": len(all_qweb),
         "asset_bundles": len(all_bundles),
-        "security_access": len(all_acls),
-        "security_rules": len(all_rules),
-        "security_groups": len(all_groups),
-        "security_privileges": len(all_privs),
+        **{table: len(rows) for table, rows in record_rows.items()},
         "routes": len(all_routes),
-        "artifacts": len(all_artifacts),
         "rng_schemas": len(rng_rows),
         "upgrade_util": len(uu_rows),
         "elapsed_s": round(elapsed, 1),

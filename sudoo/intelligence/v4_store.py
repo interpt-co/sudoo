@@ -16,6 +16,7 @@ from typing import Any
 
 from lxml import etree
 
+from sudoo.intelligence.data_records import for_modules
 from sudoo.intelligence.symbol_search import search_symbols
 from sudoo.intelligence.view_inheritance import combine_views, find_nodes, format_arch
 
@@ -226,7 +227,8 @@ CREATE TABLE IF NOT EXISTS security_access (
     perm_write INTEGER NOT NULL DEFAULT 0,
     perm_create INTEGER NOT NULL DEFAULT 0,
     perm_unlink INTEGER NOT NULL DEFAULT 0,
-    source_module TEXT NOT NULL DEFAULT ''
+    source_module TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_sa_model ON security_access(model_name);
 CREATE INDEX IF NOT EXISTS idx_sa_group ON security_access(group_xml_id);
@@ -243,7 +245,9 @@ CREATE TABLE IF NOT EXISTS security_rules (
     perm_create INTEGER NOT NULL DEFAULT 1,
     perm_unlink INTEGER NOT NULL DEFAULT 1,
     source_module TEXT NOT NULL DEFAULT '',
-    file_path TEXT NOT NULL DEFAULT ''
+    file_path TEXT NOT NULL DEFAULT '',
+    changes_json TEXT NOT NULL DEFAULT '[]',
+    active INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_sr_model ON security_rules(model_name);
 
@@ -254,7 +258,8 @@ CREATE TABLE IF NOT EXISTS security_groups (
     privilege_xml_id TEXT NOT NULL DEFAULT '',
     implied_ids_json TEXT NOT NULL DEFAULT '[]',
     source_module TEXT NOT NULL DEFAULT '',
-    file_path TEXT NOT NULL DEFAULT ''
+    file_path TEXT NOT NULL DEFAULT '',
+    changes_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_sg_priv ON security_groups(privilege_xml_id);
 
@@ -290,7 +295,8 @@ CREATE TABLE IF NOT EXISTS artifacts (
     name TEXT NOT NULL DEFAULT '',
     fields_json TEXT NOT NULL DEFAULT '{}',
     source_module TEXT NOT NULL DEFAULT '',
-    file_path TEXT NOT NULL DEFAULT ''
+    file_path TEXT NOT NULL DEFAULT '',
+    changes_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_art_kind_model ON artifacts(kind, model_name);
 CREATE INDEX IF NOT EXISTS idx_art_mod ON artifacts(source_module);
@@ -861,7 +867,7 @@ class V4SnapshotDB:
         self, table: str, where: str, params: tuple[str, ...], installed: frozenset[str] | None
     ) -> list[dict[str, Any]]:
         rows = self._conn.execute(f"SELECT * FROM {table} WHERE {where}", params)
-        return [dict(r) for r in rows if installed is None or r["source_module"] in installed]
+        return [for_modules(dict(r), installed) for r in rows if installed is None or r["source_module"] in installed]
 
     def model_security(self, model: str, *, installed: frozenset[str] | None = None) -> dict[str, list[dict[str, Any]]]:
         """The access rights and record rules of this model alone, not of models with a similar name."""
@@ -957,7 +963,7 @@ class V4SnapshotDB:
             params.extend([like, like, like])
         params.append(limit)
         rows = self._conn.execute(f"SELECT * FROM artifacts WHERE {' AND '.join(where)} LIMIT ?", params).fetchall()
-        return [dict(r) for r in rows]
+        return [for_modules(dict(r), None) for r in rows]
 
     def get_module(self, module_name: str) -> dict[str, Any] | None:
         row = self._conn.execute("SELECT * FROM modules WHERE name = ?", (module_name,)).fetchone()

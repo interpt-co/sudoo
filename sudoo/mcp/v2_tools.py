@@ -23,7 +23,14 @@ from sudoo.intelligence.symbol_search import SEARCH_KINDS
 from sudoo.intelligence.v4_store import V4SnapshotDB, selection_values
 from sudoo.intelligence.v4_validator import check_custom_module
 from sudoo.knowledge.playbooks import format_inline_gotchas, get_matching_gotchas, render_guide
-from sudoo.mcp.answer_lines import component_line
+from sudoo.mcp.answer_lines import (
+    PERMISSION_LETTERS,
+    access_line,
+    component_line,
+    group_line,
+    record_line,
+    rule_line,
+)
 from sudoo.mcp.answer_parts import first_few, in_parts, listing
 from sudoo.mcp.odoo_source import read_source, search_source
 from sudoo.mcp.version_diff import compare_versions
@@ -220,18 +227,6 @@ def _count(found: int, limit: int, total: int) -> str:
     return str(total) if shown == total else f"{shown} of {total}"
 
 
-def _access_line(acl: dict[str, Any]) -> str:
-    perms = "".join(
-        letter
-        for letter, key in (("R", "perm_read"), ("W", "perm_write"), ("C", "perm_create"), ("U", "perm_unlink"))
-        if acl[key]
-    )
-    return (
-        f"- `{acl['xml_id']}`: model=`{acl['model_name']}` group=`{acl['group_xml_id'] or 'ALL'}` "
-        f"perms=`{perms or '-'}`"
-    )
-
-
 def _route_line(route: dict[str, Any]) -> str:
     return (
         f"- `{route['route_pattern']}` -> `{route['controller_class']}.{route['method_name']}{route['signature']}` "
@@ -243,16 +238,6 @@ def _route_line(route: dict[str, Any]) -> str:
 def _upgrade_util_line(function: dict[str, Any]) -> str:
     summary = (function["docstring"] or "").partition("\n")[0]
     return f"- `util.{function['name']}{function['signature']}` [{function['submodule']}] - {summary}"
-
-
-def _record_line(record: dict[str, Any], *, whole: bool = False) -> str:
-    values = [f"{name}={value}" for name, value in json.loads(record["fields_json"] or "{}").items()]
-    if not whole:
-        values = [value if len(value) <= 80 else f"{value[:80]}..." for value in values]
-    return (
-        f"- **[{record['kind']}]** `{record['xml_id']}` (model=`{record['model_name']}`): "
-        f"{first_few(values, len(values) if whole else 5)} (`{record['file_path']}`)"
-    )
 
 
 def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, reads_source: bool = True) -> None:
@@ -436,11 +421,9 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             lines.extend(["", _not_found(db, f"Nothing on `{model}` matches `{flt}` in {db.label}.")])
 
         if detail in ("security", "full"):
-            lines.extend(["", f"## Security ({len(sec['acls'])} ACLs, {len(sec['rules'])} rules)"])
-            lines.extend(_access_line(a) for a in sec["acls"])
-            for r in sec["rules"]:
-                scope = "GLOBAL" if r["is_global"] else f"groups={r['groups_json']}"
-                lines.append(f"- Rule `{r['xml_id']}` ({scope}): `{r['domain_force']}`")
+            lines.extend(["", f"## Security ({len(sec['acls'])} ACLs, {len(sec['rules'])} rules)", PERMISSION_LETTERS])
+            lines.extend(access_line(acl) for acl in sec["acls"])
+            lines.extend(rule_line(rule) for rule in sec["rules"])
 
         gotchas = get_matching_gotchas(db.version, models=[model], topics=["orm"], query=filter_text or "", limit=3)
         return in_parts(head, lines, part, first_part_only=format_inline_gotchas(gotchas, db.version))
@@ -670,30 +653,19 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
 
         if sec["groups"]:
             lines.append(f"## Groups (`res.groups`, {len(sec['groups'])})")
-            for g in sec["groups"]:
-                implied = json.loads(g["implied_ids_json"] or "[]")
-                parent_ref = (
-                    f"privilege=`{g['privilege_xml_id']}`"
-                    if g["privilege_xml_id"]
-                    else f"category=`{g['category_xml_id']}`"
-                )
-                lines.append(
-                    f"- `{g['xml_id']}`: **{g['name']}** ({parent_ref}, implies={implied}) (`{g['file_path']}`)"
-                )
+            lines.extend(group_line(group) for group in sec["groups"])
             lines.append("")
 
         if sec["acls"]:
             lines.append(f"## Access Rights (`ir.model.access.csv`, {len(sec['acls'])})")
-            lines.extend(_access_line(a) for a in sec["acls"])
+            lines.append(PERMISSION_LETTERS)
+            lines.extend(access_line(acl) for acl in sec["acls"])
             lines.append("")
 
         if sec["rules"]:
             lines.append(f"## Record Rules (`ir.rule`, {len(sec['rules'])})")
-            for r in sec["rules"]:
-                scope = "GLOBAL" if r["is_global"] else f"groups={r['groups_json']}"
-                lines.append(
-                    f"- `{r['xml_id']}` on `{r['model_name']}` ({scope}): `{r['domain_force']}` (`{r['file_path']}`)"
-                )
+            lines.append(f"A rule counts for the actions named after `for`. {PERMISSION_LETTERS}")
+            lines.extend(rule_line(rule) for rule in sec["rules"])
             lines.append("")
 
         if sec["similar_models"]:
@@ -758,7 +730,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
                     rows = db.query_upgrade_util(query=query, limit=shown + 1)
                 else:
                     rows = db.query_artifacts(kind=kind, model=model, module=module, query=query, limit=shown + 1)
-                    title, line = "Records", functools.partial(_record_line, whole=len(rows) == 1)
+                    title, line = "Records", functools.partial(record_line, whole=len(rows) == 1)
                 hint = "Nothing found. Try a shorter `query`, or leave out `model` or `module`."
                 nothing = [hint if kind == "upgrade_util" else _not_found(db, hint)]
                 lines += listing(title, rows, shown, line, most=40) or nothing

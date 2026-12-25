@@ -312,8 +312,10 @@ def test_similar_models_stand_apart_in_the_security_answer(ask):
 
 def test_a_model_with_an_underscore_is_found_in_older_data(ask, tmp_path):
     with sqlite3.connect(tmp_path / "cache" / "19.0.sqlite") as db:
-        row = ("old.access", "x", "l10n.latam.document.type", "", 1, 0, 0, 0, "sale_groups")
-        db.execute("INSERT OR REPLACE INTO security_access VALUES (?,?,?,?,?,?,?,?,?)", row)
+        db.execute(
+            "INSERT INTO security_access(xml_id, model_name, perm_read, source_module) "
+            "VALUES ('old.access', 'l10n.latam.document.type', 1, 'sale_groups')"
+        )
     assert "old.access" in ask("odoo_model", model="l10n_latam.document.type", detail="security")
     assert "old.access" in ask("odoo_security", target="l10n_latam.document.type")
 
