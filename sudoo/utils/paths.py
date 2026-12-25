@@ -44,18 +44,17 @@ def get_filestore_path(database: str) -> Path:
     return Path(data).expanduser() / "Odoo" / "filestore" / database
 
 
-def is_addon_path(path: Path) -> bool:
-    """Check if a path is an Odoo addons directory."""
-    if not path.is_dir():
-        return False
+def _folders_in(path: Path) -> list[Path]:
+    """The folders in a folder, without those that this user may not open, such as the data of a Docker volume."""
+    try:
+        return [item for item in path.iterdir() if os.path.isdir(item) and os.access(item, os.R_OK | os.X_OK)]
+    except OSError:
+        return []
 
-    # Check if any subdirectory contains a manifest file
-    for item in path.iterdir():
-        if item.is_dir():
-            for manifest_name in ODOO_MANIFEST_NAMES:
-                if (item / manifest_name).is_file():
-                    return True
-    return False
+
+def is_addon_path(path: Path) -> bool:
+    """Check if a path is an Odoo addons directory: one of its folders contains a manifest."""
+    return any(os.path.isfile(item / name) for item in _folders_in(path) for name in ODOO_MANIFEST_NAMES)
 
 
 def get_addons_paths(version: str, extra_paths: list[Path] | None = None) -> list[Path]:
@@ -91,8 +90,8 @@ def find_addon_paths_recursive(base_path: Path) -> list[Path]:
 
     # Check subdirectories. The Odoo sources of other versions can be below the home folder and must not mix with this
     # one.
-    for item in base_path.iterdir():
-        if item.is_dir() and not item.name.startswith(".") and item != get_repos_path():
+    for item in _folders_in(base_path):
+        if not item.name.startswith(".") and item != get_repos_path():
             addon_paths.extend(find_addon_paths_recursive(item))
 
     return addon_paths
