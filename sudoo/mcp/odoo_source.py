@@ -52,10 +52,13 @@ def search_source(vdir: Path, version: str, pattern: str, scope: str, file_glob:
     def run(literal: bool) -> subprocess.CompletedProcess[str]:
         # --no-config: options in the user's own ripgrep settings would change the answer.
         # One line more per file than is shown tells whether a file has more. "--" ends the options.
-        options = ["--no-config", "--line-number", "--with-filename", "--no-heading", "--color=never"]
+        # --engine=auto: an expression that only the second engine of ripgrep knows, such as `(?!_)`, works too.
+        options = ["--no-config", "--engine=auto", "--line-number", "--with-filename", "--no-heading", "--color=never"]
         options += [f"--max-count={per_file + 1}", "--max-columns=300", "--max-columns-preview"]
         options += [f"--glob={file_glob}"] if file_glob else []
         options += ["--fixed-strings"] if literal else []
+        # Without this option ripgrep looks at each line alone, and `_name.*\n.*_inherit` never matches.
+        options += ["--multiline"] if "\\n" in pattern or "\n" in pattern else []
         return subprocess.run(
             ["rg", *options, "-e", pattern, "--", *map(str, roots)],
             stdin=subprocess.DEVNULL,
@@ -68,10 +71,11 @@ def search_source(vdir: Path, version: str, pattern: str, scope: str, file_glob:
     where = f"in Odoo {version} (scope=`{scope or '/'}`{f', files `{file_glob}`' if file_glob else ''})"
     try:
         result, literal = run(literal=False), False
+        refused = _reason(result.stderr) if "regex parse error" in result.stderr else ""
         if not result.stdout and set(pattern) & set(r"\^$*+?{}[]|()"):
             # `def action_confirm(` is no valid expression, and `self.create(vals)` is one that means something else.
             as_text = run(literal=True)
-            if as_text.returncode == 0 or "regex parse error" in result.stderr:
+            if as_text.stdout or refused:
                 result, literal = as_text, True
     except FileNotFoundError:
         return (
@@ -87,10 +91,25 @@ def search_source(vdir: Path, version: str, pattern: str, scope: str, file_glob:
 
     if not result.stdout:
         if result.returncode > 1:
-            reason = next((line for line in result.stderr.splitlines() if line.strip()), "unknown error")
-            return f"Error: The search could not be completed, so this does not mean that there is no match: {reason}"
+            return "Error: The search could not be completed, so this does not mean that there is no match: " + _reason(
+                result.stderr
+            )
+        if refused:
+            return (
+                f"Error: `{pattern}` is not a valid regular expression ({refused}), so it was not searched as one, and "
+                f"this does not mean that there is no match. As plain text it does not occur {where}. Correct the "
+                "expression, with a backslash in front of a character that stands for itself, such as `\\(`."
+            )
         return f"No source matches for `{pattern}` {where}."
     return _format_hits(result.stdout, vdir, f"`{pattern}`{' as plain text' if literal else ''} {where}", cap, per_file)
+
+
+def _reason(errors: str) -> str:
+    """What ripgrep says is wrong. For a wrong expression that comes after the expression itself."""
+    lines = [line.strip() for line in errors.splitlines() if line.strip()]
+    return next(
+        (line.removeprefix("error: ") for line in lines if line.startswith("error: ")), (lines or ["unknown"])[0]
+    )
 
 
 def _format_hits(output: str, vdir: Path, title: str, cap: int, per_file: int) -> str:

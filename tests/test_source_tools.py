@@ -98,9 +98,22 @@ def test_special_characters_are_searched_as_text(source):
         answer = source("odoo_search_source", pattern=pattern)
         assert "as plain text" in answer and "sale_order.py" in answer, pattern
     assert "as plain text" not in source("odoo_search_source", pattern=r"def action_\w+\(")
-    assert "No source matches" in source("odoo_search_source", pattern="no_such_function(")
+    assert "No source matches" in source("odoo_search_source", pattern=r"no_such_function\(")
     answer = source("odoo_search_source", pattern="action_confirm", file_glob="[")
     assert answer.startswith("Error: The search could not be completed") and "glob" in answer
+
+
+@needs_ripgrep
+def test_an_expression_that_was_never_searched_is_no_missing_match(source):
+    for pattern in ("def (action_confirm|action_cancel)(", "action_confirm|button_draft(", "no_such_function("):
+        answer = source("odoo_search_source", pattern=pattern)
+        assert "No source matches" not in answer, pattern
+        assert answer.startswith(f"Error: `{pattern}` is not a valid regular expression (unclosed group)")
+        assert "As plain text it does not occur" in answer and r"`\(`" in answer
+    answer = source("odoo_search_source", pattern=r"def (?!_)\w+_confirm")
+    assert "sale_order.py:7:" in answer or "look-around" in answer  # depends on how ripgrep was built
+    for two_lines in (r"action_confirm\(self\):\n\s+return", "action_confirm(self):\n        return"):
+        assert "sale_order.py:8:" in source("odoo_search_source", pattern=two_lines), two_lines
 
 
 @needs_ripgrep
