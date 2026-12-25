@@ -222,7 +222,7 @@ field_removals:
   - {model: res.groups, field: [model_access, rule_groups], note: "Rights and rules are records of ir.access"}
   - {model: uom.uom, field: rounding, note: "Round with `uom._compute_quantity()` or `uom.round()`"}
   - {model: account.account, field: group_id, note: "Accounts have a parent account, `parent_id`"}
-  - {model: account.tax.group, field: [tax_payable_account_id, tax_receivable_account_id, advance_tax_payment_account_id], note: "Part of Odoo Enterprise now, module account_reports"}
+  - {model: account.tax.group, field: [tax_payable_account_id, tax_receivable_account_id, advance_tax_payment_account_id], note: "The accounts are on the kinds of tax return in Odoo Enterprise, model account.return.type of account_reports"}
   - {model: sale.order, field: require_payment, note: "An order asks for a payment when `prepayment_percent` is set"}
   - {model: [stock.move, stock.move.line], field: scrap_id, note: "Scrap is a stock.move with `is_scrap`"}
   - {model: project.task, field: email_cc}

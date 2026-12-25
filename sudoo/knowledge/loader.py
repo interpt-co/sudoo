@@ -29,6 +29,7 @@ class FieldRename:
     new: str
     note: str = ""
     confidence: float | None = None
+    enterprise: str = ""  # the module of Odoo Enterprise that still has a field with the old name
 
 
 @dataclass
@@ -36,6 +37,7 @@ class FieldRemoval:
     model: str
     field: str
     note: str = ""
+    enterprise: str = ""  # the module of Odoo Enterprise that still has the field
 
 
 @dataclass
@@ -212,7 +214,7 @@ class VersionChanges:
             {(r.model, r.old): r for r in later.field_renames},
             {(r.model, r.field): r for r in later.field_removals},
         )
-        self.field_removals += [FieldRemoval(r.model, r.old, last.note) for r, last in gone_fields]
+        self.field_removals += [FieldRemoval(r.model, r.old, last.note, r.enterprise) for r, last in gone_fields]
         self.model_renames, gone_models = _led_on(
             self.model_renames,
             lambda r: r.new,

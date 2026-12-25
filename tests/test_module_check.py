@@ -522,6 +522,18 @@ def test_enterprise_dependency_makes_missing_things_a_warning(tmp_path):
     assert len(messages) == 7
 
 
+def test_a_removed_field_that_enterprise_still_has(tmp_path):
+    """The bar code module of Odoo Enterprise has `qty_done` on stock.move.line again, and nothing has `numbercall`."""
+    db = make_snapshot(tmp_path, community_only=True)
+    code = 'def a(self):\n    self.env["stock.move.line"].create({"qty_done": 1})'
+    cron = '<record id="c" model="ir.cron"><field name="numbercall">-1</field></record>'
+    files = {"models/a.py": model(f'_inherit = "sale.order"\n{code}'), "data/c.xml": odoo_file(cron)}
+    for depends, severity in {("sale",): "critical", ("sale", "stock_barcode"): "warning"}.items():
+        report = check(db, tmp_path / severity, files, depends=list(depends))
+        assert {f.severity for f in report.findings if "qty_done" in f.message} == {severity}
+        assert {f.severity for f in report.findings if "numbercall" in f.message} == {"critical"}
+
+
 def test_community_snapshot_names_enterprise_when_no_dependency_explains_it(tmp_path):
     db = make_snapshot(tmp_path, community_only=True)
     messages = found(check(db, tmp_path, {"models/a.py": UNSURE["models/a.py"]}))

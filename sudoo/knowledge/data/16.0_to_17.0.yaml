@@ -74,7 +74,8 @@ changes:
     severity: critical
     topics: [orm, performance, migrations]
     keywords: [flush, invalidate_cache, recompute, refresh]
-    code: ["self.flush(", ".invalidate_cache(", ".recompute(", "self.refresh(", ".get_xml_id(", ".fields_get_keys("]
+    code: ["self.flush(", ".invalidate_cache(", "self.recompute(", "self.refresh(", ".get_xml_id(", ".fields_get_keys("]
+    maybe: [".recompute("]
     summary: "17.0 removed flush(), invalidate_cache(), recompute(), refresh(), get_xml_id() and fields_get_keys(). The replacements already exist in 16.0."
     do: "Use `flush_model()`, `flush_recordset()` or `self.env.flush_all()`, `invalidate_model()`, `invalidate_recordset()` or `self.env.invalidate_all()`, and `get_external_id()`."
     wrong: |-
@@ -178,7 +179,7 @@ changes:
 
 field_renames:
   - {model: stock.move, old: quantity_done, new: quantity, note: "Also the reserved quantity before the move is done, see picked"}
-  - {model: stock.move.line, old: qty_done, new: quantity, note: "Also the reserved quantity before the move is done, see picked"}
+  - {model: stock.move.line, old: qty_done, new: quantity, enterprise: stock_barcode, note: "Also the reserved quantity before the move is done, see picked"}
   - {model: [mrp.production, mrp.workorder], old: date_planned_start, new: date_start, note: "The planned date until the work starts, then the real one. In 16.0 date_start was only the real start, so look at code that uses both"}
   - {model: [mrp.production, mrp.workorder], old: date_planned_finished, new: date_finished, note: "The planned date until the work is done, then the real one. In 16.0 date_finished was only the real end, so look at code that uses both"}
   - {model: project.task, old: planned_hours, new: allocated_hours}

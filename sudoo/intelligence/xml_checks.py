@@ -126,15 +126,9 @@ def _check_record(
                 f"Action `{rid}` opens the model `{opened}`: {missing.reason}.",
                 missing.fix or f"Check the name with `odoo_search('{opened}', '{scope.db.version}', kind='model')`.",
             )
-        if hint := scope.renamed(model, name):
-            report.add(
-                "critical",
-                category,
-                rel,
-                fe.sourceline,
-                f"`{model}` record `{rid}` sets the field `{name}`, which Odoo {scope.db.version} no longer has.",
-                hint,
-            )
+        if gone := scope.renamed(model, name):
+            text = f"`{model}` record `{rid}` sets the field `{name}`: {gone.reason}."
+            report.add(gone.severity, category, rel, fe.sourceline, text, gone.fix)
             continue
         # A name with "@" is a translation of the field before it.
         if (

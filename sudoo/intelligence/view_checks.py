@@ -334,8 +334,8 @@ class ViewChecker:
         lists = [field.get("name") or "" for field in screen.root.iter("field") if len(field)]
         for model in [view["model"], *(self.scope.comodel(view["model"], name) for name in lists)]:
             for name in fields:
-                if hint := self.scope.renamed(model, name):
-                    return f"`{name}`: {hint}"
+                if gone := self.scope.renamed(model, name):
+                    return f"`{name}`: {gone.fix}"
         return ""
 
     def _modules_that_place(

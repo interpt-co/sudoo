@@ -22,11 +22,11 @@ def _changes(major: int) -> VersionChanges:
 
 
 @lru_cache(maxsize=8)
-def _hints(major: int) -> dict[tuple[str, str], str]:
+def _hints(major: int) -> dict[tuple[str, str], tuple[str, str]]:
     changes = _changes(major)
-    hints = {(r.model, r.field): f"{r.note}." for r in changes.field_removals if r.note}
+    hints = {(r.model, r.field): (f"{r.note}.", r.enterprise) for r in changes.field_removals if r.note}
     for r in changes.field_renames:
-        hints[r.model, r.old] = f"Use `{r.new}`.{f' {r.note}.' if r.note else ''}"
+        hints[r.model, r.old] = f"Use `{r.new}`.{f' {r.note}.' if r.note else ''}", r.enterprise
     return hints
 
 
@@ -38,9 +38,9 @@ RENAMED_NAMES = frozenset(
 )
 
 
-def renamed_field_hint(model: str, field: str, vnum: float) -> str:
-    """What to use instead of a field that this Odoo version no longer has, or ""."""
-    return _hints(int(vnum)).get((model, field), "")
+def renamed_field_hint(model: str, field: str, vnum: float) -> tuple[str, str] | None:
+    """What to use instead of a field that Odoo no longer has, and the Enterprise module that still has it, if any."""
+    return _hints(int(vnum)).get((model, field))
 
 
 def gone_module(name: str, vnum: float) -> tuple[str, str] | None:

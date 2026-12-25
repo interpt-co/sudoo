@@ -219,7 +219,6 @@ module_merges:
   - {old: l10n_es_edi_tbai_multi_refund, new: l10n_es_edi_tbai}
   - {old: l10n_es_pos_tbai, new: l10n_es_edi_tbai_pos}
   - {old: [l10n_fr_fec, l10n_fr_invoice_addr], new: l10n_fr_account}
-  - {old: l10n_fr_pdp_penalty_rate, new: l10n_fr_pdp}
   - {old: l10n_ro_efactura, new: l10n_ro_edi}
   - {old: mrp_subonctracting_landed_costs, new: mrp_subcontracting_landed_costs}
   - {old: payment_ogone, new: payment_worldline}
@@ -234,6 +233,7 @@ module_removals:
   - module: [payment_alipay, payment_payulatam, payment_payumoney, pos_mercury, website_twitter]
   - {module: account_lock, note: "The company has `hard_lock_date` in the module `account` for a lock that cannot be undone"}
   - {module: l10n_dk_bookkeeping, note: "Every invoice keeps its rate in `invoice_currency_rate`, in the module `account`"}
+  - {module: l10n_fr_pdp_penalty_rate, note: "`l10n_fr_pdp` writes the penalty for late payment on the invoice"}
   - {module: payment_sips, note: "Use `payment_worldline`"}
   - {module: spreadsheet_dashboard_purchase, note: "Part of `spreadsheet_dashboard_purchase_stock` in Odoo Enterprise now"}
   - {module: spreadsheet_dashboard_purchase_stock, note: "Part of Odoo Enterprise now"}

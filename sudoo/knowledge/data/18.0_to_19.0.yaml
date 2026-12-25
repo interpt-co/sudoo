@@ -72,6 +72,18 @@ changes:
       from odoo.modules.registry import Registry
       with Registry(self.env.cr.dbname).cursor() as cr:
 
+  - id: orm_clear_caches_19
+    title: "clear_caches() on a model was removed in 19.0"
+    severity: critical
+    topics: [migrations]
+    until: "19.0"
+    keywords: [clear_caches, ormcache]
+    code: ["clear_caches("]
+    summary: "A call of clear_caches() raises an AttributeError since 19.0. It was an old name since 17.0."
+    do: "Empty the cache of `@ormcache` methods with `self.env.registry.clear_cache()`."
+    wrong: "self.clear_caches()"
+    right: "self.env.registry.clear_cache()"
+
   - id: orm_sale_order_line_19
     title: "sale.order.line renamed tax_id -> tax_ids, product_uom -> product_uom_id & removed packaging (19.0+)"
     severity: critical
