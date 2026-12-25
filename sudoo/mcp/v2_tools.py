@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -24,6 +23,7 @@ from sudoo.intelligence.v4_validator import check_custom_module
 from sudoo.knowledge.playbooks import format_inline_gotchas, get_matching_gotchas, render_guide
 from sudoo.mcp.answer_parts import in_parts
 from sudoo.mcp.odoo_source import read_source, search_source
+from sudoo.mcp.version_diff import compare_versions
 
 logger = logging.getLogger(__name__)
 
@@ -764,83 +764,26 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         from_version: str,
         to_version: str,
         kind: str = "auto",
+        filter_text: str | None = None,
+        part: int = 1,
     ) -> str:
-        """Compare a model, view, or security schema directly between two Odoo versions (e.g. 18.0 -> 19.0 or 19.0 -> 20.0).
+        """Compare a model or a view between two Odoo versions (e.g. 18.0 -> 19.0 or 19.0 -> 20.0): whether it still exists, which fields and methods came and went, what changed about a field (type, linked model, compute, stored, required, readonly, values) and which method signatures changed. For a view: which named elements came and went.
 
         Args:
             target: Model name (e.g. 'sale.order.line', 'res.groups') or view xml_id (e.g. 'stock.view_picking_form').
             from_version: Source Odoo version ('18.0', '19.0').
             to_version: Target Odoo version ('19.0', '20.0').
             kind: 'auto', 'model', or 'view'.
+            filter_text: Optional part of a field, method or element name, to see only those.
+            part: A long answer comes in parts and says so. Pass 2 for the next part, and so on.
         """
         try:
-            db_from = reg.get_db(from_version)
             db_to = reg.get_db(to_version)
+            head, body = compare_versions(reg.get_db(from_version), db_to, target.strip(), kind, filter_text or "")
         except Exception as exc:
             return f"Error: {exc}"
-
-        lines = [f"# Diff `{target}`: Odoo {db_from.version} -> {db_to.version}", ""]
-
-        is_view = kind == "view" or (
-            kind == "auto" and db_from.get_model(target) is None and db_to.get_model(target) is None
-        )
-        if is_view:
-            v1 = db_from.resolve_view(target)
-            v2 = db_to.resolve_view(target)
-            if not v1 and not v2:
-                return f"Neither model nor view `{target}` found in {db_from.version} or {db_to.version}."
-            f1 = set(re.findall(r'<field[^>]+name=["\']([^"\']+)["\']', v1["arch"])) if v1 else set()
-            f2 = set(re.findall(r'<field[^>]+name=["\']([^"\']+)["\']', v2["arch"])) if v2 else set()
-            lines.append(f"- **Removed fields in view**: {sorted(f1 - f2) or 'none'}")
-            lines.append(f"- **Added fields in view**: {sorted(f2 - f1) or 'none'}")
-            lines.append(f"- **Inheritance count**: {len(v1['chain']) if v1 else 0} -> {len(v2['chain']) if v2 else 0}")
-        else:
-            m1 = db_from.get_model(target)
-            m2 = db_to.get_model(target)
-            f1 = set(m1["fields"]) if m1 else set()
-            f2 = set(m2["fields"]) if m2 else set()
-            me1 = set(m1["methods"]) if m1 else set()
-            me2 = set(m2["methods"]) if m2 else set()
-
-            removed_f = sorted(f1 - f2)
-            added_f = sorted(f2 - f1)
-            changed_f = [
-                f"{fn}: {m1['fields'][fn]['field_type']} -> {m2['fields'][fn]['field_type']}"
-                for fn in sorted(f1 & f2)
-                if m1 and m2 and m1["fields"][fn]["field_type"] != m2["fields"][fn]["field_type"]
-            ]
-            lines.append(f"## Fields ({len(removed_f)} removed, {len(added_f)} added, {len(changed_f)} type-changed)")
-            if removed_f:
-                lines.append(f"- **Removed**: {', '.join(f'`{x}`' for x in removed_f[:40])}")
-            if added_f:
-                lines.append(f"- **Added**: {', '.join(f'`{x}`' for x in added_f[:40])}")
-            if changed_f:
-                lines.append(f"- **Type changed**: {', '.join(changed_f[:20])}")
-
-            removed_m = sorted(me1 - me2)
-            added_m = sorted(me2 - me1)
-            sig_changed = [
-                f"`{mn}`: `{m1['methods'][mn]['signature']}` -> `{m2['methods'][mn]['signature']}`"
-                for mn in sorted(me1 & me2)
-                if m1 and m2 and m1["methods"][mn]["signature"] != m2["methods"][mn]["signature"]
-            ]
-            lines.extend(
-                [
-                    "",
-                    f"## Methods ({len(removed_m)} removed, {len(added_m)} added, {len(sig_changed)} signature-changed)",
-                ]
-            )
-            if removed_m:
-                lines.append(f"- **Removed**: {', '.join(f'`{x}`' for x in removed_m[:30])}")
-            if added_m:
-                lines.append(f"- **Added**: {', '.join(f'`{x}`' for x in added_m[:30])}")
-            for sc in sig_changed[:15]:
-                lines.append(f"- Signature changed: {sc}")
-
-        gotchas = get_matching_gotchas(db_to.version, models=[target], topics=["migrations"], query=target, limit=4)
-        if gotchas:
-            lines.append(format_inline_gotchas(gotchas, db_to.version))
-        return "\n".join(lines)
+        gotchas = get_matching_gotchas(db_to.version, models=[target], query=target, limit=4)
+        return in_parts(head, body, part, first_part_only=format_inline_gotchas(gotchas, db_to.version))
 
     @server.tool()
     def odoo_check_module(

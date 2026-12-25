@@ -13,7 +13,9 @@ import pytest
 from mcp.server.fastmcp import FastMCP
 
 from sudoo.intelligence.v4_indexer import build_v4_snapshot
+from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.mcp.v2_tools import V4Registry, register_v2_tools
+from sudoo.mcp.version_diff import compare_versions
 from tests.test_v4_mcp import _make_mini_odoo_tree
 
 ACCESS_COLUMNS = "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n"
@@ -299,3 +301,60 @@ def test_a_method_that_older_data_has_only_in_part_says_so(ask, odoo, monkeypatc
     monkeypatch.setenv("ODOO_SOURCE_PATH", str(odoo))
     answer = ask("odoo_method", model="uom.uom", method="_old", version="18.0")
     assert "`odoo_read_source('18.0', 'odoo/addons/uom/models/uom.py', 41)`" in answer
+
+
+# ---------------------------------------------------------------------------
+# Comparing versions
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def diff(ask):
+    def call(target: str, **arguments) -> str:
+        fn = ask.server._tool_manager.get_tool("odoo_diff").fn
+        return fn(target=target, **{"from_version": "18.0", "to_version": "19.0", **arguments})
+
+    return call
+
+
+def test_the_comparison_says_that_a_model_is_gone_or_new(diff):
+    assert "The model `uom.category` was removed or renamed" in diff("uom.category")
+    assert "The model `uom.category` is new" in diff("uom.category", from_version="19.0", to_version="18.0")
+    for kind in ("auto", "model"):
+        answer = diff("uom.umo", kind=kind)
+        assert "`uom.umo`** in Odoo 18.0 and none in Odoo 19.0" in answer
+        assert "`uom.uom`" in answer
+        assert "0 removed" not in answer
+    assert "Unknown kind 'security'" in diff("uom.uom", kind="security")
+
+
+def test_the_comparison_shows_what_changed_about_a_field(diff):
+    answer = diff("uom.uom")
+    assert "- `relative_id`: linked model `uom.category` -> `uom.uom`\n" in answer
+    assert "- `factor`: compute `none` -> `_compute_factor`; readonly `no` -> `yes`\n" in answer
+    assert "- `kind`: values `a, b` -> `a, c`" in answer
+    assert "- `state`: values `x` -> `not known`" in answer
+    assert "`label`" not in answer
+    assert "`convert`" not in answer  # only type hints are new
+    assert "Not compared" in answer
+
+
+def test_the_comparison_leaves_nothing_out(diff):
+    assert set(re.findall(r"old_\d+", diff("uom.uom"))) == {f"old_{n:03}" for n in range(70)}
+    filtered = diff("uom.uom", filter_text="old_06")
+    assert len(set(re.findall(r"old_\d+", filtered))) == 10 and "relative_id" not in filtered
+
+
+def test_the_comparison_says_when_only_one_side_has_enterprise(odoo, tmp_path):
+    build_v4_snapshot(odoo / "18.0", "18.0", tmp_path / "18.0.sqlite")
+    old, new = V4SnapshotDB(tmp_path / "18.0.sqlite"), V4SnapshotDB(odoo / "cache" / "19.0.sqlite")
+    head, _ = compare_versions(old, new, "uom.category")
+    assert "the data of Odoo 18.0 includes Enterprise and that of Odoo 19.0 does not" in head[1]
+    assert "not alike" not in compare_versions(new, new, "uom.uom")[0][1]
+
+
+def test_the_comparison_of_views_says_which_exist_and_what_is_gone(diff):
+    assert "The view `uom.category_form` was removed or renamed" in diff("uom.category_form")
+    assert "The view `sale.view_order_form` is new" in diff("sale.view_order_form")
+    same = diff("sale.view_order_form", from_version="19.0", kind="view")
+    assert "**Removed (0)**: none" in same

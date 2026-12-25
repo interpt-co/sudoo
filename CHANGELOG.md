@@ -11,6 +11,13 @@
 - `view_type` `list` and `tree` mean the same in every version, and when a model has no view of a type the answer lists what it has.
 - Modules are ordered as in Odoo, so `odoo_method` shows the override that wins last.
 - Two programs that download the same snapshot at the same moment no longer disturb each other.
+- The command that MCP clients take from the MCP Registry starts the server. `sudoo mcp` is new and does the same as `sudoo-mcp`.
+- `odoo_search` finds a name by any part of it, with or without the module (`view_picking_form`, `picking`, `sale.order.action_confirm`), and puts the closest name first. It says when there are more hits, and an unknown `kind` is an error instead of "no matches".
+- `odoo_model` and `odoo_security` keep the access rights of a model apart from those of models with a similar name, and list all of them.
+- Nothing is cut without a way to read on. Long methods, screens, field and method lists come in parts (`part=2`), and `odoo_view` with an `xpath` shows the matching elements with everything in them. Snapshots hold the complete text of every method.
+- `odoo_diff` says first when a model or view is gone, new or unknown, shows what changed about a field (type, linked model, compute, stored, required, readonly, domain, values), and says what it does not compare. `filter_text` limits it to some names.
+- Warnings are matched on whole words and leave out rules about other models. Every guide topic in the README works.
+- `odoo_search_source` searches text with special characters as it is (`def action_confirm(`, `-> str`), says when the search failed or lines were left out, works when the source folder is a link, and names the real reason when there is no source folder. Other answers name it only where it can be used.
 
 ### Changed
 - New snapshot data (revision 2, release `snapshots-v4-r2`). An older file with Community data is replaced automatically on first use. Older files keep working, and data built with Enterprise is never replaced: build it again with `sudoo snapshot build-v4`.
