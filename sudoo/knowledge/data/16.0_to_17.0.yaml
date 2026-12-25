@@ -88,7 +88,7 @@ changes:
     title: "The tags <report> and <act_window> were removed from data files in 17.0"
     severity: critical
     topics: [reports, views, migrations]
-    keywords: [report, act_window]
+    keywords: [act_window]
     code: ["<report", "<act_window"]
     summary: "A data file with a <report> or <act_window> tag no longer loads in 17.0. Both were short forms of a record."
     do: "Write reports and window actions as `<record model=\"ir.actions.report\">` and `<record model=\"ir.actions.act_window\">`."

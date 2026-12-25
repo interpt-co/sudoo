@@ -9,6 +9,8 @@ from typing import Any
 from lxml import etree
 
 from sudoo.intelligence.v4_store import V4SnapshotDB, selection_values
+from sudoo.knowledge.loader import KnowledgeLoader
+from sudoo.knowledge.rules import _ver_num
 from sudoo.mcp.answer_parts import first_few
 
 # What is compared of a field, with the words used in the answer.
@@ -45,8 +47,9 @@ def compare_versions(
     if kind in ("auto", "model"):
         models = old.get_model(target), new.get_model(target)
         if any(models):
-            head, body = _compare_models(old, new, target, *models, filter_text.strip().lower())
-            return [*title, *head], body
+            wanted = filter_text.strip().lower()
+            head, body = _compare_models(old, new, target, *models, wanted)
+            return [*title, *head, *_what_to_use(target, old.version, new.version, wanted)], body
     if kind in ("auto", "view"):
         views = old.resolve_view(target), new.resolve_view(target)
         if any(views):
@@ -60,6 +63,25 @@ def compare_versions(
         f"**No {what} `{target}`** in Odoo {old.version} and none in Odoo {new.version}, so nothing was compared. "
         f"Check the spelling with `odoo_search`.{hint}",
     ], []
+
+
+def _what_to_use(model: str, old: str, new: str, wanted: str) -> list[str]:
+    """What the change lists know about the names of the model that are gone."""
+    if _ver_num(old) >= _ver_num(new):
+        return []
+    changes = KnowledgeLoader().load(old, new)
+    lines = [f"- {g.description} {g.migration}" for g in changes.gotchas if g.area == "models" and g.models == [model]]
+    lines += [
+        f"- `{r.old}` is `{r.new}` now.{f' {r.note}.' if r.note else ''}"
+        for r in changes.field_renames
+        if r.model == model and wanted in r.old
+    ]
+    lines += [
+        f"- `{r.field}` is gone. {r.note}."
+        for r in changes.field_removals
+        if r.model == model and r.note and wanted in r.field
+    ]
+    return ["", "## What to use instead", *lines] if lines else []
 
 
 def _names(names: list[str]) -> str:

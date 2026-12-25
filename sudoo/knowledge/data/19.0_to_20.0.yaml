@@ -44,7 +44,7 @@ changes:
     severity: critical
     topics: [orm, reports, migrations]
     models: [ir.attachment]
-    keywords: [Binary, base64, b64encode, b64decode, datas, raw, attachment]
+    keywords: [Binary, base64, b64encode, b64decode, datas, attachment]
     code: ["b64decode(", "b64encode(", "'datas'", "\"datas\""]
     summary: "Reading a binary field gives a BinaryValue: .content holds the bytes and .to_base64() the text. Writing bytes raises TypeError: use BinaryValue instead of bytes. Text is read as base64. ir.attachment lost datas, its content is raw, and raw takes bytes."
     do: "Read files with `record.field.content`. Create attachments with `raw` and plain bytes."
@@ -98,7 +98,7 @@ changes:
     title: "Odoo 20.0 ships OWL 3: useState, useRef and static props no longer work"
     severity: critical
     topics: [owl, migrations]
-    keywords: [useState, useRef, reactive, "static props", defaultProps, proxy, signal, useProps, t-esc, t-ref, t-model, OWL, Component, "this."]
+    keywords: [useState, useRef, reactive, "static props", defaultProps, proxy, signal, useProps, t-esc, t-ref, t-model, OWL, Component]
     code: [useState, useRef, useExternalListener, "static props", "static defaultProps"]
     summary: "useState, useRef, reactive, useExternalListener and useChildSubEnv are no longer in @odoo/owl, and a component with static props or static defaultProps throws an error when it is opened. A template only knows this, so state.x and props.x are undefined there."
     do: "Write components for OWL 3. State is `proxy({...})` or `signal()`. Props are `props = useProps({ name: t.string(), size: t.number().optional(0) })`, with `t` from `@odoo/owl` and `...standardFieldProps` in a field widget. In templates write `this.` before every name of the component (`this.state.x`, `this.props.name`, `t-on-click=\"this.onClick\"`), and `t-out` instead of `t-esc`. An element is `inputRef = signal.ref()` with `t-ref=\"this.inputRef\"`, read with `this.inputRef()`. Listen with `useListener`."
@@ -179,7 +179,7 @@ changes:
     title: "A date filter no longer takes start_month, end_month, start_year and end_year (20.0+)"
     severity: critical
     topics: [views, migrations]
-    keywords: [filter, date, start_month, end_month, start_year, end_year]
+    keywords: [start_month, end_month, start_year, end_year]
     code: ["start_month=", "end_month=", "start_year=", "end_year="]
     view: {type: attribute_removal, old: "start_month, end_month, start_year, end_year on <filter date=...>", new: "a <filter> without them", xpath: "//filter[@start_month or @end_month or @start_year or @end_year]"}
     summary: "Odoo 20.0 refuses a search view that has one of these four attributes."
@@ -191,7 +191,7 @@ changes:
     title: "Odoo can rewrite much of a module for 20.0 itself"
     severity: tip
     topics: [migrations]
-    keywords: [upgrade_code, converter, port]
+    keywords: [upgrade_code]
     summary: "The command upgrade_code of Odoo 20.0 changes the source files of a module: access files, constraints, icons, base64 in XML. The conversion to OWL 3 is a script of its own. Look at every change and test the module, the conversion is not complete."
     do: "Let Odoo do the first pass on a copy of the module in git: `odoo-bin upgrade_code --from 19.0 --addons-path <folder>` and `odoo-bin upgrade_code --script owl3-migration --addons-path <folder>`. Then read the changes."
 

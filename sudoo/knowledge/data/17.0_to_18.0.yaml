@@ -138,7 +138,7 @@ changes:
     title: "The services rpc and user were removed in 18.0: import them instead"
     severity: critical
     topics: [owl, migrations]
-    keywords: [rpc, useService, user]
+    keywords: [rpc, useService]
     code: ["useService(\"rpc\")", "useService('rpc')", "useService(\"user\")", "useService('user')"]
     summary: "useService('rpc') and useService('user') throw 'Service rpc is not available' since 18.0. Both are plain imports. The service orm is still there."
     do: "Import `rpc` from `@web/core/network/rpc` and `user` from `@web/core/user`. Call models with `useService(\"orm\")`."
