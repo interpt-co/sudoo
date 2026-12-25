@@ -11,7 +11,7 @@
 - Modules are ordered as in Odoo, so `odoo_method` shows the override that wins last.
 
 ### Changed
-- New snapshot data (revision 2, release `snapshots-v4-r2`). A downloaded older file is replaced by itself on first use. Older files keep working, and data built from your own checkout is never replaced: build it again with `sudoo snapshot build-v4`.
+- New snapshot data (revision 2, release `snapshots-v4-r2`). An older file that sudoo downloaded is replaced automatically on first use. Older files keep working, and data built from your own checkout is never replaced: build it again with `sudoo snapshot build-v4`.
 
 ## 1.1.1 - 2026-12-22
 

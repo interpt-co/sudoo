@@ -61,7 +61,7 @@ class ViewCollector:
 
     def rows(self) -> list[tuple[Any, ...]]:
         defaults = {"model": "", "inherit_id": "", "priority": 16, "field_refs_json": "[]", "name": "", "active": 1}
-        rows = []
+        rows: list[tuple[Any, ...]] = []
         for view in self._views.values():
             if "arch" not in view:
                 continue  # a change to a record of a module that is not part of this source tree
