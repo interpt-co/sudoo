@@ -89,6 +89,11 @@ class ModuleSource:
         """Data and demo files in the order Odoo loads them."""
         return list(dict.fromkeys([*self.data_files, *self._manifest_list("demo_xml", "demo")]))
 
+    def file(self, rel: str) -> Path | None:
+        """A file that the manifest names, or None when the module does not have it."""
+        path = self.path / rel
+        return path if stays_inside(rel) and path.is_file() else None
+
     @cached_property
     def python_files(self) -> list[SourceFile]:
         files = []
@@ -183,6 +188,12 @@ class ModuleSource:
                 if rec.get("model") == "res.groups" and xml_id.startswith(f"{self.name}."):
                     files.setdefault(xml_id, src.rel)
         return files
+
+
+def stays_inside(rel: str) -> bool:
+    """Whether a path from a manifest stays in the folder of the module. The check looks at nothing outside it."""
+    path = Path(rel)
+    return not path.anchor and ".." not in path.parts
 
 
 def qualify(xml_id: str, module: str) -> str:
