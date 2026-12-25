@@ -19,6 +19,7 @@ from sudoo.intelligence.module_source import (
     class_values,
     read_model_classes,
 )
+from sudoo.intelligence.owl_checks import check_owl
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.intelligence.xml_checks import check_xml_files
 from sudoo.knowledge.playbooks import _ver_num, changed_by
@@ -53,6 +54,7 @@ def check_custom_module(
     check_xml_files(module, scope, vnum, report)
     check_access(module, scope, vnum, report)
     _check_frontend_files(module.path, vnum, report)
+    check_owl(module.path, vnum, report)
     _check_migration_scripts(module, report)
     return report
 

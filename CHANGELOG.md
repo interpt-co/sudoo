@@ -34,11 +34,11 @@
 - The change lists are checked against real Odoo: every renamed or removed model, field and module. Wrong entries are gone, for example that `sale_subscription` was merged into `sale`, and `quantity_done` leads to `quantity`.
 - The upgrade tools and `sudoo kb show` name every step that has no change list, and say when the two versions could not be compared. They no longer call a module compatible.
 - An upgrade from 16.0 to 17.0 is no longer told to use `<list>`.
+- `odoo_check_module` refuses components written for OWL 2 in a module for 20.0: `useState`, `useRef`, `static props`, `t-slot`, and `state.` or `props.` without `this.` in a template. Its advice comes from the same change lists as the guide, so both say the same.
 
 ### Added
 - The change list from Odoo 19.0 to 20.0.
-
-### Added
+- `odoo_diff` says what replaced a model or field that is gone, when the change lists know it.
 - "Not found" answers from a Community snapshot say that Enterprise and custom modules are not covered, also when a filter, a route, a view type or one side of a comparison finds nothing. Every answer names the edition it is about. In `odoo_check_module` everything that such a module could bring along is a warning that says so, never a critical finding.
 
 ### Changed

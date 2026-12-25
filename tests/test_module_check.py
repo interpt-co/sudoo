@@ -653,6 +653,7 @@ OLD_FORMS = {
     "sec_ir_access_20": {"security/ir.model.access.csv": "id,name,model_id/id,group_id/id\n"},
     "owl_patch_two_args": {"static/src/a.js": 'patch(Form.prototype, "my_module.form", {});'},
     "owl_field_registry_descriptor": {"static/src/a.js": 'registry.category("fields").add("x", MyField);'},
+    "owl_version_3_20": {"static/src/a.js": 'import { useState } from "@odoo/owl";'},
 }
 
 
@@ -663,6 +664,12 @@ def test_old_forms_are_reported_from_the_version_and_with_the_words_of_the_guide
         [advice] = [rule.do for rule in GOTCHA_RULES if rule.id == fact]
         told = [f for f in check(db, tmp_path / fact, files).findings if advice in f.fix]
         assert len(told) == (changed_by(fact, float(version)) is not None), fact
+
+
+def test_field_widget_that_is_an_object_with_the_name_of_a_class(odoo19, tmp_path):
+    """Odoo has such objects itself, for example PaymentTermLineIds."""
+    js = 'export const MyField = { component: X };\nregistry.category("fields").add("x", MyField);'
+    assert check(odoo19, tmp_path, {"static/src/a.js": js}).findings == []
 
 
 ONE_RECORD = "def create(self, vals): return super().create({**vals, 'name': vals['name'].strip()})"
