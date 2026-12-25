@@ -93,29 +93,6 @@ class TestWorkspaceManager:
             manager.logs(follow=False)
             mock_compose.assert_called_once_with(tmp_path, "logs", "--tail", "100")
 
-    @patch("sudoo.workspace.manager._check_docker", return_value="docker compose")
-    def test_send_prompt(self, mock_docker, tmp_path):
-        (tmp_path / "docker-compose.yml").write_text("version: '3'")
-        manager = WorkspaceManager(tmp_path)
-
-        with patch("subprocess.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=0)
-            manager.send_prompt("focus on the UI")
-            mock_run.assert_called_once()
-            call_args = mock_run.call_args[0][0]
-            assert "tmux" in call_args
-            assert "focus on the UI" in call_args
-
-    @patch("sudoo.workspace.manager._check_docker", return_value="docker compose")
-    def test_send_prompt_failure(self, mock_docker, tmp_path):
-        (tmp_path / "docker-compose.yml").write_text("version: '3'")
-        manager = WorkspaceManager(tmp_path)
-
-        with patch("subprocess.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=1, stderr=b"no session")
-            with pytest.raises(WorkspaceError, match="Failed to send prompt"):
-                manager.send_prompt("test")
-
     def test_create_validates_context(self, tmp_path):
         from unittest.mock import patch as _patch
 

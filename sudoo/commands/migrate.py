@@ -5,8 +5,8 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
-from sudoo.services.sources import ensure_knowledge_base
 from sudoo.utils.terminal import console, error, info, success
 
 
@@ -55,17 +55,11 @@ def analyze(
         raise typer.Exit(1)
 
     from_version, to_version = _resolve_versions(module, from_version, to_version)
-    ensure_knowledge_base(from_version, to_version)
-
     info(f"Analyzing {module.name} for migration from {from_version} to {to_version}")
 
-    try:
-        analyzer = MigrationAnalyzer()
-        report = analyzer.analyze(module, from_version, to_version)
-        report.print_report(console)
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    analyzer = MigrationAnalyzer()
+    report = analyzer.analyze(module, from_version, to_version)
+    report.print_report(console)
 
 
 def generate(
@@ -112,49 +106,37 @@ def generate(
         info("Starting autonomous workspace...")
         manager = WorkspaceManager(ctx.workspace_dir)
 
-        try:
-            urls = manager.summon(ctx)
-            from sudoo.utils.terminal import success as _success
-
-            _success("Workspace ready")
-            console.print()
-            for label, url in urls.items():
-                console.print(f"  [bold]{label}:[/bold] {url}")
-            console.print()
-        except Exception as e:
-            error(str(e))
-            raise typer.Exit(1)
+        urls = manager.summon(ctx)
+        success("Workspace ready")
+        console.print()
+        for label, url in urls.items():
+            console.print(f"  [bold]{label}:[/bold] {url}")
+        console.print()
         return
-
-    ensure_knowledge_base(from_version, to_version)
 
     info(f"Generating migration for {module.name}: {from_version} -> {to_version}")
 
-    try:
-        from sudoo.migration.analyzer import MigrationAnalyzer
-        from sudoo.migration.script_generator import ScriptGenerator
+    from sudoo.migration.analyzer import MigrationAnalyzer
+    from sudoo.migration.script_generator import ScriptGenerator
 
-        analyzer = MigrationAnalyzer()
-        report = analyzer.analyze(module, from_version, to_version)
+    analyzer = MigrationAnalyzer()
+    report = analyzer.analyze(module, from_version, to_version)
 
-        generator = ScriptGenerator()
-        scripts = generator.generate(report, dry_run=dry_run)
+    generator = ScriptGenerator()
+    scripts = generator.generate(report, dry_run=dry_run)
 
-        if dry_run:
-            console.print("\n[bold]Dry run - files that would be generated:[/bold]")
-            for path, content in scripts.items():
-                console.print(f"\n[cyan]{path}[/cyan]")
-                console.print(content)
-        else:
-            for path, content in scripts.items():
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(content)
-                info(f"Generated: {path}")
+    if dry_run:
+        console.print("\n[bold]Dry run - files that would be generated:[/bold]")
+        for path, content in scripts.items():
+            console.print(f"\n[cyan]{escape(str(path))}[/cyan]")
+            console.print(content, markup=False)
+    else:
+        for path, content in scripts.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+            info(f"Generated: {path}")
 
-            success(f"Migration scripts generated for {module.name}")
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+        success(f"Migration scripts generated for {module.name}")
 
 
 def scripts(
@@ -172,26 +154,20 @@ def scripts(
         raise typer.Exit(1)
 
     from_version, to_version = _resolve_versions(module, from_version, to_version)
-    ensure_knowledge_base(from_version, to_version)
-
     info(f"Generating migration scripts for {module.name}: {from_version} -> {to_version}")
 
-    try:
-        analyzer = MigrationAnalyzer()
-        report = analyzer.analyze(module, from_version, to_version)
+    analyzer = MigrationAnalyzer()
+    report = analyzer.analyze(module, from_version, to_version)
 
-        generator = ScriptGenerator()
-        script_files = generator.generate(report, scripts_only=True)
+    generator = ScriptGenerator()
+    script_files = generator.generate(report, scripts_only=True)
 
-        for path, content in script_files.items():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content)
-            info(f"Generated: {path}")
+    for path, content in script_files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        info(f"Generated: {path}")
 
-        success(f"Migration scripts generated for {module.name}")
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    success(f"Migration scripts generated for {module.name}")
 
 
 def breaking_changes(
@@ -205,14 +181,8 @@ def breaking_changes(
         error("Both --from and --to versions are required")
         raise typer.Exit(1)
 
-    ensure_knowledge_base(from_version, to_version)
-
     info(f"Breaking changes from {from_version} to {to_version}")
 
-    try:
-        loader = KnowledgeLoader()
-        changes = loader.load(from_version, to_version)
-        changes.print_summary(console)
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    loader = KnowledgeLoader()
+    changes = loader.load(from_version, to_version)
+    changes.print_summary(console)

@@ -169,29 +169,29 @@ class VersionChanges:
         if self.model_renames:
             console.print(f"[cyan]Model renames ({len(self.model_renames)}):[/cyan]")
             for r in self.model_renames:
-                console.print(f"  {r.old} -> {r.new}")
+                console.print(f"  {r.old} -> {r.new}", markup=False)
 
         if self.field_renames:
             console.print(f"\n[cyan]Field renames ({len(self.field_renames)}):[/cyan]")
             for r in self.field_renames:
                 note = f" ({r.note})" if r.note else ""
-                console.print(f"  {r.model}.{r.old} -> {r.new}{note}")
+                console.print(f"  {r.model}.{r.old} -> {r.new}{note}", markup=False)
 
         if self.field_removals:
             console.print(f"\n[cyan]Field removals ({len(self.field_removals)}):[/cyan]")
             for r in self.field_removals:
                 note = f" ({r.note})" if r.note else ""
-                console.print(f"  {r.model}.{r.field}{note}")
+                console.print(f"  {r.model}.{r.field}{note}", markup=False)
 
         if self.field_value_changes:
             console.print(f"\n[cyan]Field value changes ({len(self.field_value_changes)}):[/cyan]")
             for c in self.field_value_changes:
-                console.print(f"  {c.model}.{c.field}: '{c.old_value}' -> '{c.new_value}'")
+                console.print(f"  {c.model}.{c.field}: '{c.old_value}' -> '{c.new_value}'", markup=False)
 
         if self.field_attribute_changes:
             console.print(f"\n[cyan]Field attribute changes ({len(self.field_attribute_changes)}):[/cyan]")
             for c in self.field_attribute_changes:
-                console.print(f"  {c.model}.{c.field}.{c.attribute}: '{c.old_value}' -> '{c.new_value}'")
+                console.print(f"  {c.model}.{c.field}.{c.attribute}: '{c.old_value}' -> '{c.new_value}'", markup=False)
 
         if self.selection_changes:
             console.print(f"\n[cyan]Selection changes ({len(self.selection_changes)}):[/cyan]")
@@ -201,25 +201,25 @@ class VersionChanges:
                     parts.append(f"+{c.added_keys}")
                 if c.removed_keys:
                     parts.append(f"-{c.removed_keys}")
-                console.print(f"  {c.model}.{c.field}: {', '.join(parts)}")
+                console.print(f"  {c.model}.{c.field}: {', '.join(parts)}", markup=False)
 
         if self.view_changes:
             console.print(f"\n[cyan]View changes ({len(self.view_changes)}):[/cyan]")
             for c in self.view_changes:
                 if c.old and c.new:
-                    console.print(f"  [{c.type}] {c.old} -> {c.new}")
+                    console.print(f"  [{c.type}] {c.old} -> {c.new}", markup=False)
                 elif c.element and c.attribute:
-                    console.print(f"  [{c.type}] {c.element}: removed '{c.attribute}'")
+                    console.print(f"  [{c.type}] {c.element}: removed '{c.attribute}'", markup=False)
 
         if self.view_arch_changes:
             console.print(f"\n[cyan]View arch changes ({len(self.view_arch_changes)}):[/cyan]")
             for c in self.view_arch_changes:
-                console.print(f"  [{c.change_type}] {c.xml_id}: {c.description}")
+                console.print(f"  [{c.change_type}] {c.xml_id}: {c.description}", markup=False)
 
         if self.method_renames:
             console.print(f"\n[cyan]Method renames ({len(self.method_renames)}):[/cyan]")
             for r in self.method_renames:
-                console.print(f"  {r.model}.{r.old}() -> {r.new}()")
+                console.print(f"  {r.model}.{r.old}() -> {r.new}()", markup=False)
 
         if self.method_signature_changes:
             console.print(f"\n[cyan]Method signature changes ({len(self.method_signature_changes)}):[/cyan]")
@@ -231,7 +231,7 @@ class VersionChanges:
                     parts.append(f"-params: {c.params_removed}")
                 if c.decorators_changed:
                     parts.append("decorators changed")
-                console.print(f"  {c.model}.{c.method}(): {', '.join(parts)}")
+                console.print(f"  {c.model}.{c.method}(): {', '.join(parts)}", markup=False)
 
         if self.controller_changes:
             console.print(f"\n[cyan]Controller changes ({len(self.controller_changes)}):[/cyan]")
@@ -243,20 +243,20 @@ class VersionChanges:
                     parts.append("auth")
                 if c.params_changed:
                     parts.append("params")
-                console.print(f"  {c.controller}.{c.method}: {', '.join(parts)} changed")
+                console.print(f"  {c.controller}.{c.method}: {', '.join(parts)} changed", markup=False)
 
         if self.js_changes:
             console.print(f"\n[cyan]JS/OWL changes ({len(self.js_changes)}):[/cyan]")
             for c in self.js_changes:
                 if c.type == "asset_bundle_move":
-                    console.print(f"  [{c.type}] {c.module}: {c.from_bundle} -> {c.to_bundle}")
+                    console.print(f"  [{c.type}] {c.module}: {c.from_bundle} -> {c.to_bundle}", markup=False)
                 elif c.old and c.new:
-                    console.print(f"  [{c.type}] {c.old} -> {c.new}")
+                    console.print(f"  [{c.type}] {c.old} -> {c.new}", markup=False)
 
         if self.gotchas:
             console.print(f"\n[cyan]Migration gotchas ({len(self.gotchas)}):[/cyan]")
             for g in self.gotchas:
-                console.print(f"  [{g.severity}] {g.area}: {g.description}")
+                console.print(f"  [{g.severity}] {g.area}: {g.description}", markup=False)
 
         total = (
             len(self.model_renames)

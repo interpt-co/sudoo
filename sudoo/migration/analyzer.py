@@ -71,9 +71,9 @@ def _print_impact(console, impact: MigrationImpact) -> None:
     """Print a single impact."""
     prefix = "[auto]" if impact.auto_fixable else "[manual]"
     location = f" ({impact.file}:{impact.line})" if impact.file else ""
-    console.print(f"  {prefix} [{impact.category}] {impact.description}{location}")
+    console.print(f"  {prefix} [{impact.category}] {impact.description}{location}", markup=False)
     if impact.fix_description:
-        console.print(f"    Fix: {impact.fix_description}")
+        console.print(f"    Fix: {impact.fix_description}", markup=False)
 
 
 class MigrationAnalyzer:
