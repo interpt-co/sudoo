@@ -739,11 +739,36 @@ def test_group_field_was_renamed_on_every_model(odoo19, tmp_path):
     messages = found(check(odoo19, tmp_path, {"views/v.xml": odoo_file(*records)}))
     assert ["`group_ids`" in m for m in messages] == [True] * 5
 
-    use = '_inherit = "sale.order"\n{}def users(self): return self.env["res.users"].search([("groups_id", "=", 1)])'
-    [message] = found(check(odoo19, tmp_path / "old", {"models/a.py": model(use.format(""))}))
-    assert "Use `group_ids`" in message
-    own = 'groups_id = fields.Many2many("res.groups")\n'
-    assert found(check(odoo19, tmp_path / "own", {"models/a.py": model(use.format(own))})) == []
+
+USERS = """
+from odoo import fields, models
+class Doc(models.Model):
+    _inherit = "sale.order"
+    boss_id = fields.Many2one("res.users", domain=[("groups_id", "!=", False)])
+    group_ids = fields.Many2many("res.groups", "my_doc_groups_rel", "doc_id", "groups_id")
+    def users(self, someone, values):
+        self.env["res.users"].sudo().search([("name", "=", "A"), ("groups_id", "in", self.group_ids.ids)])
+        self.env["res.users"].create([{"name": "A", "groups_id": []}])
+        self.env.user.write({"groups_id": []})
+        for user in self.boss_id:
+            print(user.groups_id)
+        self.mapped("boss_id.groups_id")
+        self.env.user.group_ids = []
+        someone.write({"groups_id": []})
+        return values.get("name") or values["groups_id"]
+"""
+
+
+def test_old_name_of_the_groups_of_a_user_in_code(odoo19, tmp_path):
+    report = check(odoo19, tmp_path / "used", {"models/a.py": USERS})
+    messages = found(report)
+    assert [message.split(":")[1] for message in messages] == ["5", "8", "9", "10", "12", "13"]
+    assert all("`groups_id` of `res.users`" in m and "Renamed to `group_ids`" in m for m in messages)
+    assert [message.split(":")[1] for message in found(report, "warning")] == ["15", "16"]
+
+    # A model can have a field of that name itself.
+    own = '_inherit = "sale.order"\ngroups_id = fields.Many2many("res.groups")\ndef a(self, doc): return doc.groups_id'
+    assert check(odoo19, tmp_path / "own", {"models/a.py": model(own)}).findings == []
 
 
 def test_record_sets_a_field_that_does_not_exist(odoo19, tmp_path):

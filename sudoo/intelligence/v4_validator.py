@@ -19,6 +19,7 @@ from sudoo.intelligence.module_source import (
     class_values,
     read_model_classes,
 )
+from sudoo.intelligence.renamed_field_checks import check_renamed_fields
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.intelligence.xml_checks import check_xml_files
 from sudoo.knowledge.playbooks import _ver_num
@@ -129,7 +130,6 @@ def _check_package_inits(module: ModuleSource, report: ModuleCheckReport) -> Non
 
 
 def _check_python_files(module: ModuleSource, scope: ModuleScope, vnum: float, report: ModuleCheckReport) -> None:
-    own_field = any("groups_id" in cls.fields for cls in module.model_classes)
     for src in module.python_files:
         rel = src.rel
         if src.tree is None:
@@ -215,17 +215,8 @@ def _check_python_files(module: ModuleSource, scope: ModuleScope, vnum: float, r
                                         "Batch outside the loop with `_read_group(..., groupby=[...], aggregates=[...])`.",
                                     )
 
-        # Cross-cutting 19.0+ test/model pitfall: res.users groups_id -> group_ids
-        if vnum >= 19.0 and ("'groups_id'" in src.text or '"groups_id"' in src.text):
-            if ("res.users" in src.text or is_test_file) and not own_field:
-                report.add(
-                    "critical",
-                    "security",
-                    rel,
-                    1,
-                    "`groups_id` on `res.users` was REMOVED in Odoo 19.0+.",
-                    "Use `group_ids` instead of `groups_id`.",
-                )
+        if is_loaded or is_test_file:
+            check_renamed_fields(src, models, scope, report)
 
 
 def _check_osv_imports(tree: ast.Module, rel: str, vnum: float, report: ModuleCheckReport) -> None:
