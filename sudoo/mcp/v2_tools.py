@@ -23,6 +23,7 @@ from sudoo.intelligence.symbol_search import SEARCH_KINDS
 from sudoo.intelligence.v4_store import V4SnapshotDB, selection_values
 from sudoo.intelligence.v4_validator import check_custom_module
 from sudoo.knowledge.playbooks import format_inline_gotchas, get_matching_gotchas, render_guide
+from sudoo.mcp.answer_lines import component_line
 from sudoo.mcp.answer_parts import first_few, in_parts, listing
 from sudoo.mcp.odoo_source import read_source, search_source
 from sudoo.mcp.version_diff import compare_versions
@@ -590,21 +591,12 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         except Exception as exc:
             return f"Error: {exc}"
 
-        def component(c: dict[str, Any]) -> str:
-            props, services, hooks = (
-                json.loads(c[key] or "[]") for key in ("props_json", "services_json", "hooks_json")
-            )
-            return (
-                f"- **`{c['name']}`** extends `{c['extends']}` | template=`{c['template'] or '-'}` "
-                f"| props={props} | services={services} | hooks={hooks} (`{c['file_path']}:{c['line_no']}`)"
-            )
-
         def template(t: dict[str, Any]) -> str:
             inherits = f" inherits `{t['t_inherit']}` ({t['t_inherit_mode']})" if t["t_inherit"] else ""
             return f"- **`{t['t_name']}`**{inherits} (`{t['file_path']}:{t['line_no']}`)"
 
         sections: dict[str, tuple[str, Callable[[dict[str, Any]], str]]] = {
-            "components": ("OWL / JS Components", component),
+            "components": ("OWL / JS Components", component_line),
             "registries": (
                 "JS Registries",
                 lambda r: (
@@ -623,6 +615,11 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             ),
         }
         lines = [f"# Frontend Query `{query}` ({db.label}, kind={kind})", ""]
+        if res.get("components"):
+            lines += [
+                "In props `name?` can be left out, and `...name` stands for a list of settings from somewhere else.",
+                "",
+            ]
         for key, (title, line) in sections.items():
             lines += listing(title, res.get(key) or [], shown, line, most=30)
 

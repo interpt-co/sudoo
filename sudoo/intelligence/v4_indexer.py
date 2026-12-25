@@ -28,6 +28,7 @@ from typing import Any
 
 from lxml import etree
 
+from sudoo.intelligence.js_components import read_components
 from sudoo.intelligence.module_parser import (
     _ast_to_str,
     _detect_super_calls,
@@ -610,16 +611,8 @@ def _parse_addon_xml_and_security(
 # OWL / JS / Static QWeb / Asset Bundles Parser
 # ---------------------------------------------------------------------------
 
-_RE_JS_CLASS = re.compile(r"class\s+(\w+)\s+extends\s+([\w.]+)")
 _RE_JS_IMPORT = re.compile(
     r"import\s+(?:(?P<default>\w+)\s*,?\s*)?(?:\{(?P<named>[^}]+)\}\s*)?from\s+[\"'](?P<src>[^\"']+)[\"']"
-)
-_RE_JS_STATIC_TMPL = re.compile(r"static\s+template\s*=\s*[\"']([^\"']+)[\"']")
-_RE_JS_PROPS = re.compile(r"static\s+props\s*=\s*\{([^}]{1,1500})\}", re.DOTALL)
-_RE_JS_PROP_KEY = re.compile(r"^\s*[\"']?(\w+)[\"']?\s*:", re.MULTILINE)
-_RE_JS_SERVICE = re.compile(r"useService\(\s*[\"']([^\"']+)[\"']\s*\)")
-_RE_JS_HOOK = re.compile(
-    r"\b(useState|useRef|useEffect|onWillStart|onMounted|onWillUnmount|onPatched|onWillUpdateProps|useSubEnv|useEnv|useComponent)\s*\("
 )
 _RE_JS_REG = re.compile(
     r"registry\s*\.\s*category\(\s*[\"']([^\"']+)[\"']\s*\)\s*\.\s*add\(\s*[\"']([^\"']+)[\"']\s*,\s*([^,\)\n]+)"
@@ -662,27 +655,21 @@ def _parse_addon_frontend(
         file_rel = f"{rel_addon_root}/{js_file.relative_to(addon_dir)}"
         imports = [m.group("src") for m in _RE_JS_IMPORT.finditer(content)][:25]
 
-        for m in _RE_JS_CLASS.finditer(content):
-            cname, cext = m.group(1), m.group(2)
-            lineno = content[: m.start()].count("\n") + 1
-            body = content[m.end() : m.end() + 4000]
-            tmpl = ""
-            tm = _RE_JS_STATIC_TMPL.search(body)
-            if tm:
-                tmpl = tm.group(1)
-            else:
-                ta = re.search(rf"\b{re.escape(cname)}\.template\s*=\s*[\"']([^\"']+)[\"']", content)
-                if ta:
-                    tmpl = ta.group(1)
-            props: list[str] = []
-            pm = _RE_JS_PROPS.search(body)
-            if pm:
-                props = _RE_JS_PROP_KEY.findall(pm.group(1))[:30]
-            services = sorted(set(_RE_JS_SERVICE.findall(body)))
-            hooks = sorted(set(_RE_JS_HOOK.findall(body)))
-            comp_rows.append(
-                (cname, cext, tmpl, _cj(props), _cj(services), _cj(hooks), _cj(imports), module_name, file_rel, lineno)
+        comp_rows += [
+            (
+                component.name,
+                component.extends,
+                component.template,
+                _cj(component.props),
+                _cj(component.services),
+                _cj(component.hooks),
+                _cj(imports),
+                module_name,
+                file_rel,
+                component.line,
             )
+            for component in read_components(content)
+        ]
 
         for m in _RE_JS_REG.finditer(content):
             lineno = content[: m.start()].count("\n") + 1
