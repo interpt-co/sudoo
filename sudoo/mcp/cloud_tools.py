@@ -235,13 +235,21 @@ _LOCAL_NAMES = {
     "control_odoo_branch": "sudoo_cloud_control",
     "manage_odoo_backups": "sudoo_cloud_backups",
     "get_odoo_project": "sudoo_cloud_branches",
+    "use write_odoo_files and trigger_odoo_build instead, or the person changes": "the person changes",
     "write_odoo_files": "a git push to this branch",
+    "read_odoo_files": "the Git repository",
     "delete_odoo_project": "deleting the project in the console",
     # An answer about the plan has the address of the page for it in billing_url.
     "Call get_odoo_checkout_url": "Send the person to billing_url",
     "get_odoo_checkout_url": "the page at billing_url",
     "get_odoo_portal_url": "the same page",
 }
+# For files that changed in Sudoo and in the connected repository. The advice of the server needs its tools for files.
+_CHANGED_ON_BOTH_SIDES = (
+    "Both versions are kept, and nothing was sent to the repository. Ask the person to open the project's Git page in "
+    "the console and to push the branches from there. The version in Sudoo is then the newest one in the repository, and "
+    "the other one is in its history. Pull, bring back the changes that are missing now, and push."
+)
 _REMOTE_NAME = re.compile(rf"\b({'|'.join(_LOCAL_NAMES)})\b")
 
 
@@ -468,7 +476,11 @@ def sudoo_cloud_branches(project_id: str) -> str:
     project, err = _resolve_project(project_id)
     if err is not None:
         return err
-    return _result(_call_cloud_tool("list_odoo_branches", {"project_id": project.get("id")}), **_about(project))
+    res = _call_cloud_tool("list_odoo_branches", {"project_id": project.get("id")})
+    for branch in (res["data"].get("branches") or []) if isinstance(res.get("data"), dict) else []:
+        if isinstance(branch, dict) and isinstance(branch.get("changed_on_both_sides"), dict):
+            branch["changed_on_both_sides"]["next"] = _CHANGED_ON_BOTH_SIDES
+    return _result(res, **_about(project))
 
 
 def sudoo_cloud_deploy(

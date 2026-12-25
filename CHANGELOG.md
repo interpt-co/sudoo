@@ -43,7 +43,7 @@
 - `sudoo snapshot info` reads the current data files, and lists all of them when no file is given.
 - Reading a module and building data work on Python 3.14.
 - `sudoo_cloud_promote` and the other Sudoo Cloud tools ask which branch is meant when a project has several staging or development branches, and which project when two have the same name, instead of taking the first one. Every answer names the project and the branch.
-- The advice of Sudoo Cloud on the next step names only what this program has, and a build that failed is answered with `"ok": false`.
+- The advice of Sudoo Cloud on the next step names only what this program has, and a build that failed is answered with `"ok": false`. When a file changed both in Sudoo and in the connected repository, `sudoo_cloud_branches` says how to bring the two together with Git.
 - The commands in the setup texts get sudoo from its public repository. Commands that download or build data name the folder that the server reads.
 - `sudoo_cloud_deploy` explains that a new build replaces the test database, and `mode="update_current"` keeps it. `sudoo_cloud_backups` can restore a backup.
 - The steps for adding the Sudoo Cloud token work when sudoo was added before, and sudoo is then there in every folder.
