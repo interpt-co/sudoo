@@ -27,6 +27,7 @@ V4_SCHEMA_VERSION = 4
 # older revision still work and are replaced as soon as the new ones are published.
 # 2: views know their mode, whether they are active, their name and their creation order, and are not cut.
 #    Access rights, rules and actions carry the real name of their model, and annotated fields are there.
+#    Modules know which others make Odoo install them.
 V4_DATA_REVISION = 2
 
 V4_DDL = """
@@ -51,7 +52,8 @@ CREATE TABLE IF NOT EXISTS modules (
     depends_json TEXT NOT NULL DEFAULT '[]',
     data_json TEXT NOT NULL DEFAULT '[]',
     assets_json TEXT NOT NULL DEFAULT '{}',
-    auto_install INTEGER NOT NULL DEFAULT 0
+    auto_install INTEGER NOT NULL DEFAULT 0,
+    installs_with_json TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS models (
@@ -401,6 +403,57 @@ class V4SnapshotDB:
             "exist and is only not visible here, so do not conclude that it was removed. With an Enterprise source "
             f"checkout, `sudoo snapshot build-v4 {self.version}` builds an index that includes it."
         )
+
+    # ------------------------------------------------------------------
+    # Which module brings what (used by the module check)
+    # ------------------------------------------------------------------
+
+    def module_depends(self) -> dict[str, list[str]]:
+        rows = self._conn.execute("SELECT name, depends_json FROM modules")
+        return {r["name"]: json.loads(r["depends_json"]) for r in rows}
+
+    def installs_with(self, module_name: str) -> list[str]:
+        """The modules that together make Odoo install this one by itself. Empty when it never does that."""
+        row = self._conn.execute("SELECT installs_with_json FROM modules WHERE name = ?", (module_name,)).fetchone()
+        return json.loads(row["installs_with_json"]) if row else []
+
+    def _model_row(self, model_name: str) -> sqlite3.Row | None:
+        return self._conn.execute(
+            "SELECT inherit_chain_json, inherits_map_json, source_modules_json FROM models WHERE name = ?",
+            (model_name,),
+        ).fetchone()
+
+    def model_modules(self, model_name: str) -> list[str]:
+        """The Odoo modules that define or extend a model, the one that defines it first."""
+        row = self._model_row(model_name)
+        return json.loads(row["source_modules_json"]) if row else []
+
+    def model_parents(self, model_name: str) -> list[str]:
+        """The models a model takes fields from, through `_inherit` or `_inherits`."""
+        row = self._model_row(model_name)
+        if row is None:
+            return []
+        return [
+            m
+            for m in [*json.loads(row["inherit_chain_json"]), *json.loads(row["inherits_map_json"])]
+            if m != model_name
+        ]
+
+    def model_field_rows(self, model_name: str) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT field_name, source_module, comodel_name, compute FROM model_fields WHERE model_name = ? "
+            "ORDER BY load_rank",
+            (model_name,),
+        )
+        return [dict(r) for r in rows]
+
+    def get_view(self, xml_id: str) -> dict[str, Any] | None:
+        """One view by its complete external id, without guessing."""
+        row = self._conn.execute("SELECT * FROM views WHERE xml_id = ?", (xml_id,)).fetchone()
+        return dict(row) if row else None
+
+    def has_group(self, xml_id: str) -> bool:
+        return self._conn.execute("SELECT 1 FROM security_groups WHERE xml_id = ?", (xml_id,)).fetchone() is not None
 
     # ------------------------------------------------------------------
     # Unified FTS5 + exact search

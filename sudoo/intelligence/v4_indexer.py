@@ -85,15 +85,20 @@ def _parse_manifest_full(addon_dir: Path) -> dict[str, Any] | None:
         return None
     if not isinstance(raw, dict):
         return None
+    depends = [str(x) for x in (raw.get("depends") or []) if isinstance(x, str)]
+    # `True` stands for all of depends. A module for some countries only installs itself for a company there.
+    auto_install = raw.get("auto_install") or []
+    installs_with = [str(x) for x in auto_install] if isinstance(auto_install, (list, tuple, set)) else depends
     return {
         "name": str(raw.get("name") or addon_dir.name),
         "version": str(raw.get("version") or ""),
         "category": str(raw.get("category") or ""),
         "summary": str(raw.get("summary") or "")[:300],
-        "depends": [str(x) for x in (raw.get("depends") or []) if isinstance(x, str)],
+        "depends": depends,
         "data": [str(x) for x in (raw.get("data") or []) if isinstance(x, str)],
         "assets": raw.get("assets") if isinstance(raw.get("assets"), dict) else {},
-        "auto_install": 1 if raw.get("auto_install") else 0,
+        "auto_install": 1 if auto_install else 0,
+        "installs_with": [] if raw.get("countries") else installs_with,
     }
 
 
@@ -851,6 +856,7 @@ def build_v4_snapshot(
                 _cj(mf["data"]),
                 _cj(mf["assets"]),
                 mf["auto_install"],
+                _cj(mf["installs_with"]),
             )
         )
 
@@ -924,7 +930,7 @@ def build_v4_snapshot(
             ],
         )
         cur.executemany(
-            "INSERT OR REPLACE INTO modules VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO modules VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             module_rows,
         )
         cur.executemany(

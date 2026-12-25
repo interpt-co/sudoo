@@ -801,9 +801,13 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
         version: str,
         from_version: str | None = None,
     ) -> str:
-        """Validate a custom Odoo module in <50ms against the target version's snapshot: live RelaxNG view validation, live XPath checks, removed fields/imports, security load order, OWL/JS patch arity, N+1 loops, and migration idempotency.
+        """Validate a custom Odoo module against the target version's snapshot: official view format (RelaxNG), the places view changes point at, field and model names in views, records and decorators, removed syntax and imports, files missing from the manifest, access rights, OWL/JS patch arity, N+1 loops, and migration idempotency.
 
-        Always run this before finishing your edits to catch install/runtime errors early!
+        Always run this before finishing your edits to catch install/runtime errors early! Only the Odoo modules reachable
+        through `depends` count as installed. CRITICAL means that Odoo refuses the module or ignores that part of it: fix it.
+        A WARNING can also be something the check cannot see (Odoo Enterprise, another custom module, Studio fields):
+        verify it, and do not remove working code because of it. Other custom modules are read when they stand in the
+        same folder as this one.
 
         Args:
             module_path: Absolute path to the custom module directory containing __manifest__.py.
@@ -819,18 +823,19 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
         except Exception as exc:
             return f"Error checking module: {exc}"
 
-        status = (
-            "PASS (0 critical issues)"
-            if rep.critical_count == 0
-            else f"FAIL ({rep.critical_count} critical, {rep.warning_count} warnings)"
-        )
+        verdict = "PASS" if rep.critical_count == 0 else "FAIL"
         lines = [
-            f"# Module Check: `{rep.module_name}` (Odoo {rep.target_version}) -> **{status}**",
-            f"Checked {rep.views_checked} view(s), {rep.rng_validated} RelaxNG schema(s), {rep.xpaths_verified} live XPath(s).",
-            "",
+            f"# Module Check: `{rep.module_name}` (Odoo {rep.target_version}) -> "
+            f"**{verdict} ({rep.critical_count} critical, {rep.warning_count} warnings)**",
+            f"Compared with {db.label}: {rep.views_checked} view(s), {rep.anchors_verified} change(s) to other views, "
+            f"{rep.fields_verified} field name(s) in views, {rep.rng_validated} view(s) against Odoo's official format.",
         ]
+        if rep.unseen_modules:
+            names = ", ".join(f"`{name}`" for name in rep.unseen_modules)
+            lines.append(f"Not checked: everything that comes from {names}, because this snapshot does not have it.")
+        lines.append("")
         if not rep.findings:
-            lines.append("All static, RelaxNG, XPath, security, OWL/JS, and version-compatibility checks passed!")
+            lines.append("No problems found by these checks. An install on a test database is still the final proof.")
             return "\n".join(lines)
 
         order = {"critical": 0, "warning": 1, "info": 2}

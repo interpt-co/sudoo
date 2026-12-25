@@ -187,8 +187,24 @@ def make_snapshot(
                 reminder = fields.Char()
             """
         },
+        depends=["sale", "sms"],
+        auto_install=["sale"],
+    )
+    write_module(addons, "sms")
+    write_module(
+        addons,
+        "sale_pt",
+        {
+            "models/sale.py": """
+            from odoo import fields, models
+            class SaleOrder(models.Model):
+                _inherit = "sale.order"
+                tax_code = fields.Char()
+            """
+        },
         depends=["sale"],
         auto_install=True,
+        countries=["pt"],
     )
     write_module(
         addons,

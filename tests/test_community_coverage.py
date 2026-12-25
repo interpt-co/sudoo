@@ -9,7 +9,7 @@ import pytest
 from mcp.server.fastmcp import FastMCP
 
 from sudoo.mcp.v2_tools import V4Registry, register_v2_tools
-from tests.odoo_tree import make_snapshot
+from tests.odoo_tree import make_snapshot, write_module
 
 QUESTIONS = [
     ("odoo_model", {"model": "helpdesk.ticket"}),
@@ -61,3 +61,15 @@ def test_a_snapshot_with_enterprise_answers_without_the_note(snapshots):
     assert "helpdesk.ticket" in ask(snapshots[False], "odoo_model", model="helpdesk.ticket")
     for tool, arguments in QUESTIONS:
         assert "Community" not in ask(snapshots[False], tool, **arguments)
+
+
+def test_check_report_says_what_was_compared_and_what_was_not(snapshots, tmp_path):
+    module = write_module(tmp_path, "my_module", depends=["sale", "helpdesk"])
+    answer = ask(snapshots[True], "odoo_check_module", module_path=str(module))
+    assert "PASS (0 critical, 1 warnings)" in answer
+    assert "Compared with Odoo 19.0 Community: 0 view(s)" in answer
+    assert "Not checked: everything that comes from `helpdesk`" in answer
+
+    module = write_module(tmp_path, "other_module", depends=["sale"])
+    answer = ask(snapshots[True], "odoo_check_module", module_path=str(module))
+    assert "No problems found by these checks" in answer

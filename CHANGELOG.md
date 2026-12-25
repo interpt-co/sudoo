@@ -10,12 +10,16 @@
 - `view_type` `list` and `tree` mean the same in every version, and when a model has no view of a type the answer lists what it has.
 - Modules are ordered as in Odoo, so `odoo_method` shows the override that wins last.
 - Two programs that download the same snapshot at the same moment no longer disturb each other.
-- `odoo_check_module` really validates list, search, calendar, pivot, graph and activity views with Odoo's RelaxNG schemas. Before, no schema could be loaded and the report still counted them.
+- `odoo_check_module` really validates list, search, calendar, pivot, graph and activity views with Odoo's RelaxNG schemas, also after a change to a standard view. Before, no schema could be loaded and the report still counted them.
+- `odoo_check_module` tests every change of a view (also the short form such as `<field name="..." position="after">` and changes to QWeb templates), and looks up field names in views, records and decorators, including paths such as `order_line.tax_ids`.
+- `odoo_check_module` knows what the module itself adds, what another custom module in the same folder adds, and which Odoo modules `depends` really installs. A place, field or model from a module that is not in `depends` is reported with the module to add.
+- `odoo_check_module` reports data and access files that the manifest does not list, and models and wizards without access rights. An access file may stand before a groups file that it does not need.
+- Version rules: `_sql_constraints` is ignored since 19.0 (critical), `kanban-box` still works in 18.0 (warning) and is gone in 19.0, `groups_id` became `group_ids` on menus, views and actions too, and `odoo.osv` is no longer mentioned before 19.0, where its replacement does not exist. A `create()` without `@api.model_create_multi` is critical only where it fails.
 - Access rights, record rules and actions of models with an underscore in their name (such as `l10n_latam.document.type`) are found under the real name.
 - Relational fields of `res.partner` written with a type annotation (18.0 and later), models outside `models/`, `wizard/` and `report/`, and what a field with `delegate=True` brings along are in the index.
 
 ### Added
-- "Not found" answers from a Community snapshot say that Enterprise and custom modules are not covered.
+- "Not found" answers from a Community snapshot say that Enterprise and custom modules are not covered. In `odoo_check_module` everything that such a module could bring along is a warning that says so, never a critical finding.
 
 ### Changed
 - New snapshot data (revision 2, release `snapshots-v4-r2`). An older file with Community data is replaced automatically on first use. Older files keep working, and data built with Enterprise is never replaced: build it again with `sudoo snapshot build-v4`.
