@@ -21,6 +21,7 @@
 - `odoo_search_source` searches text with special characters as it is (`def action_confirm(`, `-> str`), says when an expression is not valid, the search failed or lines were left out, works when the source folder is a link, and names the real reason when there is no source folder. Other answers name it only where it can be used.
 - A server that is reached over HTTP (`streamable-http`, `sse`) listens on this computer only unless `SUDOO_MCP_HOST` says otherwise, and starts only with a password in `SUDOO_MCP_PASSWORD`. The assistant sends it as `Authorization: Bearer <password>`. The server also answers under its real host name now.
 - The first question about a version no longer makes the server look dead: tools work in the background and tell the assistant how much of the data has arrived. `odoo_diff` gets both versions at the same time, and older data is renewed when the server starts.
+- Questions asked at the same moment each get their own answer. Some ended in an error or showed what belonged to another question, also over the HTTP bridge.
 - Data is only used when its checksum is right. When the list of checksums cannot be read, the download stops and the next question tries again.
 - A download that fails says why and what to do: proxy, certificate, disk space, the address, the folder and the command that tries again.
 - `sudoo snapshot build-v4` finds the source through `ODOO_SOURCE_PATH`, writes to the folder that the server reads, and fails when there is nothing to build.

@@ -11,6 +11,7 @@ import json
 import logging
 import shlex
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -325,30 +326,46 @@ FROM main.views AS v
 """
 
 
+class _PerThread(threading.local):
+    """The open file and the compiled schemas, made again for every thread that asks.
+
+    Tools run in threads. Two threads with one connection get each other's rows, or an error.
+    """
+
+    def __init__(self, path: Path) -> None:
+        # immutable=1 guarantees read-only access on readOnlyRootFilesystem containers without -shm/-wal files.
+        self.conn = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+        self.conn.row_factory = sqlite3.Row
+        self.meta = dict(self.conn.execute("SELECT key, value FROM meta").fetchall())
+        self.data_revision = int(self.meta.get("data_revision", "1"))
+        if self.data_revision < 2:
+            self.conn.execute("PRAGMA temp_store = MEMORY")  # the container has a read-only disk
+            self.conn.execute(_REVISION_1_VIEWS)
+        self.schemas: dict[str, etree.RelaxNG] = {}
+
+
 class V4SnapshotDB:
-    """Fast, read-only, direct-query handle for one Odoo version's SQLite v4 snapshot."""
+    """Fast, read-only, direct-query handle for one Odoo version's SQLite v4 snapshot. Threads can share it."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        # immutable=1 guarantees read-only access on readOnlyRootFilesystem containers without -shm/-wal files.
-        self._conn = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True, check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        meta = dict(self._conn.execute("SELECT key, value FROM meta").fetchall())
+        self._own = _PerThread(path)
+        meta = self._own.meta
         sv = int(meta.get("schema_version", "0"))
         if sv != V4_SCHEMA_VERSION:
             self._conn.close()
             raise ValueError(f"Expected SQLite v4 schema (got v{sv}) at {path}")
         self.version: str = meta.get("odoo_version", path.stem)
         self.source_root: str = meta.get("source_root", "")
-        self.data_revision = int(meta.get("data_revision", "1"))
-        if self.data_revision < 2:
-            self._conn.execute("PRAGMA temp_store = MEMORY")  # the container has a read-only disk
-            self._conn.execute(_REVISION_1_VIEWS)
+        self.data_revision = self._own.data_revision
         self.built_at: str = meta.get("built_at", "")
         # The snapshots that download by themselves hold Odoo Community only.
         self.is_community: bool = "community" in (meta.get("edition"), self.source_root)
         self._depends_cache: dict[str, list[str]] | None = None
-        self._rng_cache: dict[str, etree.RelaxNG] = {}
+
+    @property
+    def _conn(self) -> sqlite3.Connection:
+        return self._own.conn
 
     def close(self) -> None:
         self._conn.close()
@@ -694,8 +711,8 @@ class V4SnapshotDB:
         return [str(err) for err in rng.error_log][:8]
 
     def _get_rng(self, filename: str) -> etree.RelaxNG | None:
-        if filename in self._rng_cache:
-            return self._rng_cache[filename]
+        if filename in self._own.schemas:
+            return self._own.schemas[filename]
         row = self._conn.execute("SELECT content FROM rng_schemas WHERE filename = ?", (filename,)).fetchone()
         if row is None:
             return None
@@ -716,7 +733,7 @@ class V4SnapshotDB:
         try:
             doc = etree.fromstring(row["content"].encode("utf-8"), parser=parser)
             compiled = etree.RelaxNG(doc)
-            self._rng_cache[filename] = compiled
+            self._own.schemas[filename] = compiled
             return compiled
         except Exception as exc:
             logger.debug("Could not compile RNG %s: %s", filename, exc)

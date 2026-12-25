@@ -12,7 +12,8 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from sudoo.mcp import background, server
 from sudoo.mcp.background import answer_in_background
 from sudoo.mcp.cloud_tools import CLOUD_TOOL_NAMES
-from sudoo.mcp.v2_tools import V2_TOOL_NAMES
+from sudoo.mcp.v2_tools import V2_TOOL_NAMES, V4Registry, register_v2_tools
+from tests.view_tree import Source
 
 
 @pytest.fixture
@@ -68,3 +69,25 @@ def test_no_lookup_or_cloud_tool_runs_in_the_way_of_the_connection():
     for name in V2_TOOL_NAMES | CLOUD_TOOL_NAMES:
         tool = server.mcp._tool_manager.get_tool(name)
         assert tool.is_async, name
+
+
+async def test_questions_at_the_same_moment_get_their_own_answers(monkeypatch, tmp_path):
+    """An assistant often asks several things at once, and every tool runs in a thread of its own."""
+    monkeypatch.setenv("SUDOO_AUTO_DOWNLOAD", "0")
+    Source.with_sales(tmp_path).build()
+    sales = FastMCP("test")
+    register_v2_tools(sales, V4Registry(tmp_path / "cache"))
+    answer_in_background(sales, V2_TOOL_NAMES)
+    questions = [("odoo_search", {"query": name}) for name in ("sale", "order", "base", "order_form", "nothing")]
+    questions += [("odoo_view", {"target": name}) for name in ("order", "base.no_form")]
+
+    async with create_connected_server_and_client_session(sales) as client:
+
+        async def ask(question: tuple[str, dict[str, str]]) -> str:
+            tool, arguments = question
+            return (await client.call_tool(tool, {"version": "19.0", **arguments})).content[0].text
+
+        alone = [await ask(question) for question in questions]
+        assert len(set(alone)) == len(questions)
+        together = await asyncio.gather(*(ask(question) for question in questions * 30))
+    assert together == alone * 30
