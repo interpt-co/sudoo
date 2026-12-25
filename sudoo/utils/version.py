@@ -13,8 +13,8 @@ MIN_SUPPORTED_VERSION = (16, 0)
 ODOO_PYTHON_VERSIONS: dict[int, str] = {
     19: "3.12",
     18: "3.11",
-    17: "3.10",
-    16: "3.10",
+    17: "3.11",  # some packages of 16.0 and 17.0 can no longer be installed with 3.10
+    16: "3.11",
 }
 
 
