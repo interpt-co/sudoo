@@ -384,6 +384,25 @@ class V4SnapshotDB:
         return frozenset(closed)
 
     # ------------------------------------------------------------------
+    # What this snapshot covers
+    # ------------------------------------------------------------------
+
+    @property
+    def label(self) -> str:
+        return f"Odoo {self.version} Community" if self.is_community else f"Odoo {self.version}"
+
+    @property
+    def coverage_note(self) -> str:
+        """What to add to a "not found" answer, or "" when the snapshot holds every edition."""
+        if not self.is_community:
+            return ""
+        return (
+            "This index covers Odoo Community only. If this belongs to Odoo Enterprise or to a custom module, it can "
+            "exist and is only not visible here, so do not conclude that it was removed. With an Enterprise source "
+            f"checkout, `sudoo snapshot build-v4 {self.version}` builds an index that includes it."
+        )
+
+    # ------------------------------------------------------------------
     # Unified FTS5 + exact search
     # ------------------------------------------------------------------
 

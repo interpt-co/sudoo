@@ -113,6 +113,11 @@ class V4Registry:
 _V4_REG = V4Registry()
 
 
+def _not_found(db: V4SnapshotDB, text: str) -> str:
+    """A "not found" answer, with what this snapshot does not cover: missing there is not missing in Odoo."""
+    return f"{text}\n\n{db.coverage_note}" if db.coverage_note else text
+
+
 def _view_not_found(db: V4SnapshotDB, target: str, view_type: str | None, installed: frozenset[str] | None) -> str:
     """Say which views the model does have, when the one that was asked for does not exist."""
     by_type: dict[str, list[str]] = {}
@@ -122,7 +127,8 @@ def _view_not_found(db: V4SnapshotDB, target: str, view_type: str | None, instal
     if not by_type and installed is not None and db.get_view_row(target):
         return f"View `{target}` needs a module that is not in installed_modules (nor needed by one of them)."
     if not by_type:
-        return f"View `{target}` not found in Odoo {db.version}. Try `odoo_search('{target}', '{db.version}', kind='view')`."
+        hint = f"Try `odoo_search('{target}', '{db.version}', kind='view')`."
+        return _not_found(db, f"View `{target}` not found in {db.label}. {hint}")
     lines = [f"`{target}` has no {view_type or 'form'} view in Odoo {db.version}. It has these:"]
     lines.extend(f"- **{kind}**: {', '.join(ids[:8])}" for kind, ids in by_type.items())
     return "\n".join(lines)
@@ -210,7 +216,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
 
         lines = [f"# Search `{query}` in Odoo {db.version} (kind={kind}, {len(rows)} hits)", ""]
         if not rows:
-            lines.append("No matches found. Try broader tokens or `odoo_search_source`.")
+            lines.append(_not_found(db, "No matches found. Try broader tokens or `odoo_search_source`."))
         else:
             for r in rows:
                 loc = f" (`{r['file_path']}`)" if r.get("file_path") else ""
@@ -249,9 +255,8 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
 
         if info is None:
             sug = db.suggest_models(model)
-            return (
-                f"Model `{model}` not found in Odoo {db.version}. Similar: {', '.join(f'`{s}`' for s in sug) or 'none'}"
-            )
+            similar = ", ".join(f"`{s}`" for s in sug) or "none"
+            return _not_found(db, f"Model `{model}` not found in {db.label}. Similar: {similar}")
 
         flt = (filter_text or "").strip().lower()
         fields_map = info["fields"]
@@ -366,7 +371,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
             return f"Error: {exc}"
 
         if not stack:
-            return f"Method `{model}.{method}` not found in Odoo {db.version}."
+            return _not_found(db, f"Method `{model}.{method}` not found in {db.label}.")
 
         lines = [f"# Method Stack: `{model}.{method}` (Odoo {db.version}, {len(stack)} definition(s))", ""]
         for idx, entry in enumerate(stack, 1):
@@ -430,6 +435,8 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
             else:
                 status = f"FAILED: {xp_res['error']}" if xp_res.get("tested", True) else xp_res["error"]
             lines.extend(["", f"## XPath Live Test: `{xpath}` -> **{status}**"])
+            if not xp_res["valid"] and db.coverage_note:
+                lines.append(db.coverage_note)
             for m in xp_res.get("matches", []):
                 lines.append(f"- `{m}`")
 
@@ -521,7 +528,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
             lines.append("")
 
         if total == 0:
-            lines.append("No frontend matches found. Try broader keywords or `odoo_search_source`.")
+            lines.append(_not_found(db, "No frontend matches found. Try broader keywords or `odoo_search_source`."))
 
         gotchas = get_matching_gotchas(db.version, topics=["owl", "assets"], query=query, limit=3)
         if gotchas:
@@ -599,7 +606,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
             lines.append("")
 
         if not any(sec.values()):
-            lines.append(f"No security records matched `{target}`.")
+            lines.append(_not_found(db, f"No security records matched `{target}`."))
 
         gotchas = get_matching_gotchas(
             db.version, models=[target, "res.groups", "ir.rule"], topics=["security"], limit=3
@@ -635,7 +642,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
             if kind == "module" and (module or query):
                 m = db.get_module(module or query)
                 if not m:
-                    return f"Module `{module or query}` not found in Odoo {db.version}."
+                    return _not_found(db, f"Module `{module or query}` not found in {db.label}.")
                 lines.extend(
                     [
                         f"## Module `{m['name']}` ({m['edition']})",
@@ -662,6 +669,8 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
             else:
                 arts = db.query_artifacts(kind=kind, model=model, module=module, query=query, limit=cap)
                 lines.append(f"## Records ({len(arts)})")
+                if not arts:
+                    lines.append(_not_found(db, "No records matched."))
                 for a in arts:
                     flds = json.loads(a["fields_json"] or "{}")
                     preview = ", ".join(f"{k}={str(v)[:60]}" for k, v in list(flds.items())[:5])
@@ -730,7 +739,9 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
             v1 = db_from.resolve_view(target)
             v2 = db_to.resolve_view(target)
             if not v1 and not v2:
-                return f"Neither model nor view `{target}` found in {db_from.version} or {db_to.version}."
+                return _not_found(
+                    db_to, f"Neither model nor view `{target}` found in {db_from.label} or {db_to.label}."
+                )
             f1 = set(re.findall(r'<field[^>]+name=["\']([^"\']+)["\']', v1["arch"])) if v1 else set()
             f2 = set(re.findall(r'<field[^>]+name=["\']([^"\']+)["\']', v2["arch"])) if v2 else set()
             lines.append(f"- **Removed fields in view**: {sorted(f1 - f2) or 'none'}")

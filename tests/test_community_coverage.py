@@ -1,0 +1,63 @@
+"""The snapshot that downloads by itself has no Enterprise modules. The answers must say so."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import pytest
+from mcp.server.fastmcp import FastMCP
+
+from sudoo.mcp.v2_tools import V4Registry, register_v2_tools
+from tests.odoo_tree import make_snapshot
+
+QUESTIONS = [
+    ("odoo_model", {"model": "helpdesk.ticket"}),
+    ("odoo_method", {"model": "helpdesk.ticket", "method": "action_close"}),
+    ("odoo_view", {"target": "helpdesk.ticket_form"}),
+    ("odoo_view", {"target": "sale.view_order_form", "xpath": "//field[@name='ticket_ids']"}),
+    ("odoo_search", {"query": "helpdesk"}),
+    ("odoo_security", {"target": "helpdesk.ticket"}),
+    ("odoo_frontend", {"query": "helpdesk"}),
+    ("odoo_artifacts", {"kind": "module", "module": "helpdesk_sale"}),
+    ("odoo_artifacts", {"model": "helpdesk.ticket"}),
+    ("odoo_diff", {"target": "helpdesk.stage", "from_version": "19.0", "to_version": "19.0"}),
+]
+
+
+def ask(folder: Path, tool: str, **arguments: object) -> str:
+    server = FastMCP("test")
+    register_v2_tools(server, V4Registry(folder))
+    if tool != "odoo_diff":
+        arguments["version"] = "19.0"
+    result = asyncio.run(server.call_tool(tool, arguments))
+    content = result[0] if isinstance(result, tuple) else result
+    return content[0].text
+
+
+@pytest.fixture(scope="module")
+def snapshots(tmp_path_factory) -> dict[bool, Path]:
+    folders = {}
+    for community_only in (True, False):
+        root = tmp_path_factory.mktemp("odoo")
+        make_snapshot(root, community_only=community_only).close()
+        folders[community_only] = root / "snapshots"
+    return folders
+
+
+@pytest.fixture(autouse=True)
+def _offline(monkeypatch):
+    monkeypatch.setenv("SUDOO_AUTO_DOWNLOAD", "0")
+
+
+@pytest.mark.parametrize(("tool", "arguments"), QUESTIONS)
+def test_not_found_in_community_data_is_not_called_missing_in_odoo(snapshots, tool, arguments):
+    answer = ask(snapshots[True], tool, **arguments)
+    assert "covers Odoo Community only" in answer
+    assert "do not conclude that it was removed" in answer
+
+
+def test_a_snapshot_with_enterprise_answers_without_the_note(snapshots):
+    assert "helpdesk.ticket" in ask(snapshots[False], "odoo_model", model="helpdesk.ticket")
+    for tool, arguments in QUESTIONS:
+        assert "Community" not in ask(snapshots[False], tool, **arguments)

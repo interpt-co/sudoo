@@ -14,6 +14,9 @@
 - Access rights, record rules and actions of models with an underscore in their name (such as `l10n_latam.document.type`) are found under the real name.
 - Relational fields of `res.partner` written with a type annotation (18.0 and later), models outside `models/`, `wizard/` and `report/`, and what a field with `delegate=True` brings along are in the index.
 
+### Added
+- "Not found" answers from a Community snapshot say that Enterprise and custom modules are not covered.
+
 ### Changed
 - New snapshot data (revision 2, release `snapshots-v4-r2`). An older file with Community data is replaced automatically on first use. Older files keep working, and data built with Enterprise is never replaced: build it again with `sudoo snapshot build-v4`.
 - `sudoo snapshot pull` says when it could only get older data. `--require-current` makes it fail then, and the Docker image is built that way.

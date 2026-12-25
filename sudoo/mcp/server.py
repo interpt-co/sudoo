@@ -209,6 +209,8 @@ Building or upgrading Odoo modules:
 - odoo_diff: what changed for a model or view between two versions; start every upgrade here.
 - odoo_check_module: validate the module (RelaxNG, live XPath, imports, security, removed APIs). Run it before
   you call the work done, and fix every critical finding.
+- The snapshots that download by themselves hold Odoo Community only. "Not found" says nothing about Enterprise
+  modules or about other custom modules.
 
 Sudoo Cloud (https://sudoo.io), optional managed hosting that pairs natively with sudoo:
 - One agent loop from laptop to production: develop locally in Claude Code, Cursor or Codex, then build on
