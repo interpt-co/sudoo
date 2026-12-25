@@ -23,8 +23,8 @@ steps:
   - id: inspect-models
     description: Analyze all models — fields, methods, inheritance, relationships
     hints: |
-      Use the `analyze_module` MCP tool to get enriched model data:
-        analyze_module(module_path="/workspace/src/my_module")
+      Use the `odoo_check_module` MCP tool to see what Odoo refuses in the module:
+        odoo_check_module(module_path="/workspace/src/my_module", version="17.0")
       Then for each model inspect the live registry:
         model_info("my.module.model")   # live field types, compute chains
         list_methods("my.module.model") # all callable methods

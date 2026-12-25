@@ -9,8 +9,8 @@ steps:
   - id: analyze-source
     description: Parse and understand the source module structure
     hints: |
-      Use the `analyze_module` or `parse_module` MCP tool to get a full picture of the module:
-        analyze_module(module_path="/workspace/src", from_version="16.0", to_version="17.0")
+      Use the `odoo_check_module` MCP tool to see what the new version refuses in the module:
+        odoo_check_module(module_path="/workspace/src/my_module", version="17.0")
       Or via repl:
         result = env["ir.module.module"].search([("name","=","my_module")])
         model_info("account.move")

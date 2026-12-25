@@ -9,8 +9,7 @@ steps:
   - id: analyze-module
     description: Understand the module's models, methods, and workflows to test
     hints: |
-      Use analyze_module and parse_module MCP tools for a full inventory:
-        analyze_module(module_path="/workspace/src/my_module")
+      Use the parse_module MCP tool for a full inventory:
         parse_module(module_path="/workspace/src/my_module")
       Inspect models in the live registry:
         model_info("my.module.model")

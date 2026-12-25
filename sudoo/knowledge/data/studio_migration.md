@@ -34,7 +34,7 @@ Studio creates inherited views that use xpath expressions to inject fields into 
 If v19 wraps `partner_id` inside a new `<div>`, the xpath still works but may inject into the wrong location. If `partner_id` is removed or renamed, the view breaks entirely.
 
 ### 2. Broken Related Fields (High)
-Studio fields often use `related='partner_id.country_id.code'`. If any segment of this chain changes (field renamed, relation changed), the field breaks.
+Studio fields often use `related='partner_id.country_id.code'`. If Odoo removes a field of this chain without a new one, or a relation points to another model, the field breaks. A field that Odoo only renames is changed in the path by the upgrade.
 
 ### 3. Broken Compute References (High)
 Studio server actions use Python code that references fields and methods:
@@ -49,14 +49,10 @@ Domains in window actions, record rules, and filters reference field names:
 ```python
 [("state", "=", "draft"), ("partner_id.country_id", "=", ref("base.us"))]
 ```
-If `state` selection keys change or fields are renamed, the domain becomes invalid.
+A field or a `state` value that Odoo only renames is changed by the upgrade. If Odoo removes a field, the upgrade takes its condition out, so the domain selects other records.
 
 ### 5. Broken Automation Triggers (High)
-Automated actions trigger on field changes. If the trigger field is renamed:
-```
-trigger_field_names: "state,date_order"
-```
-If `date_order` is renamed to `date`, the automation stops triggering.
+Automated actions start when one of their fields changes (`trigger_field_ids`). A renamed field keeps working. If Odoo removes the only field without a new one, the automation runs on every change of the record.
 
 ## Studio Migration Checklist
 
@@ -99,4 +95,4 @@ They do not change:
 - Python code of server actions and computed fields. The upgrade report lists the ones that name the old field
 - Field names in mail templates
 
-A field that Odoo removes without a new one leaves work in all of these places.
+A field that Odoo removes without a new one is taken out of domains and saved filters. In all the other places it leaves work.

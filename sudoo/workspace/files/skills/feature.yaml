@@ -29,7 +29,7 @@ steps:
     description: Understand the existing code that the feature will extend
     hints: |
       Use MCP tools to deeply understand the current state:
-        analyze_module(module_path="/workspace/src/my_module")
+        parse_module(module_path="/workspace/src/my_module")
         get_model(model="my.module.model", version="17.0")
       Examine the models and methods the feature will touch:
         model_info("my.module.model")
