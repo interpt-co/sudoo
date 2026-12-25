@@ -5,8 +5,10 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
-from sudoo.services.sources import ensure_knowledge_base
+from sudoo.commands.knowledge import complete_changes
+from sudoo.exceptions import MigrationError
 from sudoo.utils.terminal import console, error, info, success
 
 
@@ -15,7 +17,10 @@ def _read_manifest(module_path: Path) -> dict | None:
     for name in ("__manifest__.py", "__openerp__.py"):
         manifest_path = module_path / name
         if manifest_path.is_file():
-            return ast.literal_eval(manifest_path.read_text())
+            try:
+                return ast.literal_eval(manifest_path.read_text(encoding="utf-8"))
+            except (SyntaxError, ValueError) as e:
+                raise MigrationError(f"{manifest_path} is not a manifest that Python can read: {e}") from e
     return None
 
 
@@ -29,9 +34,9 @@ def _resolve_versions(module_path: Path, from_version: str, to_version: str) -> 
                 from_version = f"{parts[0]}.{parts[1]}"
                 info(f"Detected source version from manifest: {from_version}")
 
-    if not to_version and from_version:
-        major = int(from_version.split(".")[0])
-        to_version = f"{major + 1}.0"
+    major = from_version.split(".")[0]
+    if not to_version and major.isdigit():
+        to_version = f"{int(major) + 1}.0"
         info(f"Defaulting target version to: {to_version}")
 
     if not from_version or not to_version:
@@ -55,17 +60,11 @@ def analyze(
         raise typer.Exit(1)
 
     from_version, to_version = _resolve_versions(module, from_version, to_version)
-    ensure_knowledge_base(from_version, to_version)
-
     info(f"Analyzing {module.name} for migration from {from_version} to {to_version}")
 
-    try:
-        analyzer = MigrationAnalyzer()
-        report = analyzer.analyze(module, from_version, to_version)
-        report.print_report(console)
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    complete_changes(from_version, to_version)
+    report = MigrationAnalyzer().analyze(module, from_version, to_version)
+    report.print_report(console)
 
 
 def generate(
@@ -112,49 +111,37 @@ def generate(
         info("Starting autonomous workspace...")
         manager = WorkspaceManager(ctx.workspace_dir)
 
-        try:
-            urls = manager.summon(ctx)
-            from sudoo.utils.terminal import success as _success
-
-            _success("Workspace ready")
-            console.print()
-            for label, url in urls.items():
-                console.print(f"  [bold]{label}:[/bold] {url}")
-            console.print()
-        except Exception as e:
-            error(str(e))
-            raise typer.Exit(1)
+        urls = manager.summon(ctx)
+        success("Workspace ready")
+        console.print()
+        for label, url in urls.items():
+            console.print(f"  [bold]{label}:[/bold] {url}")
+        console.print()
         return
-
-    ensure_knowledge_base(from_version, to_version)
 
     info(f"Generating migration for {module.name}: {from_version} -> {to_version}")
 
-    try:
-        from sudoo.migration.analyzer import MigrationAnalyzer
-        from sudoo.migration.script_generator import ScriptGenerator
+    from sudoo.migration.analyzer import MigrationAnalyzer
+    from sudoo.migration.script_generator import ScriptGenerator
 
-        analyzer = MigrationAnalyzer()
-        report = analyzer.analyze(module, from_version, to_version)
+    complete_changes(from_version, to_version)
+    report = MigrationAnalyzer().analyze(module, from_version, to_version)
 
-        generator = ScriptGenerator()
-        scripts = generator.generate(report, dry_run=dry_run)
+    generator = ScriptGenerator()
+    scripts = generator.generate(report, dry_run=dry_run)
 
-        if dry_run:
-            console.print("\n[bold]Dry run - files that would be generated:[/bold]")
-            for path, content in scripts.items():
-                console.print(f"\n[cyan]{path}[/cyan]")
-                console.print(content)
-        else:
-            for path, content in scripts.items():
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(content)
-                info(f"Generated: {path}")
+    if dry_run:
+        console.print("\n[bold]Dry run - files that would be generated:[/bold]")
+        for path, content in scripts.items():
+            console.print(f"\n[cyan]{escape(str(path))}[/cyan]")
+            console.print(content, markup=False)
+    else:
+        for path, content in scripts.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+            info(f"Generated: {path}")
 
-            success(f"Migration scripts generated for {module.name}")
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+        success(f"Migration scripts generated for {module.name}")
 
 
 def scripts(
@@ -172,26 +159,20 @@ def scripts(
         raise typer.Exit(1)
 
     from_version, to_version = _resolve_versions(module, from_version, to_version)
-    ensure_knowledge_base(from_version, to_version)
-
     info(f"Generating migration scripts for {module.name}: {from_version} -> {to_version}")
 
-    try:
-        analyzer = MigrationAnalyzer()
-        report = analyzer.analyze(module, from_version, to_version)
+    complete_changes(from_version, to_version)
+    report = MigrationAnalyzer().analyze(module, from_version, to_version)
 
-        generator = ScriptGenerator()
-        script_files = generator.generate(report, scripts_only=True)
+    generator = ScriptGenerator()
+    script_files = generator.generate(report, scripts_only=True)
 
-        for path, content in script_files.items():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content)
-            info(f"Generated: {path}")
+    for path, content in script_files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        info(f"Generated: {path}")
 
-        success(f"Migration scripts generated for {module.name}")
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    success(f"Migration scripts generated for {module.name}")
 
 
 def breaking_changes(
@@ -199,20 +180,10 @@ def breaking_changes(
     to_version: Annotated[str, typer.Option("--to", help="Target Odoo version")] = "",
 ) -> None:
     """Show breaking changes between Odoo versions from the knowledge base."""
-    from sudoo.knowledge.loader import KnowledgeLoader
-
     if not from_version or not to_version:
         error("Both --from and --to versions are required")
         raise typer.Exit(1)
 
-    ensure_knowledge_base(from_version, to_version)
-
     info(f"Breaking changes from {from_version} to {to_version}")
 
-    try:
-        loader = KnowledgeLoader()
-        changes = loader.load(from_version, to_version)
-        changes.print_summary(console)
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    complete_changes(from_version, to_version).print_summary(console)

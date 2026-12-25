@@ -83,7 +83,7 @@ Code changes include:
 
 When a custom view's `inherit_id` target no longer exists:
 
-1. **Find the replacement view** — The standard view may have been renamed, moved to another module, or restructured. Use `diff_view` or search the target version snapshot.
+1. **Find the replacement view**: The standard view may have been renamed, moved to another module, or restructured. Use `odoo_diff` with the view, or find it in the target version with `odoo_search`.
 2. **Update the xpath expressions** — If the target view's structure changed, the xpath may need updating even if the view still exists.
 3. **Preserve the visual result** — The customer saw specific fields in specific places. Your job is to reproduce that layout in the new version, not just make the XML valid.
 
@@ -118,7 +118,7 @@ The standard upgrade handles the column rename, but YOUR code still references t
 This is harder — the field existed for a reason:
 
 1. **Understand WHY it was removed** — Was the functionality moved elsewhere? Was it replaced by a different pattern?
-2. **Check for replacement** — Use `diff_model` to see if a new field with similar purpose was added
+2. **Check for replacement**: Use `odoo_diff` with the model to see if a new field with similar purpose was added
 3. **If replaced**: Update references to the new field
 4. **If truly removed**: The functionality may now be handled differently (e.g., computed from other data). Understand the new pattern and adapt.
 
@@ -146,7 +146,7 @@ This is harder — the field existed for a reason:
 ### When a Standard Method is Removed
 
 1. **Find the replacement** — Methods are usually not just deleted; they're refactored
-2. Use `get_method_chain` on the new version to understand how the functionality is now organized
+2. Use `odoo_method` on the new version to understand how the functionality is now organized
 3. If the method was split into multiple methods: update your override to override the correct new method(s)
 4. If merged into another method: move your logic there
 
@@ -165,7 +165,7 @@ Example: `sale_subscription` → `sale` in 17.0.
 
 1. Check if functionality was merged elsewhere (most common)
 2. If truly removed: you need to provide the functionality yourself or remove the dependency
-3. Use `query_version_changes` and the gotchas to understand the context
+3. Compare the models of the two versions with `odoo_diff` to understand the context
 
 ## Common Anti-Patterns (What NOT to Do)
 

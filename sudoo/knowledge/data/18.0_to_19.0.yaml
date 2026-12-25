@@ -97,6 +97,6 @@ gotchas:
     since: "19.0"
   - severity: info
     area: general
-    description: "Always verify model diffs against the compiled 18.0 -> 19.0 AST SQLite snapshot using diff_model and get_migration_plan before editing code."
-    migration: "Run get_migration_plan and validate_module (warm odoo-ls) on a neutralized staging branch before promotion."
+    description: "Compare the models and views that a module uses with odoo_diff before editing code."
+    migration: "Run odoo_check_module, then test the module on a neutralized staging branch before promotion."
     since: "19.0"

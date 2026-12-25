@@ -125,6 +125,10 @@ class ScaffoldError(SudooError):
     exit_code = ExitCode.SCAFFOLD_ERROR
 
 
+class SnapshotError(SudooError):
+    """The data of an Odoo version cannot be downloaded or built."""
+
+
 class KnowledgeError(SudooError):
     """Knowledge base errors."""
 

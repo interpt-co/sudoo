@@ -428,7 +428,7 @@ run_as_odoo '
     . /tmp/sudoo-agent.env
     export SUDOO_CONFIG_DIR=/home/odoo/.config/sudoo ODOO_SOURCE_PATH=/odoo-source
     export DISPLAY=:99 PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers
-    nohup /opt/sudoo-venv/bin/sudoo-agent >>/workspace/.sudoo/agent.log 2>&1 &'
+    nohup /opt/sudoo-venv/bin/python -m sudoo.workspace.agent.server >>/workspace/.sudoo/agent.log 2>&1 &'
 
 # Wait for sudoo-agent to be ready (up to 30s)
 echo "  Waiting for sudoo-agent..."

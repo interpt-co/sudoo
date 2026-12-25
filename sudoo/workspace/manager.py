@@ -89,29 +89,6 @@ class WorkspaceManager:
             args.append("-f")
         return _run_compose(self.workspace_dir, *args)
 
-    def send_prompt(self, message: str) -> None:
-        """Send a prompt to Claude via tmux in the workspace container."""
-        if not (self.workspace_dir / "docker-compose.yml").exists():
-            raise WorkspaceError(f"No workspace found at {self.workspace_dir}")
-        base = _check_docker()
-        cmd = base.split() + [
-            "-f",
-            str(self.workspace_dir / "docker-compose.yml"),
-            "-p",
-            "sudoo-workspace",
-            "exec",
-            "workspace",
-            "tmux",
-            "send-keys",
-            "-t",
-            "claude",
-            message,
-            "Enter",
-        ]
-        result = subprocess.run(cmd, capture_output=True, text=True)
-        if result.returncode != 0:
-            raise WorkspaceError(f"Failed to send prompt: {result.stderr.strip()}")
-
     def summon(self, ctx: WorkspaceContext, open_browser: bool = True) -> dict[str, str]:
         """Full summon flow: render, build, start, return URLs."""
         self.create(ctx)

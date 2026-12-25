@@ -628,3 +628,33 @@ class NEModel(models.Model):
         assert "ne.model" in models_result
         m = models_result["ne.model"]
         assert "name" in m.fields
+
+
+def test_reads_a_module_on_python_3_14(tmp_path):
+    """Python 3.14 has no ast.Str any more. Python 3.12 and 3.13 only warn when it is used."""
+    import warnings
+
+    from sudoo.intelligence.v4_indexer import build_v4_snapshot
+    from sudoo.intelligence.v4_store import V4SnapshotDB
+
+    module = tmp_path / "19.0" / "odoo" / "addons" / "shop"
+    (module / "models").mkdir(parents=True)
+    (module / "__manifest__.py").write_text("{'name': 'Shop', 'depends': ['base'], 'auto_install': True}")
+    (module / "models" / "order.py").write_text(
+        "from odoo import api, fields, http, models\n"
+        "class Order(models.Model):\n"
+        "    _name = 'shop.order'\n"
+        "    _inherits = {'res.partner': 'partner_id'}\n"
+        "    state = fields.Selection([('a', 'A')], 'State', required=True)\n"
+        "    partner_id = fields.Many2one('res.partner', store=False)\n"
+        "    @api.depends('state')\n"
+        "    def _compute(self, given='x'): ...\n"
+        "class Shop(http.Controller):\n"
+        "    @http.route(['/shop'], auth='public', website=True, methods=['GET'], csrf=False)\n"
+        "    def shop(self): ...\n"
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        build_v4_snapshot(tmp_path / "19.0", "19.0", tmp_path / "19.0.sqlite")
+    db = V4SnapshotDB(tmp_path / "19.0.sqlite")
+    assert db.get_model("shop.order")["fields"]["partner_id"]["comodel_name"] == "res.partner"

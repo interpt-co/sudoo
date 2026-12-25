@@ -1,6 +1,6 @@
 """Tests for sources dependency resolution service."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 import typer
@@ -61,76 +61,6 @@ class TestEnsureSources:
         with patch("sudoo.services.git.pull_odoo_repos") as mock_pull:
             ensure_sources("16.0", repos=["odoo"])
             mock_pull.assert_called_once_with("16.0", repos=["odoo"])
-
-
-class TestEnsureKnowledgeBase:
-    """Tests for ensure_knowledge_base function."""
-
-    def test_skips_generation_when_kb_exists(self, mock_config, temp_dir):
-        from sudoo.services.sources import ensure_knowledge_base
-
-        kb_dir = temp_dir / "knowledge"
-        kb_dir.mkdir(parents=True)
-        kb_file = kb_dir / "16.0_to_17.0.yaml"
-        kb_file.write_text("version: {from: '16.0', to: '17.0'}")
-
-        with patch("sudoo.services.git.pull_odoo_repos") as mock_pull:
-            result = ensure_knowledge_base("16.0", "17.0")
-            mock_pull.assert_not_called()
-
-        assert result == kb_file
-
-    def test_generates_kb_when_missing(self, mock_config, temp_dir):
-        from sudoo.services.sources import ensure_knowledge_base
-
-        mock_generator = MagicMock()
-        mock_generator_cls = MagicMock(return_value=mock_generator)
-        mock_generator.generate.return_value = temp_dir / "knowledge" / "16.0_to_17.0.yaml"
-
-        with (
-            patch("sudoo.services.git.pull_odoo_repos") as mock_pull,
-            patch("sudoo.knowledge.generator.KnowledgeGenerator", mock_generator_cls),
-        ):
-            ensure_knowledge_base("16.0", "17.0")
-
-            # ensure_sources called for both versions (sources don't exist, so pull is called)
-            assert mock_pull.call_count == 2
-            mock_generator_cls.assert_called_once_with(temp_dir / "odoo_src")
-            mock_generator.generate.assert_called_once_with("16.0", "17.0")
-
-    def test_skips_pull_when_sources_already_exist(self, mock_config, temp_dir):
-        from sudoo.services.sources import ensure_knowledge_base
-
-        # Create sources for both versions
-        (temp_dir / "odoo" / "16.0" / "odoo").mkdir(parents=True)
-        (temp_dir / "odoo" / "17.0" / "odoo").mkdir(parents=True)
-
-        mock_generator = MagicMock()
-        mock_generator_cls = MagicMock(return_value=mock_generator)
-        mock_generator.generate.return_value = temp_dir / "knowledge" / "16.0_to_17.0.yaml"
-
-        with (
-            patch("sudoo.services.git.pull_odoo_repos") as mock_pull,
-            patch("sudoo.knowledge.generator.KnowledgeGenerator", mock_generator_cls),
-        ):
-            ensure_knowledge_base("16.0", "17.0")
-
-            mock_pull.assert_not_called()
-            mock_generator.generate.assert_called_once_with("16.0", "17.0")
-
-    def test_uses_config_source_path(self, mock_config, temp_dir):
-        from sudoo.services.sources import ensure_knowledge_base
-
-        mock_generator = MagicMock()
-        mock_generator_cls = MagicMock(return_value=mock_generator)
-        mock_generator.generate.return_value = temp_dir / "knowledge" / "18.0_to_19.0.yaml"
-
-        with (
-            patch("sudoo.services.git.pull_odoo_repos"),
-            patch("sudoo.knowledge.generator.KnowledgeGenerator", mock_generator_cls),
-        ):
-            ensure_knowledge_base("18.0", "19.0")
-            mock_generator_cls.assert_called_once_with(mock_config.odoo_source_path)
 
 
 class TestResolveVersions:

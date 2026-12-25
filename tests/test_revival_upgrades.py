@@ -7,16 +7,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi.testclient import TestClient
-from mcp.server.fastmcp import FastMCP
 
-from sudoo.intelligence.deep_diff import DeepDiffEngine
-from sudoo.intelligence.module_parser import FieldDef, MethodDef, ViewDef
-from sudoo.intelligence.snapshot import ModelSnapshot, ModuleManifest, SnapshotStore, VersionSnapshot
-from sudoo.intelligence.sqlite_store import SQLiteSnapshotStore, compile_json_to_sqlite
 from sudoo.knowledge.loader import KnowledgeLoader
-from sudoo.mcp.http_bridge import create_http_bridge_app
-from sudoo.mcp.server import AppContext, apply_tool_profile, diff_field, get_migration_plan
 from sudoo.workspace.agent.providers import (
     anthropic_history_to_openai,
     anthropic_tools_to_openai,
@@ -25,125 +17,6 @@ from sudoo.workspace.agent.providers import (
 from sudoo.workspace.agent.tools import ROOT_ONLY_MCP_TOOLS, ToolRegistry
 from sudoo.workspace.agent.tools.filesystem import read_file, write_file
 from sudoo.workspace.agent.tools.web import validate_public_url
-
-
-def _sample_snapshot(
-    version: str,
-    *,
-    renamed: bool = False,
-    compute_source: str = "def _compute_amount(self):\n    for l in self:\n        l.price_subtotal = l.price_unit\n",
-) -> VersionSnapshot:
-    snap = VersionSnapshot(version=version)
-    snap.modules["sale"] = ModuleManifest(name="Sales", version=f"{version}.1.0", depends=["base"])
-    uom_name = "product_uom_id" if renamed else "product_uom"
-    snap.models["sale.order.line"] = ModelSnapshot(
-        name="sale.order.line",
-        fields={
-            uom_name: FieldDef(
-                name=uom_name,
-                field_type="Many2one",
-                comodel_name="uom.uom",
-                required=True,
-            ),
-            "price_subtotal": FieldDef(
-                name="price_subtotal",
-                field_type="Monetary",
-                compute="_compute_amount",
-                store=True,
-            ),
-        },
-        methods={
-            "_compute_amount": MethodDef(
-                name="_compute_amount",
-                source=compute_source,
-            ),
-        },
-        source_modules=["sale"],
-    )
-    snap.views["sale.view_order_form"] = ViewDef(
-        xml_id="sale.view_order_form",
-        model="sale.order",
-        view_type="form",
-        arch="<form><field name='partner_id'/></form>",
-        source_file="addons/sale/views/sale_order_views.xml",
-    )
-    return snap
-
-
-def test_sqlite_snapshot_roundtrip_and_indexed_queries(tmp_path: Path):
-    snap = _sample_snapshot("18.0")
-    json_path = tmp_path / "18.0.json"
-    SnapshotStore().save(snap, json_path)
-
-    sqlite_path = compile_json_to_sqlite(json_path)
-    assert sqlite_path.is_file()
-
-    store = SQLiteSnapshotStore()
-    loaded = store.load(sqlite_path)
-    assert loaded.version == "18.0"
-    assert "sale.order.line" in loaded.models
-    assert "product_uom" in loaded.models["sale.order.line"].fields
-    assert "sale.view_order_form" in loaded.views
-
-    # Direct indexed lookups without loading full snapshot
-    model = store.get_model(sqlite_path, "sale.order.line")
-    assert model is not None
-    assert model.fields["product_uom"].comodel_name == "uom.uom"
-    assert store.get_model(sqlite_path, "sale.order.line", installed_modules={"other"}) is None
-    assert store.search_models(sqlite_path, "order.line") == ["sale.order.line"]
-    assert store.find_field_models(sqlite_path, "price_subtotal") == [("sale.order.line", "Monetary")]
-    stats = store.stats(sqlite_path)
-    assert stats["models"] == 1
-    assert stats["fields"] == 2
-    assert stats["methods"] == 1
-
-
-async def test_get_migration_plan_detects_field_renames_and_diff_field_compute_change(tmp_path: Path):
-    old_snap = _sample_snapshot(
-        "18.0",
-        renamed=False,
-        compute_source="def _compute_amount(self):\n    return 1\n",
-    )
-    new_snap = _sample_snapshot(
-        "19.0",
-        renamed=True,
-        compute_source="def _compute_amount(self):\n    return 2 * self.discount\n",
-    )
-
-    app_ctx = AppContext(
-        snapshot_builder=SimpleNamespace(),
-        snapshot_store=SnapshotStore(),
-        sqlite_store=SQLiteSnapshotStore(),
-        diff_engine=DeepDiffEngine(),
-        source_path=None,
-        cache_dir=tmp_path,
-    )
-    app_ctx._snapshots["18.0"] = old_snap
-    app_ctx._snapshots["19.0"] = new_snap
-
-    fake_ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=app_ctx))
-
-    # 1. diff_field must surface compute method body change
-    field_report = await diff_field(fake_ctx, "sale.order.line", "price_subtotal", "18.0", "19.0")
-    assert "Compute method changed" in field_report
-    assert "_compute_amount" in field_report
-
-    # 2. get_migration_plan must not drop FieldRenameDiff (.old / .new)
-    mod_dir = tmp_path / "custom_sale_uom"
-    (mod_dir / "models").mkdir(parents=True)
-    (mod_dir / "__manifest__.py").write_text("{'name': 'Custom', 'version': '18.0.1.0.0', 'depends': ['sale']}\n")
-    (mod_dir / "__init__.py").write_text("from . import models\n")
-    (mod_dir / "models" / "__init__.py").write_text("from . import sale_order_line\n")
-    (mod_dir / "models" / "sale_order_line.py").write_text(
-        "from odoo import models\n"
-        "class SaleOrderLine(models.Model):\n"
-        "    _inherit = 'sale.order.line'\n"
-        "    def _custom(self):\n"
-        "        return self.product_uom\n"
-    )
-    plan_report = await get_migration_plan(fake_ctx, str(mod_dir), "18.0", "19.0")
-    assert "product_uom" in plan_report
-    assert "product_uom_id" in plan_report
 
 
 def test_curated_yaml_knowledge_base_is_factually_accurate():
@@ -170,61 +43,6 @@ def test_curated_yaml_knowledge_base_is_factually_accurate():
     )
     assert any(r.model == "sale.order.line" and r.old == "tax_id" and r.new == "tax_ids" for r in c19.field_renames)
     assert any(rem.model == "sale.order.line" and rem.field == "product_packaging_id" for rem in c19.field_removals)
-
-
-def test_task_scoped_mcp_profiles_prune_unused_and_rag_tools():
-    server = FastMCP("profile-test")
-    for name in (
-        "get_model",
-        "diff_model",
-        "analyze_module",
-        "install_module",
-        "rag_search",
-        "rag_status",
-        "summarize",
-    ):
-        server.tool(name=name)(lambda n=name: n)
-
-    active = apply_tool_profile(server, "upgrade", include_rag=False)
-    assert active == ["analyze_module", "diff_model", "get_model"]
-    assert "rag_search" not in active
-    assert "install_module" not in active
-
-
-def test_http_bridge_endpoints(tmp_path: Path):
-    # Pre-seed SQLite snapshots so /v1/analyze exercises the indexed SQLite path too
-    SQLiteSnapshotStore().save(_sample_snapshot("18.0", renamed=False), tmp_path / "18.0.sqlite")
-    SQLiteSnapshotStore().save(_sample_snapshot("19.0", renamed=True), tmp_path / "19.0.sqlite")
-
-    app = create_http_bridge_app(cache_dir=tmp_path)
-    client = TestClient(app)
-
-    health = client.get("/health")
-    assert health.status_code == 200
-    assert health.json()["ok"] is True
-    assert "18.0" in health.json()["available_versions"]
-
-    profiles = client.get("/v1/profiles")
-    assert profiles.status_code == 200
-    assert "upgrade" in profiles.json()["profiles"]
-
-    res = client.post(
-        "/v1/analyze",
-        json={
-            "task_kind": "upgrade",
-            "prompt": "Upgrade custom_logistics from 18.0 to 19.0",
-            "from_version": "18.0",
-            "to_version": "19.0",
-            "modules": ["custom_logistics"],
-        },
-    )
-    assert res.status_code == 200
-    payload = res.json()
-    assert payload["ok"] is True
-    assert payload["migration_plan"]["from_version"] == "18.0"
-    assert payload["migration_plan"]["to_version"] == "19.0"
-    assert payload["migration_plan"]["counts"]["critical"] >= 2
-    assert any(t["name"] == "diff_model" for t in payload["tools"])
 
 
 def test_multimodel_byok_provider_detection_and_translation():

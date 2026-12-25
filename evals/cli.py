@@ -101,7 +101,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         print("No matching tasks found.")
         return 1
 
-    arms = args.arms or ["no_tools", "raw_source", "sudoo_v1"]
+    arms = args.arms or ["no_tools", "raw_source", "sudoo_v2"]
     for a in arms:
         if a not in DEFAULT_ARMS:
             print(f"Unknown arm '{a}'. Valid: {', '.join(sorted(DEFAULT_ARMS))}")

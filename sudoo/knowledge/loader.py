@@ -1,5 +1,6 @@
 """Load and merge YAML knowledge files."""
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -7,6 +8,8 @@ import yaml
 
 from sudoo.config import get_config
 from sudoo.exceptions import KnowledgeError
+
+_VERSION = re.compile(r"\d+\.0")
 
 
 @dataclass
@@ -161,6 +164,19 @@ class VersionChanges:
     view_arch_changes: list[ViewArchChange] = field(default_factory=list)
     module_merges: list[ModuleMerge] = field(default_factory=list)
     gotchas: list[Gotcha] = field(default_factory=list)
+    # Steps between the two versions that have no change list.
+    missing_steps: list[tuple[str, str]] = field(default_factory=list)
+
+    @property
+    def gap_note(self) -> str:
+        """What to tell when a step has no change list, or ""."""
+        if not self.missing_steps:
+            return ""
+        steps = ", ".join(f"{old} to {new}" for old, new in self.missing_steps)
+        return (
+            f"sudoo has no change list for {steps}, so it cannot say what has to change. Your assistant can compare "
+            "the versions with the tool odoo_diff. You can also add a list of your own with `sudoo kb update --file`."
+        )
 
     def print_summary(self, console) -> None:
         """Print a summary of changes to the console."""
@@ -169,29 +185,29 @@ class VersionChanges:
         if self.model_renames:
             console.print(f"[cyan]Model renames ({len(self.model_renames)}):[/cyan]")
             for r in self.model_renames:
-                console.print(f"  {r.old} -> {r.new}")
+                console.print(f"  {r.old} -> {r.new}", markup=False)
 
         if self.field_renames:
             console.print(f"\n[cyan]Field renames ({len(self.field_renames)}):[/cyan]")
             for r in self.field_renames:
                 note = f" ({r.note})" if r.note else ""
-                console.print(f"  {r.model}.{r.old} -> {r.new}{note}")
+                console.print(f"  {r.model}.{r.old} -> {r.new}{note}", markup=False)
 
         if self.field_removals:
             console.print(f"\n[cyan]Field removals ({len(self.field_removals)}):[/cyan]")
             for r in self.field_removals:
                 note = f" ({r.note})" if r.note else ""
-                console.print(f"  {r.model}.{r.field}{note}")
+                console.print(f"  {r.model}.{r.field}{note}", markup=False)
 
         if self.field_value_changes:
             console.print(f"\n[cyan]Field value changes ({len(self.field_value_changes)}):[/cyan]")
             for c in self.field_value_changes:
-                console.print(f"  {c.model}.{c.field}: '{c.old_value}' -> '{c.new_value}'")
+                console.print(f"  {c.model}.{c.field}: '{c.old_value}' -> '{c.new_value}'", markup=False)
 
         if self.field_attribute_changes:
             console.print(f"\n[cyan]Field attribute changes ({len(self.field_attribute_changes)}):[/cyan]")
             for c in self.field_attribute_changes:
-                console.print(f"  {c.model}.{c.field}.{c.attribute}: '{c.old_value}' -> '{c.new_value}'")
+                console.print(f"  {c.model}.{c.field}.{c.attribute}: '{c.old_value}' -> '{c.new_value}'", markup=False)
 
         if self.selection_changes:
             console.print(f"\n[cyan]Selection changes ({len(self.selection_changes)}):[/cyan]")
@@ -201,25 +217,25 @@ class VersionChanges:
                     parts.append(f"+{c.added_keys}")
                 if c.removed_keys:
                     parts.append(f"-{c.removed_keys}")
-                console.print(f"  {c.model}.{c.field}: {', '.join(parts)}")
+                console.print(f"  {c.model}.{c.field}: {', '.join(parts)}", markup=False)
 
         if self.view_changes:
             console.print(f"\n[cyan]View changes ({len(self.view_changes)}):[/cyan]")
             for c in self.view_changes:
                 if c.old and c.new:
-                    console.print(f"  [{c.type}] {c.old} -> {c.new}")
+                    console.print(f"  [{c.type}] {c.old} -> {c.new}", markup=False)
                 elif c.element and c.attribute:
-                    console.print(f"  [{c.type}] {c.element}: removed '{c.attribute}'")
+                    console.print(f"  [{c.type}] {c.element}: removed '{c.attribute}'", markup=False)
 
         if self.view_arch_changes:
             console.print(f"\n[cyan]View arch changes ({len(self.view_arch_changes)}):[/cyan]")
             for c in self.view_arch_changes:
-                console.print(f"  [{c.change_type}] {c.xml_id}: {c.description}")
+                console.print(f"  [{c.change_type}] {c.xml_id}: {c.description}", markup=False)
 
         if self.method_renames:
             console.print(f"\n[cyan]Method renames ({len(self.method_renames)}):[/cyan]")
             for r in self.method_renames:
-                console.print(f"  {r.model}.{r.old}() -> {r.new}()")
+                console.print(f"  {r.model}.{r.old}() -> {r.new}()", markup=False)
 
         if self.method_signature_changes:
             console.print(f"\n[cyan]Method signature changes ({len(self.method_signature_changes)}):[/cyan]")
@@ -231,7 +247,7 @@ class VersionChanges:
                     parts.append(f"-params: {c.params_removed}")
                 if c.decorators_changed:
                     parts.append("decorators changed")
-                console.print(f"  {c.model}.{c.method}(): {', '.join(parts)}")
+                console.print(f"  {c.model}.{c.method}(): {', '.join(parts)}", markup=False)
 
         if self.controller_changes:
             console.print(f"\n[cyan]Controller changes ({len(self.controller_changes)}):[/cyan]")
@@ -243,20 +259,20 @@ class VersionChanges:
                     parts.append("auth")
                 if c.params_changed:
                     parts.append("params")
-                console.print(f"  {c.controller}.{c.method}: {', '.join(parts)} changed")
+                console.print(f"  {c.controller}.{c.method}: {', '.join(parts)} changed", markup=False)
 
         if self.js_changes:
             console.print(f"\n[cyan]JS/OWL changes ({len(self.js_changes)}):[/cyan]")
             for c in self.js_changes:
                 if c.type == "asset_bundle_move":
-                    console.print(f"  [{c.type}] {c.module}: {c.from_bundle} -> {c.to_bundle}")
+                    console.print(f"  [{c.type}] {c.module}: {c.from_bundle} -> {c.to_bundle}", markup=False)
                 elif c.old and c.new:
-                    console.print(f"  [{c.type}] {c.old} -> {c.new}")
+                    console.print(f"  [{c.type}] {c.old} -> {c.new}", markup=False)
 
         if self.gotchas:
             console.print(f"\n[cyan]Migration gotchas ({len(self.gotchas)}):[/cyan]")
             for g in self.gotchas:
-                console.print(f"  [{g.severity}] {g.area}: {g.description}")
+                console.print(f"  [{g.severity}] {g.area}: {g.description}", markup=False)
 
         total = (
             len(self.model_renames)
@@ -483,6 +499,8 @@ class KnowledgeLoader:
             step_from = f"{major}.0"
             step_to = f"{major + 1}.0"
             files = self._find_files(step_from, step_to)
+            if not files:
+                combined.missing_steps.append((step_from, step_to))
 
             for file_path in files:
                 try:
@@ -524,22 +542,27 @@ class KnowledgeLoader:
 
         return combined
 
-    def import_file(self, file_path: Path) -> None:
-        """Import a YAML knowledge file into the user data directory."""
+    def import_file(self, file_path: Path) -> tuple[str, str]:
+        """Add a change list of the user. Returns the two versions it is about."""
+        content = file_path.read_bytes()
+        try:
+            changes = _parse_yaml(yaml.safe_load(content))
+        except yaml.YAMLError as e:
+            raise KnowledgeError(f"{file_path} is not valid YAML: {e}") from e
+        except KeyError as e:
+            raise KnowledgeError(f"{file_path} is not a change list: one of its entries has no {e}") from e
+        except (AttributeError, TypeError, ValueError) as e:  # an empty file, or a list where names belong
+            raise KnowledgeError(f"{file_path} is not a change list. Compare it with one of sudoo's own: {e}") from e
+        step = changes.from_version, changes.to_version
+        if not all(map(_VERSION.fullmatch, step)) or float(step[1]) - float(step[0]) != 1:
+            raise KnowledgeError(
+                f"{file_path} does not name two Odoo versions that follow each other. It has to start with, for "
+                'example, `version: {from: "18.0", to: "19.0"}`.'
+            )
         self._user_data_dir.mkdir(parents=True, exist_ok=True)
-
-        with open(file_path) as f:
-            data = yaml.safe_load(f)
-
-        if not data:
-            raise KnowledgeError(f"Empty or invalid YAML file: {file_path}")
-
-        # Validate it parses correctly
-        _parse_yaml(data)
-
-        # Copy to user data dir
-        dest = self._user_data_dir / file_path.name
-        dest.write_text(file_path.read_text())
+        # `load` looks for this name, whatever the name of the given file is.
+        (self._user_data_dir / f"{step[0]}_to_{step[1]}.yaml").write_bytes(content)
+        return step
 
     def list_transitions(self) -> list[tuple[str, str]]:
         """List all available version transitions."""

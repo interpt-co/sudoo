@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 from typer.testing import CliRunner
 
 from sudoo.cli import app
+from sudoo.exceptions import ExitCode
 
 runner = CliRunner()
 
@@ -15,7 +16,7 @@ class TestPullCommand:
     def test_pull_invalid_version(self):
         """Test pulling an unsupported version."""
         result = runner.invoke(app, ["pull", "10.0"])
-        assert result.exit_code == 1
+        assert result.exit_code == ExitCode.VERSION_ERROR
         assert "not supported" in result.stdout
 
     def test_pull_valid_version(self):
@@ -59,6 +60,5 @@ class TestRunCommand:
             patch("sudoo.commands.odoo.odoo_bin.run_server") as mock_run,
         ):
             mock_run.return_value = MagicMock(returncode=0)
-            runner.invoke(app, ["run", "test_db", "--version", "17.0"])
-            # Command exits with returncode from run_server
+            assert runner.invoke(app, ["run", "test_db", "--version", "17.0"]).exit_code == 0
             mock_run.assert_called_once()
