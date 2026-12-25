@@ -75,17 +75,8 @@ def build_mcp_config_dict(arm: ArmConfig, *, include_pythonpath: bool = True) ->
     if arm.mcp_profile is None:
         return {"mcpServers": {}}
 
-    cache_dir = arm.mcp_cache_dir
-    if not cache_dir:
-        if arm.name == "sudoo_v1":
-            cache_dir = str(SUDOO_REPO_ROOT / ".cache" / "snapshots")
-        else:
-            cache_dir = str(SUDOO_REPO_ROOT / ".cache" / "snapshots_v4")
-
-    env = {
-        "ODOO_SOURCE_PATH": str(ODOO_SOURCE_ROOT),
-        "SUDOO_CACHE_DIR": cache_dir,
-    }
+    # What a new user has: the downloaded Community data and no Odoo source. A folder is only for tasks that need more.
+    env = {"SUDOO_CACHE_DIR": arm.mcp_cache_dir} if arm.mcp_cache_dir else {}
     if include_pythonpath:
         env["PYTHONPATH"] = str(SUDOO_REPO_ROOT)
 

@@ -99,15 +99,9 @@ DEFAULT_ARMS: dict[str, ArmConfig] = {
         allow_raw_source=True,
         mcp_profile=None,
     ),
-    "sudoo_v1": ArmConfig(
-        name="sudoo_v1",
-        description="Workspace + legacy sudoo-mcp (intelligence profile, JSON/v2 snapshots).",
-        allow_raw_source=False,
-        mcp_profile="intelligence",
-    ),
     "sudoo_v2": ArmConfig(
         name="sudoo_v2",
-        description="Workspace + redesigned sudoo-mcp v2 (12 tools, SQLite v4 + gotchas).",
+        description="Workspace + sudoo-mcp as installed: downloaded Community data, no Odoo source tree.",
         allow_raw_source=False,
         mcp_profile="v2",
     ),
