@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import ast
 import datetime as dt
-import hashlib
 import json
 import logging
 import re
@@ -28,19 +27,11 @@ from typing import Any
 from lxml import etree
 
 from sudoo.intelligence.data_records import RecordCollector
+from sudoo.intelligence.field_definitions import merge_field
 from sudoo.intelligence.js_components import read_components
-from sudoo.intelligence.module_parser import (
-    _ast_to_str,
-    _detect_super_calls,
-    _extract_method_calls,
-    _extract_self_field_refs,
-    _get_method_source,
-    _parse_all_decorators,
-    _parse_field_call,
-    _parse_inherits_dict,
-    _parse_parameters,
-)
-from sudoo.intelligence.python_files import Names, module_python_files
+from sudoo.intelligence.model_index import ModelCollector
+from sudoo.intelligence.module_parser import _ast_to_str, _parse_parameters
+from sudoo.intelligence.python_files import Names, PythonFile, module_python_files, read_python_file
 from sudoo.intelligence.route_index import RouteCollector
 from sudoo.intelligence.v4_store import V4_DATA_REVISION, V4_DDL, V4_SCHEMA_VERSION
 from sudoo.intelligence.view_records import VIEW_COLUMNS, ViewCollector
@@ -114,7 +105,7 @@ def _load_order(modules: dict[str, dict[str, Any]], version: str) -> dict[str, i
 
 
 # ---------------------------------------------------------------------------
-# Python Model / Constraint / Controller Parsers
+# Python
 # ---------------------------------------------------------------------------
 
 
@@ -136,195 +127,15 @@ def _format_signature(func_node: ast.FunctionDef) -> str:
     return f"({', '.join(parts)}){ret}"
 
 
-_FOLDERS_WITHOUT_MODELS = {"tests", "static", "controllers", "migrations", "upgrades", "i18n"}
-
-
-def _parse_addon_models(
-    addon_dir: Path,
-    rel_addon_root: str,
-    module_name: str,
-    load_rank: int,
-) -> tuple[dict[str, dict[str, Any]], list[tuple], list[tuple], list[tuple]]:
-    """Parse the Python files of a module for models, fields, methods, constraints."""
-    models_meta: dict[str, dict[str, Any]] = {}
-    field_rows: list[tuple] = []
-    method_rows: list[tuple] = []
-    constraint_rows: list[tuple] = []
-
-    # Most models stand in models/, but Odoo has some in model/, populate/ and other folders.
-    folders = [d for d in sorted(addon_dir.iterdir()) if d.is_dir() and d.name not in _FOLDERS_WITHOUT_MODELS]
-    folders.sort(key=lambda d: d.name != "models")
-    py_files = [*sorted(addon_dir.glob("*.py")), *(path for d in folders for path in sorted(d.glob("**/*.py")))]
-
-    for py_file in py_files:
-        if py_file.name in ("__init__.py", *ODOO_MANIFEST_NAMES):
-            continue
-        try:
-            src = py_file.read_text(encoding="utf-8", errors="replace")
-            tree = ast.parse(src)
-        except (SyntaxError, UnicodeDecodeError, OSError):
-            continue
-        src_lines = src.splitlines()
-        file_rel = f"{rel_addon_root}/{py_file.relative_to(addon_dir)}"
-
-        for node in tree.body:
-            if not isinstance(node, ast.ClassDef):
-                continue
-
-            model_type = "Model"
-            for base in node.bases:
-                bs = _ast_to_str(base)
-                if "TransientModel" in bs:
-                    model_type = "TransientModel"
-                elif "AbstractModel" in bs:
-                    model_type = "AbstractModel"
-
-            model_name: str | None = None
-            inherit: list[str] = []
-            inherits_map: dict[str, str] = {}
-            description = ""
-            local_fields: list[tuple[str, Any, int]] = []
-            local_constraints: list[tuple[str, str, str, str, int]] = []
-
-            for item in node.body:
-                # `name: Type = value` counts like `name = value`: res.partner writes its relations that way.
-                if isinstance(item, (ast.Assign, ast.AnnAssign)) and item.value is not None:
-                    for target in item.targets if isinstance(item, ast.Assign) else [item.target]:
-                        if not isinstance(target, ast.Name):
-                            continue
-                        tname = target.id
-                        if (
-                            tname == "_name"
-                            and isinstance(item.value, ast.Constant)
-                            and isinstance(item.value.value, str)
-                        ):
-                            model_name = item.value.value
-                        elif (
-                            tname == "_description"
-                            and isinstance(item.value, ast.Constant)
-                            and isinstance(item.value.value, str)
-                        ):
-                            description = item.value.value
-                        elif tname == "_inherit":
-                            if isinstance(item.value, ast.Constant) and isinstance(item.value.value, str):
-                                inherit.append(item.value.value)
-                            elif isinstance(item.value, (ast.List, ast.Tuple)):
-                                for elt in item.value.elts:
-                                    if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
-                                        inherit.append(elt.value)
-                        elif tname == "_inherits" and isinstance(item.value, ast.Dict):
-                            inherits_map.update(_parse_inherits_dict(item.value))
-                        elif tname == "_sql_constraints" and isinstance(item.value, (ast.List, ast.Tuple)):
-                            for elt in item.value.elts:
-                                if isinstance(elt, (ast.Tuple, ast.List)) and len(elt.elts) >= 2:
-                                    cname = _ast_to_str(elt.elts[0]).strip("'\"")
-                                    cdef = _ast_to_str(elt.elts[1]).strip("'\"")
-                                    cmsg = _ast_to_str(elt.elts[2]).strip("'\"") if len(elt.elts) >= 3 else ""
-                                    local_constraints.append((cname, "sql_constraint", cdef, cmsg, item.lineno))
-                        elif isinstance(item.value, ast.Call):
-                            # Check models.Constraint / models.UniqueIndex / models.Index
-                            fn_str = _ast_to_str(item.value.func)
-                            if fn_str in (
-                                "models.Constraint",
-                                "Constraint",
-                                "models.UniqueIndex",
-                                "UniqueIndex",
-                                "models.Index",
-                                "Index",
-                            ):
-                                ckind = fn_str.split(".")[-1]
-                                cdef = _ast_to_str(item.value.args[0]).strip("'\"") if item.value.args else ""
-                                cmsg = _ast_to_str(item.value.args[1]).strip("'\"") if len(item.value.args) > 1 else ""
-                                local_constraints.append((tname, ckind, cdef, cmsg, item.lineno))
-                            else:
-                                fdef = _parse_field_call(tname, item.value)
-                                if fdef is not None:
-                                    local_fields.append((tname, fdef, item.lineno))
-                                    # `delegate=True` is another way to write `_inherits` (ir.cron takes its name so).
-                                    if fdef.comodel_name and "delegate" in fdef.attrs:
-                                        inherits_map[fdef.comodel_name] = tname
-
-            eff_name = model_name or (inherit[0] if inherit else None)
-            if not eff_name:
-                continue
-
-            mm = models_meta.setdefault(
-                eff_name,
-                {
-                    "description": description,
-                    "model_type": model_type,
-                    "inherit": [],
-                    "inherits": {},
-                },
-            )
-            if description and not mm["description"]:
-                mm["description"] = description
-            if model_type != "Model":
-                mm["model_type"] = model_type
-            for inh in inherit:
-                if inh not in mm["inherit"]:
-                    mm["inherit"].append(inh)
-            mm["inherits"].update(inherits_map)
-
-            for fname, fdef, lineno in local_fields:
-                store_val = None if fdef.store is None else (1 if fdef.store else 0)
-                field_rows.append(
-                    (
-                        eff_name,
-                        fname,
-                        module_name,
-                        load_rank,
-                        0,  # is_winner computed after all modules scanned
-                        fdef.field_type,
-                        fdef.comodel_name,
-                        fdef.inverse_name,
-                        fdef.related,
-                        fdef.compute,
-                        store_val,
-                        1 if fdef.required else 0,
-                        1 if fdef.readonly else 0,
-                        fdef.string,
-                        _cj(fdef.selection_keys),
-                        fdef.domain,
-                        _cj(fdef.attrs),
-                        file_rel,
-                        lineno,
-                    )
-                )
-
-            for cname, ckind, cdef, cmsg, lineno in local_constraints:
-                constraint_rows.append((eff_name, cname, ckind, cdef, cmsg, module_name, file_rel, lineno))
-
-            for item in node.body:
-                if not isinstance(item, ast.FunctionDef):
-                    continue
-                sig = _format_signature(item)
-                decs = [d.raw for d in _parse_all_decorators(item)]
-                calls_super = 1 if _detect_super_calls(item) else 0
-                self_refs = _extract_self_field_refs(item)
-                mcalls = _extract_method_calls(item)
-                msrc = _get_method_source(item, src_lines)
-                bhash = hashlib.sha256(msrc.encode("utf-8", errors="replace")).hexdigest()[:16] if msrc else ""
-                method_rows.append(
-                    (
-                        eff_name,
-                        item.name,
-                        module_name,
-                        load_rank,
-                        0,
-                        sig,
-                        _cj(decs),
-                        calls_super,
-                        _cj(self_refs[:50]),
-                        _cj(mcalls[:50]),
-                        bhash,
-                        msrc,
-                        file_rel,
-                        item.lineno,
-                    )
-                )
-
-    return models_meta, field_rows, method_rows, constraint_rows
+def _orm_base(version_root: Path) -> PythonFile | None:
+    """The file with the methods that every model has, such as `create` and `search`. No module holds it."""
+    for path in ("odoo/odoo/orm/models.py", "odoo/odoo/models.py"):
+        if (version_root / path).is_file():
+            file = read_python_file(version_root / path, "base", "odoo.models")
+            if file is not None:
+                file.tree.body = [n for n in file.tree.body if isinstance(n, ast.ClassDef) and n.name == "BaseModel"]
+            return file
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -501,6 +312,14 @@ def _collect_rng_schemas(version_root: Path) -> list[tuple[str, str]]:
     return rows
 
 
+def _by_name(rows: list[dict[str, Any]], name: str) -> dict[tuple[str, str], list[dict[str, Any]]]:
+    """All definitions of each field or method of a model together, in the order in which they are loaded."""
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for row in rows:
+        grouped.setdefault((row["model_name"], row[name]), []).append(row)
+    return grouped
+
+
 # ---------------------------------------------------------------------------
 # Main Builder
 # ---------------------------------------------------------------------------
@@ -552,12 +371,7 @@ def build_v4_snapshot(
     logger.info("Building v4 snapshot for Odoo %s: %d addons discovered", version, len(addon_entries))
 
     names = Names()
-    # Aggregated model registry
-    models_agg: dict[str, dict[str, Any]] = {}
-    model_parents: list[tuple[str, str, str]] = []
-    all_fields: list[tuple] = []
-    all_methods: list[tuple] = []
-    all_constraints: list[tuple] = []
+    models = ModelCollector(names, _format_signature)
     views = ViewCollector()
     records = RecordCollector(version)
     routes = RouteCollector(names, _format_signature)
@@ -591,40 +405,14 @@ def build_v4_snapshot(
             )
         )
 
-        # Python models/fields/methods/constraints
-        m_meta, f_rows, meth_rows, c_rows = _parse_addon_models(addon_dir, rel_root, mod_name, rank)
-        for mname, md in m_meta.items():
-            agg = models_agg.setdefault(
-                mname,
-                {
-                    "description": "",
-                    "model_type": "Model",
-                    "inherit": [],
-                    "inherits": {},
-                    "source_modules": [],
-                },
-            )
-            if md["description"] and not agg["description"]:
-                agg["description"] = md["description"]
-            if md["model_type"] != "Model":
-                agg["model_type"] = md["model_type"]
-            for inh in md["inherit"]:
-                if inh not in agg["inherit"]:
-                    agg["inherit"].append(inh)
-            agg["inherits"].update(md["inherits"])
-            parents = [parent for parent in [*md["inherit"], *md["inherits"]] if parent != mname]
-            model_parents += [(mname, parent, mod_name) for parent in parents]
-            if mod_name not in agg["source_modules"]:
-                agg["source_modules"].append(mod_name)
-
-        all_fields.extend(f_rows)
-        all_methods.extend(meth_rows)
-        all_constraints.extend(c_rows)
-
-        # Routes
+        # Python models and controllers
+        if mod_name == "base" and (orm_base := _orm_base(version_root)):
+            models.add_file(orm_base, str(orm_base.path.relative_to(version_root)), rank)
         for file in module_python_files(addon_dir):
+            file_rel = f"{rel_root}/{file.path.relative_to(addon_dir)}"
             names.add(file)
-            routes.add_file(file, f"{rel_root}/{file.path.relative_to(addon_dir)}")
+            models.add_file(file, file_rel, rank)
+            routes.add_file(file, file_rel)
 
         # Views, security, artifacts
         _read_data_files(addon_dir, rel_root, mod_name, rank, mf, views, records)
@@ -637,7 +425,7 @@ def build_v4_snapshot(
         all_qweb.extend(qw_r)
         all_bundles.extend(bu_r)
 
-    record_rows = records.rows(models_agg)
+    record_rows = records.rows(models.models)
     route_rows = routes.rows()
     rng_rows = _collect_rng_schemas(version_root)
     uu_rows = _parse_upgrade_util(upgrade_util_dir)
@@ -666,27 +454,25 @@ def build_v4_snapshot(
             "INSERT OR REPLACE INTO models VALUES (?,?,?,?,?,?)",
             [
                 (m, d["description"], d["model_type"], _cj(d["inherit"]), _cj(d["inherits"]), _cj(d["source_modules"]))
-                for m, d in models_agg.items()
+                for m, d in models.models.items()
             ],
         )
-        cur.executemany("INSERT OR IGNORE INTO model_parents VALUES (?,?,?)", model_parents)
-        cur.executemany(
-            "INSERT OR REPLACE INTO model_fields VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", all_fields
-        )
-        cur.executemany("INSERT OR REPLACE INTO model_methods VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", all_methods)
-        cur.executemany(
-            "INSERT INTO model_constraints(model_name,name,kind,definition,message,source_module,file_path,line_no) VALUES (?,?,?,?,?,?,?,?)",
-            all_constraints,
-        )
-        view_rows = views.rows()
-        cur.executemany(
-            f"INSERT INTO views({', '.join(VIEW_COLUMNS)}) VALUES ({', '.join('?' * len(VIEW_COLUMNS))})", view_rows
-        )
-        for table, rows in (("routes", route_rows), *record_rows.items()):
+        for table, rows in (
+            ("model_classes", models.classes),
+            ("model_fields", models.fields),
+            ("model_methods", models.methods),
+            ("model_constraints", models.constraints),
+            ("routes", route_rows),
+            *record_rows.items(),
+        ):
             if rows:
                 columns = ", ".join(rows[0])
                 values = ", ".join(f":{column}" for column in rows[0])
                 cur.executemany(f"INSERT OR REPLACE INTO {table}({columns}) VALUES ({values})", rows)
+        view_rows = views.rows()
+        cur.executemany(
+            f"INSERT INTO views({', '.join(VIEW_COLUMNS)}) VALUES ({', '.join('?' * len(VIEW_COLUMNS))})", view_rows
+        )
         cur.executemany(
             "INSERT INTO js_components(name,extends,template,props_json,services_json,hooks_json,imports_json,source_module,file_path,line_no) VALUES (?,?,?,?,?,?,?,?,?,?)",
             all_comps,
@@ -713,43 +499,18 @@ def build_v4_snapshot(
             uu_rows,
         )
 
-        # Mark winning (highest load_rank) field & method per (model, name)
-        cur.execute(
-            """
-            UPDATE model_fields SET is_winner = 1
-            WHERE rowid IN (
-                SELECT rowid FROM (
-                    SELECT rowid, ROW_NUMBER() OVER (PARTITION BY model_name, field_name ORDER BY load_rank DESC) AS rn
-                    FROM model_fields
-                ) WHERE rn = 1
-            )
-            """
-        )
-        cur.execute(
-            """
-            UPDATE model_methods SET is_winner = 1
-            WHERE rowid IN (
-                SELECT rowid FROM (
-                    SELECT rowid, ROW_NUMBER() OVER (PARTITION BY model_name, method_name ORDER BY load_rank DESC) AS rn
-                    FROM model_methods
-                ) WHERE rn = 1
-            )
-            """
-        )
-
         # Populate unified FTS5 search index
         fts_rows: list[tuple[str, str, str, str, str, str]] = []
-        for m, d in models_agg.items():
+        for m, d in models.models.items():
             fts_rows.append(("model", m, d["model_type"], ",".join(d["source_modules"][:5]), d["description"], ""))
-        for r in cur.execute(
-            "SELECT model_name, field_name, field_type, comodel_name, string, source_module, file_path FROM model_fields WHERE is_winner = 1"
-        ):
-            summary = f"{r[2]}({r[3]}) {r[4]}".strip()
-            fts_rows.append(("field", r[1], r[0], r[5], summary, r[6]))
-        for r in cur.execute(
-            "SELECT model_name, method_name, signature, source_module, file_path FROM model_methods WHERE is_winner = 1"
-        ):
-            fts_rows.append(("method", r[1], r[0], r[3], r[2], r[4]))
+        # A field or method is listed once, under the module that has it first.
+        for (model, name), rows in _by_name(models.fields, "field_name").items():
+            field = merge_field(rows)
+            summary = f"{field['field_type']}({field['comodel_name']}) {field['string']}".strip()
+            fts_rows.append(("field", name, model, field["source_module"], summary, field["file_path"]))
+        for (model, name), rows in _by_name(models.methods, "method_name").items():
+            first, last = rows[0], rows[-1]
+            fts_rows.append(("method", name, model, first["source_module"], last["signature"], first["file_path"]))
         for r in cur.execute("SELECT xml_id, model, view_type, source_module, file_path FROM views"):
             fts_rows.append(("view", r[0], r[1], r[3], r[2], r[4]))
         for r in cur.execute("SELECT name, extends, template, source_module, file_path FROM js_components"):
@@ -781,10 +542,10 @@ def build_v4_snapshot(
     elapsed = time.monotonic() - t0
     stats = {
         "modules": len(module_rows),
-        "models": len(models_agg),
-        "fields": len(all_fields),
-        "methods": len(all_methods),
-        "constraints": len(all_constraints),
+        "models": len(models.models),
+        "fields": len(models.fields),
+        "methods": len(models.methods),
+        "constraints": len(models.constraints),
         "views": len(view_rows),
         "js_components": len(all_comps),
         "js_registries": len(all_regs),

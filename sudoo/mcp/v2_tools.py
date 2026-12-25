@@ -18,16 +18,21 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
+from sudoo.intelligence.model_reader import modules_of
 from sudoo.intelligence.snapshot_downloader import download_v4_snapshot, is_auto_download_enabled
 from sudoo.intelligence.symbol_search import SEARCH_KINDS
-from sudoo.intelligence.v4_store import V4SnapshotDB, selection_values
+from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.intelligence.v4_validator import check_custom_module
 from sudoo.knowledge.playbooks import format_inline_gotchas, get_matching_gotchas, render_guide
 from sudoo.mcp.answer_lines import (
     PERMISSION_LETTERS,
     access_line,
     component_line,
+    field_line,
     group_line,
+    members_section,
+    method_line,
+    method_origin,
     record_line,
     route_line,
     rule_line,
@@ -184,9 +189,23 @@ def _view_notes(db: V4SnapshotDB, resolved: dict[str, Any]) -> list[str]:
         )
     if resolved["unreadable"]:
         notes.append(f"- **Not included, the local data has only a part of them**: {names(resolved['unreadable'])}")
-    if db.outdated_note:
-        notes.append(f"- **Note**: {db.outdated_note}")
-    return notes
+    return [*notes, *_data_note(db)]
+
+
+def _data_note(db: V4SnapshotDB) -> list[str]:
+    """Said in every answer from data that is older than this program."""
+    return [f"- **Note**: {db.outdated_note}"] if db.outdated_note else []
+
+
+def _method_not_found(db: V4SnapshotDB, model: str, method: str, installed: frozenset[str] | None) -> str:
+    text = f"Method `{model}.{method}` not found in {db.label}."
+    for parent, link in ((db.get_model(model, installed=installed) or {}).get("inherits_map") or {}).items():
+        if db.get_method_stack(parent, method, installed=installed):
+            text += (
+                f" `{parent}` has it. `{model}` shows the fields of `{parent}` but not its methods (`_inherits`), so "
+                f"call it on `record.{link}`."
+            )
+    return _not_found(db, text)
 
 
 V2_TOOL_NAMES: frozenset[str] = frozenset(
@@ -221,11 +240,6 @@ def _unknown_module(db: V4SnapshotDB, module: str | None) -> str:
         return ""
     only = " It holds Odoo Community only." if db.is_community else ""
     return f" The data of Odoo {db.version} has no module `{module}`.{only}"
-
-
-def _count(found: int, limit: int, total: int) -> str:
-    shown = min(found, limit)
-    return str(total) if shown == total else f"{shown} of {total}"
 
 
 def _upgrade_util_line(function: dict[str, Any]) -> str:
@@ -311,7 +325,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         installed_modules: list[str] | None = None,
         part: int = 1,
     ) -> str:
-        """Inspect an Odoo model with per-module provenance, fields, methods, constraints, and security rules.
+        """Inspect an Odoo model as Odoo puts it together: its fields and methods and those it inherits, the modules that define and change each of them, constraints, and security rules.
 
         Args:
             model: Technical model name (e.g. 'sale.order.line', 'stock.picking', 'res.groups').
@@ -332,6 +346,8 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             sug = db.suggest_models(model)
             similar = ", ".join(f"`{s}`" for s in sug) or "none"
             return _not_found(db, f"Model `{model}` not found in {db.label}. Similar: {similar}")
+        if not info["source_modules"]:
+            return f"Model `{model}` needs a module that is not in installed_modules (nor needed by one of them)."
 
         flt = (filter_text or "").strip().lower()
         # The summary gives a first impression. With a detail or a filter nothing is left out.
@@ -360,53 +376,38 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             if short and len(info["constraints"]) > 8:
                 lines.append(f"  - ... ({len(info['constraints']) - 8} more: pass `detail='full'`)")
 
+        own_fields = [name for name, field in info["fields"].items() if not field["inherited_from"]]
+        own_methods = [name for name, method in info["methods"].items() if not method["inherited_from"]]
         sec = db.model_security(model, installed=inst)
         head = lines
         head.append(
-            f"- **Totals**: {len(info['fields'])} fields, {len(info['methods'])} methods, "
+            f"- **Totals**: {len(own_fields)} fields and {len(info['fields']) - len(own_fields)} inherited, "
+            f"{len(own_methods)} methods and {len(info['methods']) - len(own_methods)} inherited, "
             f"{len(sec['acls'])} ACLs, {len(sec['rules'])} record rules"
         )
+        head.extend(_data_note(db))
 
         lines = []
         if detail in ("summary", "fields", "full"):
-            limit_f = 35 if short else len(fields_map)
-            lines.extend(["", f"## Fields ({_count(len(fields_map), limit_f, len(info['fields']))})"])
-            for fname in sorted(fields_map)[:limit_f]:
-                f = fields_map[fname]
-                extra: list[str] = []
-                if f["comodel_name"]:
-                    extra.append(f"-> {f['comodel_name']}")
-                if f["compute"]:
-                    extra.append(f"compute={f['compute']}")
-                if f["related"]:
-                    extra.append(f"related={f['related']}")
-                if f["required"]:
-                    extra.append("required")
-                if f["store"]:
-                    extra.append("store")
-                definitions = info["field_stacks"][fname]
-                if f["field_type"] == "Selection" and not any(definition["related"] for definition in definitions):
-                    values = selection_values(definitions)
-                    set_by = f"set by `{values}`" if values else "not known"
-                    extra.append(f"selection={values if isinstance(values, list) else set_by}")
-                ex_str = f" ({', '.join(extra)})" if extra else ""
-                lines.append(f"- `{fname}`: **{f['field_type']}**{ex_str} [{f['source_module']}]")
-            if len(fields_map) > limit_f:
-                lines.append(f"- ... ({len(fields_map) - limit_f} more: pass `detail='fields'` or `filter_text='...'`)")
+            lines += members_section(
+                "fields",
+                fields_map,
+                {name: field_line(field) for name, field in fields_map.items()},
+                own_total=len(own_fields),
+                limit=35 if short else None,
+                filtered=bool(flt),
+            )
 
         if detail in ("summary", "methods", "full"):
-            limit_m = 25 if short else len(methods_map)
-            pub_first = sorted(methods_map.keys(), key=lambda m: (m.startswith("_"), m))
-            lines.extend(["", f"## Methods ({_count(len(methods_map), limit_m, len(info['methods']))})"])
-            for mname in pub_first[:limit_m]:
-                m = methods_map[mname]
-                stack = info["method_stacks"].get(mname, [m["source_module"]])
-                chain_str = " -> ".join([*stack[:5], "..."] if len(stack) > 5 else stack)
-                lines.append(f"- `{mname}{m['signature']}` [{chain_str}] (`{m['file_path']}:{m['line_no']}`)")
-            if len(methods_map) > limit_m:
-                lines.append(
-                    f"- ... ({len(methods_map) - limit_m} more: pass `detail='methods'` or `filter_text='...'`)"
-                )
+            public_first = dict(sorted(methods_map.items(), key=lambda item: (item[0].startswith("_"), item[0])))
+            lines += members_section(
+                "methods",
+                public_first,
+                {name: method_line(method, info["method_stacks"][name]) for name, method in methods_map.items()},
+                own_total=len(own_methods),
+                limit=25 if short else None,
+                filtered=bool(flt),
+            )
 
         # With detail='methods' nobody asked for fields, and the other way round.
         looked_at = {"fields": [fields_map], "methods": [methods_map]}.get(detail, [fields_map, methods_map])
@@ -430,7 +431,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         installed_modules: list[str] | None = None,
         part: int = 1,
     ) -> str:
-        """Trace a method's exact per-module override chain (in topological load order) with signatures, decorators, file:line, and source code.
+        """Trace a method's exact override chain in the order in which Odoo loads it, across modules, mixins, `base` and Odoo's own code, with signatures, decorators, file:line, and source code.
 
         Args:
             model: Technical model name (e.g. 'sale.order').
@@ -448,18 +449,19 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             return f"Error: {exc}"
 
         if not stack:
-            return _not_found(db, f"Method `{model}.{method}` not found in {db.label}.")
+            return _method_not_found(db, model, method, inst)
 
         head = [f"# Method Stack: `{model}.{method}` ({db.label}, {len(stack)} definition(s))"]
         if len(stack) > 1:
-            head.append(f"- **Load order**: {' -> '.join(entry['source_module'] for entry in stack)}")
+            head.append(f"- **Load order**: {' -> '.join(modules_of(stack, model))}. The last one is called first.")
+        head.extend(_data_note(db))
         lines = [""]
         for idx, entry in enumerate(stack, 1):
-            mixin_tag = f" (via mixin `{entry['from_mixin']}`)" if entry.get("from_mixin") else ""
             decs = json.loads(entry.get("decorators_json") or "[]")
             dec_str = " ".join(f"@{d}" for d in decs) if decs else "(no decorators)"
             super_tag = "calls super()" if entry["calls_super"] else "NO super()"
-            lines.append(f"## {idx}. `{entry['source_module']}`{mixin_tag} - `{entry['file_path']}:{entry['line_no']}`")
+            place = f"`{entry['file_path']}:{entry['line_no']}`"
+            lines.append(f"## {idx}. `{entry['source_module']}`{method_origin(entry)} - {place}")
             lines.append(f"- Signature: `def {method}{entry['signature']}` | {dec_str} | {super_tag}")
             if include_source and entry.get("source"):
                 # Older snapshot data stops after 8,000 characters and marks that place.
@@ -590,7 +592,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
                 lambda b: f"- `{b['bundle_name']}` [{b['source_module']}] ({b['op']}): `{b['pattern']}`",
             ),
         }
-        lines = [f"# Frontend Query `{query}` ({db.label}, kind={kind})", ""]
+        lines = [f"# Frontend Query `{query}` ({db.label}, kind={kind})", *_data_note(db), ""]
         if res.get("components"):
             lines += [
                 "In props `name?` can be left out, and `...name` stands for a list of settings from somewhere else.",
@@ -634,7 +636,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         except Exception as exc:
             return f"Error: {exc}"
 
-        head = [f"# Security Index for `{target}` ({db.label})"]
+        head = [f"# Security Index for `{target}` ({db.label})", *_data_note(db)]
         lines = [""]
         if sec["privileges"]:
             lines.append(f"## Group Privileges (`res.groups.privilege`, {len(sec['privileges'])})")
@@ -698,7 +700,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         try:
             db = reg.get_db(version)
             shown = min(max(limit, 1), 40)
-            lines = [f"# {db.label} Artifacts (kind={kind})", ""]
+            lines = [f"# {db.label} Artifacts (kind={kind})", *_data_note(db), ""]
 
             if kind == "module" and (module or query):
                 m = db.get_module(module or query)

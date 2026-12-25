@@ -40,6 +40,26 @@ def test_a_snapshot_of_the_first_revision_still_works(source: Source):
     assert "sudoo snapshot pull 19.0" in source.ask("odoo_view", target="order", version="19.0")
 
 
+def test_a_model_in_a_snapshot_of_the_first_revision(source: Source):
+    thread = "class Thread(models.AbstractModel):\n    _name = 'thread'\n    message = fields.Char()\n    def post(self):\n        pass\n"
+    order = "class Order(models.Model):\n    _name = 'order'\n    _inherit = ['thread']\n    partner = fields.Many2one('partner', 'Customer', required=True)\n"
+    more = "class Order(models.Model):\n    _inherit = 'order'\n    partner = fields.Many2one(string='Client')\n    def post(self):\n        super().post()\n"
+    source.module("mail", ["base"], {"models/m.py": thread})
+    source.module("shop", ["mail"], {"models/m.py": order})
+    source.module("shop_more", ["shop"], {"models/m.py": more})
+    source.build(community_only=True).close()
+    make_revision_1(source.root / "cache" / "19.0.sqlite")
+    db = V4SnapshotDB(source.root / "cache" / "19.0.sqlite")
+    fields = db.get_model("order")["fields"]
+    partner = fields["partner"]
+    assert (partner["comodel_name"], partner["string"], partner["required"]) == ("partner", "Client", True)
+    assert fields["message"]["inherited_from"] == "thread"
+    assert "create_date" in fields
+    assert [entry["source_module"] for entry in db.get_method_stack("order", "post")] == ["mail", "shop_more"]
+    for tool, arguments in {"odoo_model": {"model": "order"}, "odoo_security": {"target": "order"}}.items():
+        assert source.ask(tool, version="19.0", **arguments).startswith("# ")
+
+
 def test_the_note_about_old_data_names_the_command_that_helps(source: Source):
     """A download never replaces data that was built with Enterprise, so there only a new build helps."""
     path = source.root / "cache" / "19.0.sqlite"
