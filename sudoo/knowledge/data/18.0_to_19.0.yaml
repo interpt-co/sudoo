@@ -15,6 +15,30 @@ field_renames:
     old: "last_delivery_partner_id"
     new: "partner_ids"
     note: "Replaced single partner field with partner_ids relation"
+  - model: "res.users"
+    old: "groups_id"
+    new: "group_ids"
+    note: "Renamed on every model that points to user groups with this field"
+  - model: "ir.ui.menu"
+    old: "groups_id"
+    new: "group_ids"
+    note: "Renamed on every model that points to user groups with this field"
+  - model: "ir.ui.view"
+    old: "groups_id"
+    new: "group_ids"
+    note: "Renamed on every model that points to user groups with this field"
+  - model: "ir.actions.act_window"
+    old: "groups_id"
+    new: "group_ids"
+    note: "Renamed on every model that points to user groups with this field"
+  - model: "ir.actions.server"
+    old: "groups_id"
+    new: "group_ids"
+    note: "Renamed on every model that points to user groups with this field"
+  - model: "ir.actions.report"
+    old: "groups_id"
+    new: "group_ids"
+    note: "Renamed on every model that points to user groups with this field"
 
 field_removals:
   - model: "sale.order.line"
@@ -49,6 +73,11 @@ controller_changes: []
 view_arch_changes: []
 
 gotchas:
+  - severity: critical
+    area: orm
+    description: "Odoo 19.0 ignores _sql_constraints. The module upgrades without an error, but its unique and check rules are not created, so duplicate or invalid records are accepted."
+    migration: "Replace every _sql_constraints entry with a class attribute, for example _code_uniq = models.Constraint('unique (code)', 'Code must be unique!')."
+    since: "19.0"
   - severity: critical
     area: sale
     description: "sale.order.line.product_uom was renamed to product_uom_id and sale.order.line.tax_id was renamed to tax_ids in Odoo 19.0."
