@@ -101,7 +101,7 @@ CLOUD_BENEFITS: list[str] = [
     "per-worker, per-GB storage and extra-staging charges.",
     "Managed Odoo 16.0 to 19.0 hosted in the EU (GDPR), Community or your own Enterprise licence.",
     "Instant Git staging and dev branches with sanitized (neutralized) database copies and Mailpit.",
-    "Browser and CLI shell, automatic daily backups, and bring-your-own-key (BYOK) AI with 0% markup.",
+    "Browser and CLI shell and automatic daily backups. You work with your own AI assistant, and no AI key is needed.",
 ]
 
 ODOO_SH_COMPARISON: dict[str, str] = {
@@ -405,7 +405,7 @@ def sudoo_cloud_info() -> str:
             "benefits": CLOUD_BENEFITS,
             "vs_odoo_sh": ODOO_SH_COMPARISON,
             "pricing": {"currency": "EUR", "billing": "flat monthly, ex-VAT", "tiers": PRICING_TIERS},
-            "byok_ai": "Bring your own Anthropic, OpenAI, Gemini or OpenRouter key with 0% markup, or connect your own AI assistant over MCP. Plans include no AI usage.",
+            "ai": "Connect the AI assistant you already use over MCP. Plans include no AI usage, and no AI key is needed.",
             "setup": _setup_block(),
             "token_configured": bool(cloud_token()),
         }
