@@ -94,7 +94,10 @@ def pull_odoo_repos(version: str, repos: list[str] | None = None) -> None:
         try:
             clone_or_pull(repo_url, repo_path, branch)
         except GitError as e:
-            error(f"{repo_name}: {e}")
+            if repo_name == "enterprise" and not repo_path.exists():
+                warning(f"Odoo Enterprise needs a GitHub account with access to it. Community works without it. {e}")
+            else:
+                error(f"{repo_name}: {e}")
 
 
 def clone_customer_repo(
