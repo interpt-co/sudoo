@@ -27,7 +27,6 @@ from sudoo.intelligence.view_inheritance import (
 )
 from sudoo.intelligence.view_records import read_view, view_id, view_nodes
 from sudoo.intelligence.view_syntax import check_syntax, translated_attribute
-from sudoo.knowledge.renamed_fields import renamed_field_hint
 
 # Marks a field that the view under test puts on the screen, with its line in the file.
 _LINE = "sudoo-line"
@@ -212,7 +211,10 @@ class ViewChecker:
                 self._report("critical", "xpath", rel, node, view, text + f"the manifest does not load '{file}'", fix)
         elif parent.startswith(f"{self.module.name}."):
             fix = f"Write the complete id of the view, such as `sale.{parent.split('.', 1)[1]}`."
-            self._report("critical", "xpath", rel, node, view, text + "this module has no such view", fix)
+            severity, reason = "critical", "this module has no such view"
+            if hidden := self.module.unreadable:
+                severity, reason = "warning", f"it was not found, and this check cannot read {hidden[0]}"
+            self._report(severity, "xpath", rel, node, view, text + reason, fix)
         else:
             missing = self._missing_view(rel, parent)
             self._report(missing.severity, "xpath", rel, node, view, text + missing.reason, missing.fix)
@@ -267,7 +269,8 @@ class ViewChecker:
         )
         separate = 'If it is meant as a screen of its own, add `<field name="mode">primary</field>`.'
         fix = f"{write if right else 'Leave the model out.'} {separate}"
-        self._report("critical", "view", rel, node, view, text, fix)
+        # Code that this check cannot read may be what opens it.
+        self._report("warning" if self.module.unreadable else "critical", "view", rel, node, view, text, fix)
         return False
 
     def _is_opened(self, xml_id: str) -> bool:
@@ -329,7 +332,7 @@ class ViewChecker:
         lists = [field.get("name") or "" for field in screen.root.iter("field") if len(field)]
         for model in [view["model"], *(self.scope.comodel(view["model"], name) for name in lists)]:
             for name in fields:
-                if hint := renamed_field_hint(model, name, self.vnum):
+                if hint := self.scope.renamed(model, name):
                     return f"`{name}`: {hint}"
         return ""
 

@@ -293,9 +293,21 @@ def make_snapshot(
                 tax_code = fields.Char()
             """
         },
-        depends=["sale"],
-        auto_install=True,
+        depends=["sale", "vat"],
+        auto_install=["sale"],
         countries=["pt"],
+    )
+    write_module(
+        addons,
+        "vat",
+        {
+            "models/partner.py": """
+            from odoo import fields, models
+            class Partner(models.Model):
+                _inherit = "res.partner"
+                vat_checked = fields.Boolean()
+            """
+        },
     )
     write_module(
         addons,
@@ -328,6 +340,7 @@ def make_revision_1(path: Path) -> None:
         conn.executescript(
             f"""CREATE TABLE old_views AS SELECT {old} FROM views ORDER BY seq; DROP TABLE views;
             ALTER TABLE old_views RENAME TO views; DELETE FROM views WHERE xml_id LIKE '%_ir_ui_view'; ALTER TABLE modules DROP COLUMN installs_with_json;
+            ALTER TABLE modules DROP COLUMN countries_json;
             DROP TABLE model_parents; DELETE FROM meta WHERE key = 'data_revision';"""
         )
     conn.close()
@@ -344,6 +357,8 @@ def _write_base(root: Path) -> None:
         {
             "models/res.py": f"""
             from odoo import fields, models
+            class Base(models.AbstractModel):
+                _name = "base"
             class Partner(models.Model):
                 _name = "res.partner"
                 name = fields.Char()

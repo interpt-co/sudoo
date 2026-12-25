@@ -292,9 +292,12 @@ def test_field_of_a_module_that_installs_itself_is_a_warning(odoo19, tmp_path):
     assert found(report) == []
     [message] = found(report, "warning")
     assert "`sale_reminder`, which Odoo installs by itself" in message
-    # Only in databases with a company in that country.
-    [message] = found(check(odoo19, tmp_path / "pt", {"models/a.py": computed('"tax_code"')}))
-    assert "`sale_pt`, which is not in `depends`" in message
+    # Only for companies in one country, and with a module that this one needs.
+    report = check(odoo19, tmp_path / "pt", {"models/a.py": computed('"tax_code", "partner_id.vat_checked"')})
+    assert found(report) == []
+    [own, needed] = found(report, "warning")
+    assert "`sale_pt`, which Odoo installs by itself only for a company in PT" in own
+    assert "`vat`, which Odoo installs by itself only for a company in PT" in needed
 
 
 def test_module_that_is_not_installed_cannot_remove_a_place(odoo19, tmp_path):
@@ -426,7 +429,8 @@ def test_renamed_field_gets_the_new_name(odoo19, tmp_path):
 def test_fields_from_another_file_a_mixin_and_a_delegated_model_are_known(odoo19, tmp_path):
     files = {
         "models/a.py": model('_inherit = "sale.order"\ncrew: str = fields.Char()'),
-        "models/b.py": computed('"crew", "message_ids.body", "partner_id.name", "write_date"'),
+        "models/b.py": computed('"crew", "message_ids.body", "partner_id.name", "partner_id.colour", "write_date"'),
+        "models/base.py": model('_inherit = "base"\ncolour = fields.Char()', "AbstractModel"),
         "models/c.py": model('_inherit = "res.users"\n@api.constrains("name")\ndef _check(self): pass'),
         "models/d.py": model(
             '_name = "crew.member"\npartner_id = fields.Many2one("res.partner", delegate=True, required=True)\n'
@@ -596,11 +600,55 @@ def test_custom_module_beside_this_one_that_is_the_right_one_to_add(odoo19, tmp_
     assert "`extra` in the same folder, which needs this one" in message
 
 
-def test_custom_field_made_in_the_database_is_never_an_error(odoo19, tmp_path):
-    change = order_form('<field name="x_studio_colour" position="after"><field name="x_studio_size"/></field>')
-    report = check(odoo19, tmp_path, {"views/v.xml": odoo_file(change)})
+def test_what_was_made_in_the_database_is_never_an_error(odoo19, tmp_path):
+    files = {
+        "views/v.xml": odoo_file(
+            order_form('<field name="x_studio_colour" position="after"><field name="x_studio_size"/></field>'),
+            view(
+                "more", '<field name="name" position="after"/>', inherit="studio_customization.odoo_studio_sale_ord_1"
+            ),
+        ),
+        "security/ir.model.access.csv": HEADER + "a,a,sale.model_sale_order,studio_customization.group_a,1,1,1,1\n",
+    }
+    report = check(odoo19, tmp_path, files)
     assert found(report) == []
-    assert "Studio" in found(report, "warning")[0]
+    messages = found(report, "warning")
+    assert len(messages) == 3
+    assert all("Studio" in message for message in messages)
+
+
+ENCRYPTED = "from pyarmor_runtime import __pyarmor__\n__pyarmor__(__name__, __file__, b'PY0046')\n"
+
+
+@pytest.mark.parametrize(
+    ("file", "content"),
+    [("pay.py", ENCRYPTED), ("pay.py", "class Order(models.Model:\n"), ("pay.cpython-312-x86_64-linux-gnu.so", "")],
+)
+def test_code_that_cannot_be_read_can_define_anything(odoo19, tmp_path, file, content):
+    change = order_form('<field name="partner_id" position="after"><field name="pay_key"/></field>')
+    files = {"__init__.py": "from . import models\n", "views/v.xml": odoo_file(change)}
+    pay = write_module(tmp_path / "addons", "pay", files, depends=["sale"], data=["views/v.xml"])
+    (pay / "models").mkdir()
+    (pay / "models" / "__init__.py").write_text("from . import pay\n", encoding="utf-8")
+    (pay / "models" / file).write_text(content, encoding="utf-8")
+    report = check_custom_module(pay, odoo19)
+    assert not [message for message in found(report) if "syntax error" not in message]
+    assert f"`pay_key` of `sale.order`: it was not found in Odoo 19.0. This check cannot read models/{file}" in "".join(
+        found(report, "warning")
+    )
+
+    files = {
+        "models/a.py": computed('"pay_key"'),
+        "models/b.py": model('_inherit = "pay.token"\nx = fields.Char()'),
+        "views/v.xml": odoo_file(
+            view("t", '<field name="name" position="after"/>', model="pay.token", inherit="pay.token_form")
+        ),
+        "security/ir.model.access.csv": HEADER + "a,a,sale.model_sale_order,pay.group_pay,1,1,1,1\n",
+    }
+    report = check(odoo19, tmp_path, files, depends=["pay"])
+    assert found(report) == []
+    assert report.unreadable_files == {"pay": [f"models/{file}"]}
+    assert len(found(report, "warning")) == 4
 
 
 # ---------------------------------------------------------------------------
@@ -674,6 +722,7 @@ def test_old_syntax_is_found_in_every_change_of_a_view(odoo19, tmp_path):
         '<header position="after"><field name="name"/></header>',
         '<group position="inside"><field name="name" attrs="{}"/></group>',
         '<field name="name" position="attributes"><attribute name="states">draft</attribute></field>',
+        '<field name="name" position="after"><field name="partner_id" states=""/></field>',
         '<header position="after"><field name="order_line"><tree><field name="tax_ids"/></tree></field></header>',
     )
     messages = found(check(odoo19, tmp_path, {"views/v.xml": odoo_file(change)}))
@@ -776,6 +825,10 @@ def test_access_file_before_the_groups_it_uses(odoo19, tmp_path):
     assert "List 'security/groups.xml' before 'security/ir.model.access.csv'" in message
     files = dict(reversed(files.items()))
     assert found(check(odoo19, tmp_path / "ordered", files)) == []
+
+    del files["security/groups.xml"]
+    files = {"security/res.groups.csv": "id,name\ngroup_boss,Boss\n", **files}
+    assert found(check(odoo19, tmp_path / "csv", files)) == []
 
 
 def test_access_file_that_uses_a_group_which_the_module_only_changes(odoo19, tmp_path):

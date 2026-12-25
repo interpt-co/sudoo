@@ -834,9 +834,9 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
 
         Always run this before finishing your edits to catch install/runtime errors early! Only the Odoo modules reachable
         through `depends` count as installed. CRITICAL means that Odoo refuses the module or ignores that part of it: fix it.
-        A WARNING can also be something the check cannot see (Odoo Enterprise, another custom module, Studio fields):
-        verify it, and do not remove working code because of it. Other custom modules are read when they stand in the
-        same folder as this one.
+        A WARNING can also be something the check cannot see (Odoo Enterprise, another custom module, encrypted code,
+        Studio fields): verify it, and do not remove working code because of it. Other custom modules are read when they
+        stand in the same folder as this one.
 
         Args:
             module_path: Absolute path to the custom module directory containing __manifest__.py.
@@ -862,6 +862,13 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
         if rep.unseen_modules:
             names = ", ".join(f"`{name}`" for name in rep.unseen_modules)
             lines.append(f"Not checked: everything that comes from {names}, because this snapshot does not have it.")
+        for module, files in rep.unreadable_files.items():
+            more = f" and {len(files) - 5} more" if len(files) > 5 else ""
+            lines.append(
+                f"Not checked: what `{module}` defines in {', '.join(f'`{file}`' for file in files[:5])}{more}. This check "
+                "cannot read that, because it is broken, encrypted, compiled or not there. Odoo cannot load a broken or "
+                "missing file either."
+            )
         lines.append("")
         if not rep.findings:
             lines.append("No problems found by these checks. An install on a test database is still the final proof.")

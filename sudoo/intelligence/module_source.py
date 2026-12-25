@@ -6,6 +6,8 @@ Nothing here knows about Odoo itself. What a module can rely on once it is insta
 from __future__ import annotations
 
 import ast
+import csv
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -15,6 +17,7 @@ from lxml import etree
 
 DATA_ROOT_TAGS = ("odoo", "openerp", "data")
 _NOT_MODEL_CODE = ("tests/", "migrations/", "upgrades/", "static/")
+_COMPILED = (".so", ".pyd", ".pyc", ".pye")
 # Stands for the model of a relational field when the code names one that only running it would tell.
 UNREADABLE = "?"
 
@@ -101,6 +104,8 @@ class ModuleSource:
                 files.append(SourceFile(rel, ast.parse(text, filename=rel), text))
             except SyntaxError as exc:
                 files.append(SourceFile(rel, None, text, f"Python syntax error: {exc.msg}", exc.lineno or 1))
+            except ValueError as exc:  # before Python 3.12 a file with null bytes
+                files.append(SourceFile(rel, None, text, f"Python syntax error: {exc}"))
         return files
 
     @cached_property
@@ -118,6 +123,70 @@ class ModuleSource:
             except etree.XMLSyntaxError as exc:
                 files.append(SourceFile(rel, None, error=f"XML syntax error: {exc}", line=exc.lineno or 1))
         return files
+
+    def _own_imports(self) -> Iterator[tuple[str, list[str], ast.ImportFrom]]:
+        """Every import of another file of the module: the file it is in, the path it starts from, and the statement."""
+        for src in self.python_files:
+            folder = src.rel.split("/")[:-1]
+            for node in ast.walk(src.tree) if src.tree is not None else ():
+                if not isinstance(node, ast.ImportFrom):
+                    continue
+                target = node.module.split(".") if node.module else []
+                if 0 < node.level <= len(folder) + 1:
+                    yield src.rel, [*folder[: len(folder) - node.level + 1], *target], node
+                elif not node.level and target[:3] == ["odoo", "addons", self.name]:
+                    yield src.rel, target[3:], node
+
+    @cached_property
+    def imported(self) -> set[str]:
+        """Every file and folder of the module that some file of it imports, without `.py`."""
+        imported: set[str] = set()
+        for _, start, node in self._own_imports():
+            for path in (start, *([*start, alias.name] for alias in node.names)):
+                imported.update("/".join(path[:end]) for end in range(1, len(path) + 1))
+        return imported
+
+    @cached_property
+    def unreadable(self) -> list[str]:
+        """The files that Odoo loads but this check cannot read: broken, encrypted, compiled or not there.
+
+        They can define any model, field, view or group, so nothing that is missing is certain then.
+        """
+        code = [src for src in self.python_files if not src.rel.startswith(_NOT_MODEL_CODE)]
+        files = [src.rel for src in code if src.tree is None or _is_encrypted(src.tree)]
+        for rel, start, node in self._own_imports():
+            if not rel.startswith(_NOT_MODEL_CODE):
+                needed = [file for file in self._needed_files(start, node) if not self._has_source(file)]
+                files += [self._compiled(file) or f"{file}.py" for file in needed]
+        for path in self.path.glob("**/__init__.*"):
+            if path.suffix in _COMPILED and not path.with_name("__init__.py").is_file():
+                files.append(path.relative_to(self.path).as_posix())
+        files += [src.rel for src in self.xml_files if src.tree is None and src.rel in self.loaded_files]
+        files += [rel for rel in self.loaded_files if not (self.path / rel).is_file()]
+        # The files that say the most about what is not known come first.
+        found = {rel for rel in files if "__pycache__/" not in rel}
+        return sorted(found, key=lambda rel: (not rel.startswith("models/"), "__init__" in rel, rel))
+
+    def _needed_files(self, start: list[str], node: ast.ImportFrom) -> list[str]:
+        """The files that an import needs, without `.py`.
+
+        `from .sale import Order` needs `sale`, and `Order` only when `sale` is a folder that does not define it.
+        """
+        files = ["/".join(start)] if node.module else []
+        init = next((src for src in self.python_files if src.rel == "/".join([*start, "__init__.py"])), None)
+        if init is not None and init.tree is not None:
+            known = _names_in(init.tree)
+            files += ["/".join([*start, alias.name]) for alias in node.names if not known & {alias.name, "*"}]
+        return [file for file in files if file and not f"{file}/".startswith(_NOT_MODEL_CODE)]
+
+    def _has_source(self, file: str) -> bool:
+        return (self.path / file).is_dir() or (self.path / f"{file}.py").is_file()
+
+    def _compiled(self, file: str) -> str:
+        """The compiled file that stands in the place of a Python file, or ""."""
+        folder, _, name = file.rpartition("/")
+        found = sorted((self.path / folder).glob(f"{name}.*"))
+        return next((path.relative_to(self.path).as_posix() for path in found if path.suffix in _COMPILED), "")
 
     @cached_property
     def model_classes(self) -> list[ModelClass]:
@@ -175,14 +244,51 @@ class ModuleSource:
     @cached_property
     def group_files(self) -> dict[str, str]:
         """External id of every user group the module defines, with the file that defines it."""
+        written = [
+            (rec.get("id") or "", src.rel)
+            for src in self.xml_files
+            for rec in (src.tree.iter("record") if src.tree is not None else ())
+            if rec.get("model") == "res.groups"
+        ]
+        for path in sorted(self.path.glob("**/*.csv")):
+            if csv_model(path) == "res.groups":
+                rel = path.relative_to(self.path).as_posix()
+                written += [(row.get("id") or "", rel) for row in read_csv(path)]
         files: dict[str, str] = {}
-        for src in self.xml_files:
-            for rec in src.tree.iter("record") if src.tree is not None else ():
-                xml_id = qualify(rec.get("id") or "", self.name)
-                # A record of another module is a change to a group that is there already.
-                if rec.get("model") == "res.groups" and xml_id.startswith(f"{self.name}."):
-                    files.setdefault(xml_id, src.rel)
+        for xml_id, rel in written:
+            # A record of another module is a change to a group that is there already.
+            if (complete := qualify(xml_id.strip(), self.name)).startswith(f"{self.name}."):
+                files.setdefault(complete, rel)
         return files
+
+
+def _is_encrypted(tree: ast.Module) -> bool:
+    """Whether a file only hands hidden code to a program that runs it, such as PyArmor."""
+    calls = [node.value for node in tree.body if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)]
+    return any(isinstance(call.func, ast.Name) and call.func.id in ("__pyarmor__", "exec") for call in calls)
+
+
+def _names_in(tree: ast.Module) -> set[str]:
+    """What an `__init__.py` defines itself. The files it takes in with `from . import sale` do not count."""
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            names.add(node.id)
+        elif isinstance(node, ast.Import) or (isinstance(node, ast.ImportFrom) and node.module):
+            names.update(alias.asname or alias.name for alias in node.names)
+    return names
+
+
+def csv_model(path: Path) -> str:
+    """Odoo takes the model of a CSV file from its name: `res.partner-extra.csv` holds partners."""
+    return path.stem.split("-")[0] if path.suffix == ".csv" else ""
+
+
+def read_csv(path: Path) -> list[dict[str, str]]:
+    with path.open(encoding="utf-8", errors="replace", newline="") as fh:
+        return list(csv.DictReader(fh))
 
 
 def qualify(xml_id: str, module: str) -> str:

@@ -21,6 +21,8 @@ class ModuleCheckReport:
     target_version: str
     # Dependencies that the check could not read: what comes from them was not tested.
     unseen_modules: list[str] = field(default_factory=list)
+    # Files that the check could not read, by module: what they define was not tested either.
+    unreadable_files: dict[str, list[str]] = field(default_factory=dict)
     findings: list[CheckFinding] = field(default_factory=list)
     views_checked: int = 0
     anchors_verified: int = 0

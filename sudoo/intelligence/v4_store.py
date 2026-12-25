@@ -28,7 +28,7 @@ V4_SCHEMA_VERSION = 4
 # older revision still work and are replaced as soon as the new ones are published.
 # 2: views know their mode, whether they are active, their name and their creation order, and are not cut.
 #    Access rights, rules and actions carry the real name of their model, and annotated fields are there.
-#    Modules know which others make Odoo install them, and models which module makes them build on another one.
+#    Modules know which others make Odoo install them and for companies in which countries, and models which module makes them build on another one.
 #    The view that Odoo creates for a web page is there.
 #    Methods have their whole text, also beyond 8,000 characters. Fields know their inverse field and what is given as
 #    code (compute, domain), and `attrs_json` of a selection has the values that a module adds.
@@ -57,7 +57,8 @@ CREATE TABLE IF NOT EXISTS modules (
     data_json TEXT NOT NULL DEFAULT '[]',
     assets_json TEXT NOT NULL DEFAULT '{}',
     auto_install INTEGER NOT NULL DEFAULT 0,
-    installs_with_json TEXT NOT NULL DEFAULT '[]'
+    installs_with_json TEXT NOT NULL DEFAULT '[]',
+    countries_json TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS models (
@@ -326,7 +327,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fts_index USING fts5(
 # Gives a revision 1 file the tables and columns of revision 2. A <template> carries its mode and its
 # state in its own opening tag. For other views the file does not say it, so they count as normal changes.
 _REVISION_1_TABLES = """
-CREATE TEMP VIEW modules AS SELECT *, '[]' AS installs_with_json FROM main.modules;
+CREATE TEMP VIEW modules AS SELECT *, '[]' AS installs_with_json, '[]' AS countries_json FROM main.modules;
 CREATE TEMP VIEW model_parents AS
 SELECT name AS model_name, value AS parent_name, '' AS source_module FROM main.models, json_each(inherit_chain_json)
 UNION ALL SELECT name, key, '' FROM main.models, json_each(inherits_map_json);
@@ -418,10 +419,15 @@ class V4SnapshotDB:
         rows = self._conn.execute("SELECT name, depends_json FROM modules")
         return {r["name"]: json.loads(r["depends_json"]) for r in rows}
 
-    def installs_with(self, module_name: str) -> list[str]:
-        """The modules that together make Odoo install this one by itself. Empty when it never does that."""
-        row = self._conn.execute("SELECT installs_with_json FROM modules WHERE name = ?", (module_name,)).fetchone()
-        return json.loads(row["installs_with_json"]) if row else []
+    def self_installing(self) -> list[tuple[str, list[str], list[str]]]:
+        """The modules that Odoo installs by itself.
+
+        Each comes with the modules that have to be there for that, and with the countries it is limited to, if any.
+        """
+        rows = self._conn.execute(
+            "SELECT name, installs_with_json, countries_json FROM modules WHERE installs_with_json != '[]'"
+        )
+        return [(r["name"], json.loads(r["installs_with_json"]), json.loads(r["countries_json"])) for r in rows]
 
     def model_modules(self, model_name: str) -> list[str]:
         """The Odoo modules that define or extend a model, the one that defines it first."""
