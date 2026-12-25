@@ -45,6 +45,7 @@ def server(tmp_path_factory):
 def databases(server, mock_config, tmp_path, monkeypatch):
     """The names of all databases. One of them, shop, is in use and has a file."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     mock_config.pg_host, mock_config.pg_user = server, "tester"
     for left in db.list_databases():
         db.drop_database(left.name)

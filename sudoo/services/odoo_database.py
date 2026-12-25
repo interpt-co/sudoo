@@ -101,8 +101,8 @@ def create_odoo_database(
     if db.database_exists(name):
         raise DatabaseExists(f"Database '{name}' already exists")
     odoo_bin.prepare_odoo(version)
-    with _new_database(name) as new:
-        result = odoo_bin.init_database(version=version, database=new, modules=modules, demo=demo, language=language)
+    with _new_database(name):
+        result = odoo_bin.init_database(version=version, database=name, modules=modules, demo=demo, language=language)
         if result.returncode != 0:
             raise OdooError(f"Odoo could not set up '{name}'. Its messages above say why. Nothing was created.")
 
@@ -125,7 +125,8 @@ def restore_database(name: str, dump_path: str | Path, neutralize: bool = True, 
         )
 
     unknown: list[str] = []
-    with _new_database(name, replace) as copy, tempfile.TemporaryDirectory() as folder:
+    copy = f"unfinished-{secrets.token_hex(6)}"  # it takes its own name when everything in it is done
+    with _new_database(copy), tempfile.TemporaryDirectory() as folder:
         dump, filestore = _unpack(dump_path, Path(folder))
         _load(copy, dump)
         if db.get_database_version(copy) is None:
@@ -134,6 +135,10 @@ def restore_database(name: str, dump_path: str | Path, neutralize: bool = True, 
             unknown = clean_database(copy)
         if filestore:
             shutil.copytree(filestore, get_filestore_path(copy))
+        if replace and db.database_exists(name):
+            _replace(name, copy)
+        else:
+            db.rename_database(copy, name)
     return unknown
 
 
@@ -266,25 +271,19 @@ def _load(name: str, dump: Path) -> None:
 
 
 @contextmanager
-def _new_database(name: str, replace: bool = False) -> Iterator[str]:
-    """An empty database with a temporary name. It takes its own name when everything in it is done, or is removed.
-
-    So also a run that is stopped halfway does not leave half a database under the name.
-    """
-    new = f"unfinished-{secrets.token_hex(6)}"
+def _new_database(name: str) -> Iterator[None]:
+    """A database that is removed again when what happens to it fails or is stopped."""
     # An assistant stops a command that takes long with this signal, and then the cleaning up has to happen too.
     before = signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    has_files = get_filestore_path(name).exists()  # kept from an older database of this name
     try:
-        db.create_database(new)
-        yield new
-        if replace and db.database_exists(name):
-            _replace(name, new)
-        else:
-            db.rename_database(new, name)
-    except BaseException:
-        with suppress(DatabaseError, psycopg2.Error, OSError):  # the error that led here is the one to show
-            db.drop_database(new)
-        raise
+        db.create_database(name)  # outside of the inner part: a database that was there already must stay
+        try:
+            yield
+        except BaseException:
+            with suppress(DatabaseError, psycopg2.Error, OSError):  # the error that led here is the one to show
+                db.drop_database(name, remove_filestore=not has_files)
+            raise
     finally:
         signal.signal(signal.SIGTERM, before)
 
@@ -292,10 +291,12 @@ def _new_database(name: str, replace: bool = False) -> Iterator[str]:
 def _replace(name: str, new: str) -> None:
     """Put a finished database in the place of another one, which is dropped last, when the new one is there."""
     old = new.replace("unfinished", "replaced")
-    db.rename_database(name, old)
     try:
+        db.rename_database(name, old)
         db.rename_database(new, name)
     except BaseException:
-        db.rename_database(old, name)
+        for now, before in ((name, new), (old, name)):  # what did not happen yet is refused, and changes nothing
+            with suppress(DatabaseError, OSError):
+                db.rename_database(now, before)
         raise
     db.drop_database(old)

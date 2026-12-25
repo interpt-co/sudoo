@@ -1,5 +1,7 @@
 """Path utilities for sudoo."""
 
+import os
+import sys
 from pathlib import Path
 
 from sudoo.config import get_config
@@ -34,8 +36,12 @@ def get_odoo_bin_path(version: str) -> Path:
 
 
 def get_filestore_path(database: str) -> Path:
-    """Get the path to the filestore for a database."""
-    return Path("~/.local/share/Odoo/filestore").expanduser() / database
+    """The folder in which Odoo keeps the files of a database, unless its own settings name another one."""
+    if sys.platform == "darwin":
+        data = "~/Library/Application Support"
+    else:
+        data = os.environ.get("XDG_DATA_HOME") or "~/.local/share"
+    return Path(data).expanduser() / "Odoo" / "filestore" / database
 
 
 def is_addon_path(path: Path) -> bool:
@@ -83,7 +89,8 @@ def find_addon_paths_recursive(base_path: Path) -> list[Path]:
     if is_addon_path(base_path):
         addon_paths.append(base_path)
 
-    # Check subdirectories. The Odoo sources of other versions can be below the home folder, and must not mix with this one.
+    # Check subdirectories. The Odoo sources of other versions can be below the home folder and must not mix with this
+    # one.
     for item in base_path.iterdir():
         if item.is_dir() and not item.name.startswith(".") and item != get_repos_path():
             addon_paths.extend(find_addon_paths_recursive(item))

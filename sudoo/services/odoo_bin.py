@@ -12,7 +12,7 @@ from sudoo.exceptions import OdooBinNotFound, OdooError
 from sudoo.services.sources import ensure_sources
 from sudoo.services.venv import ensure_venv, get_python_bin
 from sudoo.utils.paths import get_addons_paths, get_cwd_addon_paths, get_odoo_bin_path
-from sudoo.utils.terminal import info
+from sudoo.utils.terminal import info, warning
 from sudoo.utils.version import parse_version
 
 # The last line of every test run, in all versions: "0 failed, 0 error(s) of 12 tests when loading database 'demo'"
@@ -167,7 +167,7 @@ def run_tests(
     tags: list[str] | None = None,
     addons: list[Path] | None = None,
 ) -> subprocess.CompletedProcess:
-    """Run Odoo tests. A run without a single test is an error, never a success."""
+    """Run Odoo tests. A run in which Odoo counts no test is an error, not a success."""
     args = ["--test-enable", "--stop-after-init"]
     names = [name.strip() for name in ",".join(modules or []).split(",") if name.strip()]
     if names:
@@ -195,9 +195,12 @@ def run_tests(
 
     if odoo.returncode == 0 and tests_run == 0:
         raise OdooError(
-            f"No test ran{' for ' + ', '.join(names) if names else ''}. Check that the module has a tests folder, that "
-            "tests/__init__.py imports its test files, and that the tags fit when you gave some."
+            f"No test ran{' for ' + ', '.join(names) if names else ''}. Check that Odoo finds the module (--addons takes "
+            "the folder that contains it), that it has a tests folder, that tests/__init__.py imports its test files, and that "
+            "the tags fit when you gave some."
         )
+    if odoo.returncode == 0 and tests_run is None:
+        warning("Odoo ended well, but its settings hide how many tests ran. Look in its log whether there were any.")
     return subprocess.CompletedProcess(cmd, odoo.returncode)
 
 
