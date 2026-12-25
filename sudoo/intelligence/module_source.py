@@ -181,7 +181,9 @@ class ModuleSource:
         init = next((src for src in self.python_files if src.rel == "/".join([*start, "__init__.py"])), None)
         if init is not None and init.tree is not None:
             known = _names_in(init.tree)
-            files += ["/".join([*start, alias.name]) for alias in node.names if not known & {alias.name, "*"}]
+            names = [alias.name for alias in node.names if alias.name != "*"]  # that one takes what is there
+            # When the folder itself takes in everything of a file, it can define any name.
+            files += ["/".join([*start, name]) for name in names if not known & {name, "*"}]
         return [file for file in files if file and not f"{file}/".startswith(_NOT_MODEL_CODE)]
 
     def _has_source(self, file: str) -> bool:
