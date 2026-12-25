@@ -7,6 +7,8 @@ from typing import Annotated
 
 import typer
 
+from sudoo.commands.knowledge import complete_changes
+from sudoo.exceptions import KnowledgeError
 from sudoo.utils.terminal import console, error, info
 
 
@@ -50,6 +52,15 @@ def analyze(
         raise typer.Exit(1) from exc
 
     console.print(check_custom_module(module, db).text(db.label), markup=False, highlight=False, soft_wrap=True)
-    if from_version:
-        info("The check cannot see everything, such as a method that works in another way now. All known changes:")
+    info(
+        "The check cannot see everything, such as field names in printed documents or a method that works in another way."
+    )
+    if not major.isdigit() or int(major) >= int(db.version.partition(".")[0]):
+        return
+    try:
+        complete_changes(from_version, to_version)
+    except KnowledgeError as exc:
+        info(str(exc))
+    else:
+        info("All known changes:")
         console.print(f"  sudoo migrate breaking-changes --from {from_version} --to {to_version}", soft_wrap=True)

@@ -2182,6 +2182,9 @@ TOOL_PROFILES: dict[str, frozenset[str] | None] = {
             "analyze_studio",
             "simplify_studio_views",
             "check_runtime",
+            "odoo_check_module",
+            "odoo_diff",
+            "odoo_guide",
         }
     ),
     "dev": frozenset(

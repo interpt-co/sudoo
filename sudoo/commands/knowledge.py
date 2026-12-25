@@ -5,7 +5,23 @@ from typing import Annotated
 
 import typer
 
+from sudoo.exceptions import KnowledgeError
+from sudoo.knowledge.loader import KnowledgeLoader, VersionChanges
 from sudoo.utils.terminal import console, error, info, success
+
+
+def complete_changes(from_version: str, to_version: str) -> VersionChanges:
+    """The known changes between two versions. An error when a step has no list: an empty answer looks like good news."""
+    try:
+        is_upgrade = float(from_version) < float(to_version)
+    except ValueError as e:
+        raise KnowledgeError(f"Write Odoo versions as 19.0, not as {from_version} and {to_version}.") from e
+    if not is_upgrade:
+        raise KnowledgeError(f"{to_version} is not newer than {from_version}, so there is no upgrade to look up.")
+    changes = KnowledgeLoader().load(from_version, to_version)
+    if changes.gap_note:
+        raise KnowledgeError(changes.gap_note)
+    return changes
 
 
 def update(
@@ -17,7 +33,6 @@ def update(
 ) -> None:
     """Update the knowledge base from Odoo source or a YAML file."""
     from sudoo.knowledge.generator import KnowledgeGenerator
-    from sudoo.knowledge.loader import KnowledgeLoader
 
     if file:
         # Load from YAML file
@@ -71,25 +86,15 @@ def show(
     to_version: Annotated[str, typer.Option("--to", help="Target Odoo version")] = "",
 ) -> None:
     """Show known changes between Odoo versions."""
-    from sudoo.knowledge.loader import KnowledgeLoader
-
     if not from_version or not to_version:
         error("Both --from and --to versions are required")
         raise typer.Exit(1)
 
-    try:
-        loader = KnowledgeLoader()
-        changes = loader.load(from_version, to_version)
-        changes.print_summary(console)
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    complete_changes(from_version, to_version).print_summary(console)
 
 
 def list_versions() -> None:
     """List available version transitions in the knowledge base."""
-    from sudoo.knowledge.loader import KnowledgeLoader
-
     try:
         loader = KnowledgeLoader()
         transitions = loader.list_transitions()

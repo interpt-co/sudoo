@@ -1104,6 +1104,8 @@ def format_module_deps(
 def format_version_changes(knowledge, from_version: str, to_version: str, model: str = "", category: str = "") -> str:
     """Format knowledge base version changes."""
     lines = [f"# Known Changes: {from_version} → {to_version}", ""]
+    if knowledge.gap_note:
+        lines += [knowledge.gap_note, ""]
 
     if model:
         lines.append(f"**Filtered for model:** `{model}`")
@@ -1266,7 +1268,7 @@ def format_version_conventions(version: str, knowledge=None) -> str:
         lines.append("")
 
     if len(lines) <= 2:
-        lines.append("No specific conventions extracted for this version transition.")
+        lines.append(knowledge.gap_note or "No specific conventions extracted for this version transition.")
 
     return "\n".join(lines)
 

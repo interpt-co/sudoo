@@ -161,6 +161,19 @@ class VersionChanges:
     view_arch_changes: list[ViewArchChange] = field(default_factory=list)
     module_merges: list[ModuleMerge] = field(default_factory=list)
     gotchas: list[Gotcha] = field(default_factory=list)
+    # Steps between the two versions that have no change list.
+    missing_steps: list[tuple[str, str]] = field(default_factory=list)
+
+    @property
+    def gap_note(self) -> str:
+        """What to tell when a step has no change list, or ""."""
+        if not self.missing_steps:
+            return ""
+        steps = ", ".join(f"{old} to {new}" for old, new in self.missing_steps)
+        return (
+            f"sudoo has no change list for {steps}, so it cannot say what has to change. Your assistant can compare "
+            "the versions with the tool odoo_diff. You can also add a list of your own with `sudoo kb update --file`."
+        )
 
     def print_summary(self, console) -> None:
         """Print a summary of changes to the console."""
@@ -483,6 +496,8 @@ class KnowledgeLoader:
             step_from = f"{major}.0"
             step_to = f"{major + 1}.0"
             files = self._find_files(step_from, step_to)
+            if not files:
+                combined.missing_steps.append((step_from, step_to))
 
             for file_path in files:
                 try:
