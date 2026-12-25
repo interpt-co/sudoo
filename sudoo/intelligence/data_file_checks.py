@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
-import csv
 import glob
 from dataclasses import dataclass
 from pathlib import Path
 
 from sudoo.intelligence.check_report import ModuleCheckReport
+from sudoo.intelligence.data_records import access_of
 from sudoo.intelligence.module_scope import ModuleScope
-from sudoo.intelligence.module_source import DATA_ROOT_TAGS, ModuleSource, model_of_ref, qualify, stays_inside
+from sudoo.intelligence.module_source import (
+    DATA_ROOT_TAGS,
+    ModuleSource,
+    csv_model,
+    model_of_ref,
+    qualify,
+    read_csv,
+    stays_inside,
+)
 
 _ACCESS_FILES = ("ir.model.access", "ir.access")
 
@@ -37,7 +45,7 @@ def check_manifest(module: ModuleSource, scope: ModuleScope, report: ModuleCheck
 
     templates = {src.rel for src in module.xml_files if src.tree is not None and src.tree.tag == "templates"}
     for rel in module.loaded_files:
-        model = _csv_model(Path(rel))
+        model = csv_model(Path(rel))
         if not stays_inside(rel):
             add("warning", f"'{rel}' is outside of the module, so it was not checked.", "Keep the file in the module.")
         elif module.file(rel) is None:
@@ -78,12 +86,12 @@ def _check_unlisted_files(module: ModuleSource, scope: ModuleScope, report: Modu
     data_files += [
         path.relative_to(module.path).as_posix()
         for path in sorted(module.path.glob("**/*.csv"))
-        if "template" not in path.parts and (_csv_model(path) in _ACCESS_FILES or scope.model(_csv_model(path)))
+        if "template" not in path.parts and (csv_model(path) in _ACCESS_FILES or scope.model(csv_model(path)))
     ]
     for rel in data_files:
         if rel in listed or rel.startswith(("static/", "tests/")) or Path(rel).name in code:
             continue
-        is_access = _csv_model(Path(rel)) in _ACCESS_FILES
+        is_access = csv_model(Path(rel)) in _ACCESS_FILES
         report.add(
             "critical" if is_access else "warning",
             "manifest",
@@ -95,33 +103,26 @@ def _check_unlisted_files(module: ModuleSource, scope: ModuleScope, report: Modu
         )
 
 
-def _csv_model(path: Path) -> str:
-    """Odoo takes the model of a CSV file from its name: `res.partner-extra.csv` holds partners."""
-    return path.stem.split("-")[0] if path.suffix == ".csv" else ""
-
-
 def _read_access_csv(path: Path, module: str) -> list[AccessRow]:
-    with path.open(encoding="utf-8", errors="replace", newline="") as fh:
-        rows = []
-        for line, row in enumerate(csv.DictReader(fh), start=2):
-            model = row.get("model_id") or row.get("model_id/id") or row.get("model_id:id") or ""
-            group = row.get("group_id/id") or row.get("group_id:id") or ""
-            if model.strip():
-                rows.append(
-                    AccessRow(line, model_of_ref(model.strip()).replace(".", "_"), qualify(group.strip(), module))
-                )
-        return rows
+    rows = []
+    for line, row in enumerate(read_csv(path), start=2):
+        model = row.get("model_id") or row.get("model_id/id") or row.get("model_id:id") or ""
+        group = row.get("group_id/id") or row.get("group_id:id") or ""
+        if model.strip():
+            rows.append(AccessRow(line, model_of_ref(model.strip()).replace(".", "_"), qualify(group.strip(), module)))
+    return rows
 
 
 def check_access(module: ModuleSource, scope: ModuleScope, vnum: float, report: ModuleCheckReport) -> None:
     """Check that the access files load, and that every new model has a row in one of them."""
     data_files = [Path(rel).as_posix() for rel in module.data_files]
     covered: set[str] = set()
+    needs_group = vnum >= 20.0  # a row without one limits everyone there and lets nobody in
     for position, rel in enumerate(data_files):
         path = module.file(rel)
-        if path is None or _csv_model(path) not in _ACCESS_FILES:
+        if path is None or csv_model(path) not in _ACCESS_FILES:
             continue
-        if vnum >= 20.0 and _csv_model(path) == "ir.model.access":
+        if vnum >= 20.0 and csv_model(path) == "ir.model.access":
             report.add(
                 "critical",
                 "security",
@@ -136,17 +137,14 @@ def check_access(module: ModuleSource, scope: ModuleScope, vnum: float, report: 
         except Exception as exc:
             report.add("critical", "security", rel, 1, f"Invalid CSV: {exc}")
             continue
-        covered.update(row.model for row in rows)
+        covered.update(row.model for row in rows if row.group or not needs_group)
         _check_access_groups(module, scope, rows, rel, data_files[position + 1 :], report)
 
     for src in module.xml_files:
         for rec in src.tree.iter("record") if src.tree is not None else ():
-            if rec.get("model") in _ACCESS_FILES:
-                covered.update(
-                    model_of_ref(f.get("ref") or f.text or "").strip().replace(".", "_")
-                    for f in rec.findall("field")
-                    if f.get("name") == "model_id"
-                )
+            model, group = access_of(rec, module.name) if rec.get("model") in _ACCESS_FILES else ("", "")
+            if group or not needs_group:
+                covered.add(model.replace(".", "_"))
 
     expected = "security/ir.access.csv" if vnum >= 20.0 else "security/ir.model.access.csv"
     for name in sorted({c.name for c in module.model_classes if c.defines_model and c.kind != "AbstractModel"}):

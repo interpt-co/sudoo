@@ -7,11 +7,11 @@ import re
 from lxml import etree
 
 from sudoo.intelligence.check_report import ModuleCheckReport
+from sudoo.intelligence.class_order import ORM_BASE
 from sudoo.intelligence.module_scope import ModuleScope
 from sudoo.intelligence.module_source import ModuleSource
 from sudoo.intelligence.view_checks import ViewChecker
 from sudoo.intelligence.view_records import view_nodes
-from sudoo.knowledge.renamed_fields import renamed_field_hint
 
 _OWN_HELPER = re.compile(r"\bself\.(_\w+)\(")
 
@@ -43,9 +43,14 @@ def check_xml_files(module: ModuleSource, scope: ModuleScope, vnum: float, repor
 
 def _read_by_create(model: str, name: str, scope: ModuleScope) -> bool:
     """Some models take extra values that are not fields, such as `prefix` for an account."""
-    create = "".join(method["source"] for method in scope.db.get_method_stack(model, "create"))
-    helpers = [m for helper in _OWN_HELPER.findall(create) for m in scope.db.get_method_stack(model, helper)]
-    return any(f"'{name}'" in source for source in [create, *(m["source"] for m in helpers)])
+
+    def code(method: str) -> str:
+        # What Odoo runs for every model quotes many names, but it takes no extra values.
+        stack = scope.db.get_method_stack(model, method)
+        return "".join(entry["source"] for entry in stack if entry["model_name"] not in ("base", ORM_BASE))
+
+    create = code("create")
+    return any(f"'{name}'" in source for source in [create, *(code(helper) for helper in _OWN_HELPER.findall(create))])
 
 
 def _is_replaced(model: str, vnum: float) -> bool:
@@ -120,8 +125,7 @@ def _check_record(
                 f"Action `{rid}` opens the model `{opened}`: {missing.reason}.",
                 missing.fix or f"Check the name with `odoo_search('{opened}', '{scope.db.version}', kind='model')`.",
             )
-        hint = renamed_field_hint(model, name, vnum)
-        if hint:
+        if hint := scope.renamed(model, name):
             report.add(
                 "critical",
                 category,

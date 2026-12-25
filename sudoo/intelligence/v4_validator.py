@@ -20,6 +20,7 @@ from sudoo.intelligence.module_source import (
     read_model_classes,
     statements,
 )
+from sudoo.intelligence.renamed_field_checks import check_renamed_fields
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.intelligence.xml_checks import check_xml_files
 from sudoo.knowledge.playbooks import _ver_num
@@ -43,7 +44,12 @@ def check_custom_module(
     module = ModuleSource(module_path.expanduser().resolve())
     scope = ModuleScope(module, db)
     vnum = _ver_num(db.version)
-    report = ModuleCheckReport(module_name=module.name, target_version=db.version, unseen_modules=scope.unseen)
+    report = ModuleCheckReport(
+        module_name=module.name,
+        target_version=db.version,
+        unseen_modules=scope.unseen,
+        unreadable_files={source.name: source.unreadable for source in scope.sources if source.unreadable},
+    )
 
     if module.manifest_error:
         report.add("critical", "manifest", "__manifest__.py", 1, module.manifest_error)
@@ -56,26 +62,6 @@ def check_custom_module(
     _check_frontend_files(module.path, vnum, report)
     _check_migration_scripts(module, report)
     return report
-
-
-def _imported_files(module: ModuleSource) -> set[str]:
-    """Every file and folder of the module that some file of it imports, without `.py`."""
-    imported: set[str] = set()
-    for src in module.python_files:
-        for node in statements(src.tree) if src.tree is not None else ():
-            if not isinstance(node, ast.ImportFrom):
-                continue
-            target = (node.module or "").split(".") if node.module else []
-            if node.level:
-                folder = src.rel.split("/")[:-1]
-                base = [*folder[: len(folder) - node.level + 1], *target]
-            elif target[:3] == ["odoo", "addons", module.name]:
-                base = target[3:]
-            else:
-                continue
-            for path in (base, *([*base, alias.name] for alias in node.names)):
-                imported.update("/".join(path[:end]) for end in range(1, len(path) + 1))
-    return imported
 
 
 def _has_odoo_classes(src: SourceFile) -> bool:
@@ -99,8 +85,16 @@ def _check_package_inits(module: ModuleSource, report: ModuleCheckReport) -> Non
         folder, _, name = src.rel.rpartition("/")
         if folder in _CODE_FOLDERS and name != "__init__.py" and _has_odoo_classes(src):
             folders.setdefault(folder, []).append(name.removesuffix(".py"))
-    imported = _imported_files(module)
+    for rel in module.unreadable:
+        if rel.endswith(".py") and not (module.path / rel).is_file():
+            text = "The module imports this file, but it is not there, so Odoo stops when it loads the module."
+            report.add("warning", "python", rel, 1, text, "Add the file, or remove its import.")
 
+    # An `__init__.py` that cannot be read may import everything.
+    hidden = {rel.rpartition("/")[0] for rel in module.unreadable if "__init__." in rel}
+    if "" in hidden:
+        return
+    imported = module.imported
     if folders and not (module.path / "__init__.py").is_file():
         report.add(
             "critical",
@@ -122,7 +116,7 @@ def _check_package_inits(module: ModuleSource, report: ModuleCheckReport) -> Non
                 f"Add `from . import {folder}` to {module.name}/__init__.py.",
             )
         missing = [name for name in names if f"{folder}/{name}" not in imported]
-        if not missing:
+        if not missing or folder in hidden:
             continue
         init = f"{folder}/__init__.py"
         if (module.path / init).is_file():
@@ -137,8 +131,6 @@ def _check_package_inits(module: ModuleSource, report: ModuleCheckReport) -> Non
 
 
 def _check_python_files(module: ModuleSource, scope: ModuleScope, vnum: float, report: ModuleCheckReport) -> None:
-    imported = _imported_files(module)
-    own_field = any("groups_id" in cls.fields for cls in module.model_classes)
     for src in module.python_files:
         rel = src.rel
         if src.tree is None:
@@ -151,7 +143,7 @@ def _check_python_files(module: ModuleSource, scope: ModuleScope, vnum: float, r
         is_test_file = "tests/" in rel
         # Code that Odoo never loads may name anything. Forgotten imports in the usual folders are reported above.
         is_loaded = not is_test_file and (
-            rel.removesuffix(".py") in imported or rel.rpartition("/")[0] in _CODE_FOLDERS
+            rel.removesuffix(".py") in module.imported or rel.rpartition("/")[0] in _CODE_FOLDERS
         )
         models = {cls.node: cls for cls in read_model_classes(src.tree)}
 
@@ -225,17 +217,8 @@ def _check_python_files(module: ModuleSource, scope: ModuleScope, vnum: float, r
                                         "Batch outside the loop with `_read_group(..., groupby=[...], aggregates=[...])`.",
                                     )
 
-        # Cross-cutting 19.0+ test/model pitfall: res.users groups_id -> group_ids
-        if vnum >= 19.0 and ("'groups_id'" in src.text or '"groups_id"' in src.text):
-            if ("res.users" in src.text or is_test_file) and not own_field:
-                report.add(
-                    "critical",
-                    "security",
-                    rel,
-                    1,
-                    "`groups_id` on `res.users` was REMOVED in Odoo 19.0+.",
-                    "Use `group_ids` instead of `groups_id`.",
-                )
+        if is_loaded or is_test_file:
+            check_renamed_fields(src, models, scope, report)
 
 
 def _check_osv_imports(tree: ast.Module, rel: str, vnum: float, report: ModuleCheckReport) -> None:

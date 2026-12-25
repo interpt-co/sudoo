@@ -56,9 +56,9 @@ class Source:
         folder.mkdir(parents=True)
         for path, content in (files or {}).items():
             (folder / path).parent.mkdir(parents=True, exist_ok=True)
-            text = content if path.endswith(".py") else f"<odoo>{content}</odoo>"
+            text = f"<odoo>{content}</odoo>" if path.endswith(".xml") else content
             (folder / path).write_text(text, encoding="utf-8")
-        data = [path for path in files or {} if path.endswith(".xml")]
+        data = [path for path in files or {} if path.endswith((".xml", ".csv"))]
         (folder / "__manifest__.py").write_text(repr({"name": name, "depends": depends, "data": data}))
 
     def build(self, version: str = "19.0", **options: bool) -> V4SnapshotDB:
