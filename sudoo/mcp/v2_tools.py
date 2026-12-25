@@ -11,7 +11,6 @@ import json
 import logging
 import os
 import re
-import subprocess
 import threading
 from pathlib import Path
 from typing import Any
@@ -22,6 +21,7 @@ from sudoo.intelligence.snapshot_downloader import download_v4_snapshot, is_auto
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.intelligence.v4_validator import check_custom_module
 from sudoo.knowledge.playbooks import format_inline_gotchas, get_matching_gotchas, render_guide
+from sudoo.mcp.odoo_source import read_source, search_source
 
 logger = logging.getLogger(__name__)
 
@@ -103,11 +103,23 @@ class V4Registry:
         v = self.normalize_version(version)
         src = self._resolve_source_root()
         if src is None:
-            raise FileNotFoundError("ODOO_SOURCE_PATH is not configured or does not exist.")
+            named = os.environ.get("ODOO_SOURCE_PATH", "").strip()
+            reason = f"ODOO_SOURCE_PATH is {named}, which is not a folder" if named else "ODOO_SOURCE_PATH is not set"
+            raise FileNotFoundError(
+                f"There is no local copy of the Odoo source ({reason}). This tool needs a folder with one folder per "
+                f"version, such as {v}/odoo. The other odoo_* tools work without it: `odoo_method` shows the code of a "
+                "method and `odoo_view` a complete screen."
+            )
         vdir = src / v
         if not vdir.is_dir():
-            raise FileNotFoundError(f"Odoo {v} source directory not found at {vdir}")
+            raise FileNotFoundError(f"The local Odoo source has no version {v}: there is no folder {vdir}.")
         return vdir
+
+    def has_source(self, version: str) -> bool:
+        try:
+            return self.get_version_source_dir(version).is_dir()
+        except (FileNotFoundError, ValueError):
+            return False
 
 
 _V4_REG = V4Registry()
@@ -177,13 +189,18 @@ V2_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
-def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> None:
-    """Register the 12 streamlined Sudoo MCP v2 tools on `server`.
+def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, reads_source: bool = True) -> None:
+    """Register the streamlined Sudoo MCP v2 tools on `server`.
 
     ``registry`` defaults to the process-wide ``_V4_REG``; the HTTP bridge passes its own so
-    tools read snapshots from the bridge's cache directory.
+    tools read snapshots from the bridge's cache directory. The bridge also has no ``reads_source``
+    tools (odoo_read_source, odoo_search_source), because they read files of the computer they run on.
     """
     reg = registry or _V4_REG
+
+    def can_use(source_tool: str, version: str) -> bool:
+        """Whether an answer may name a tool that reads the source: it is offered here and there is a source."""
+        return server._tool_manager.get_tool(source_tool) is not None and reg.has_source(version)
 
     @server.tool()
     def odoo_search(
@@ -521,7 +538,10 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
             lines.append("")
 
         if total == 0:
-            lines.append("No frontend matches found. Try broader keywords or `odoo_search_source`.")
+            hint = "No frontend matches found. Try a shorter part of the name."
+            if can_use("odoo_search_source", version):
+                hint += " `odoo_search_source` searches the source files."
+            lines.append(hint)
 
         gotchas = get_matching_gotchas(db.version, topics=["owl", "assets"], query=query, limit=3)
         if gotchas:
@@ -829,6 +849,9 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
                 lines.append(f"  - Fix: {f.fix}")
         return "\n".join(lines)
 
+    if not reads_source:
+        return
+
     @server.tool()
     def odoo_read_source(
         version: str,
@@ -845,18 +868,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
             end_line: 1-based end line inclusive (max 200 lines per call).
         """
         try:
-            vdir = reg.get_version_source_dir(version)
-            target = (vdir / path.lstrip("/")).resolve()
-            if not str(target).startswith(str(vdir.resolve())):
-                return "Error: Path escapes Odoo source root."
-            if not target.is_file():
-                return f"Error: File not found: {path} (in Odoo {version})"
-            s = max(1, int(start_line))
-            e = min(s + 199, max(s, int(end_line)))
-            all_lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
-            snippet = all_lines[s - 1 : e]
-            numbered = "\n".join(f"{i}: {ln}" for i, ln in enumerate(snippet, start=s))
-            return f"# `{path}` (Odoo {version}, lines {s}-{min(e, len(all_lines))} of {len(all_lines)})\n```\n{numbered}\n```"
+            return read_source(reg.get_version_source_dir(version), version, path, start_line, end_line)
         except Exception as exc:
             return f"Error: {exc}"
 
@@ -868,37 +880,17 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
         file_glob: str = "",
         limit: int = 25,
     ) -> str:
-        """Escape hatch: fast regex search scoped inside Odoo source when structured tools do not cover an obscure detail.
+        """Escape hatch: fast search scoped inside Odoo source when structured tools do not cover an obscure detail.
 
         Args:
             version: Odoo version ('18.0', '19.0', '20.0').
-            pattern: Regex or literal search pattern.
-            scope: Optional relative subdirectory (e.g. 'odoo/addons/stock', 'odoo/odoo/orm').
+            pattern: Regular expression. When it matches nothing or is not valid, it is searched as plain text (e.g. 'def action_confirm(').
+            scope: Optional relative folder or file (e.g. 'odoo/addons/stock', 'odoo/odoo/orm').
             file_glob: Optional filename glob (e.g. '*.py', '*.js', '*.xml').
             limit: Max matching lines (default 25, max 60).
         """
         try:
             vdir = reg.get_version_source_dir(version)
-            search_root = (vdir / scope.lstrip("/")).resolve() if scope else vdir
-            if not str(search_root).startswith(str(vdir.resolve())) or not search_root.exists():
-                return f"Error: Invalid scope '{scope}'"
-
-            cap = min(max(limit, 1), 60)
-            cmd = ["rg", "-n", "--no-heading", "-m", "3", pattern, str(search_root)]
-            if file_glob:
-                cmd.extend(["-g", file_glob])
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
-            out_lines = [ln for ln in proc.stdout.splitlines() if ln.strip()][:cap]
-            if not out_lines:
-                return f"No source matches for `{pattern}` in Odoo {version} (scope=`{scope or '/'}`)."
-            prefix = str(vdir.resolve()) + "/"
-            cleaned = [ln.replace(prefix, "")[:220] for ln in out_lines]
-            return (
-                f"# Source Search `{pattern}` in Odoo {version} ({len(cleaned)} hit(s))\n```\n"
-                + "\n".join(cleaned)
-                + "\n```"
-            )
-        except FileNotFoundError:
-            return "Error: `rg` (ripgrep) not installed on host."
+            return search_source(vdir, version, pattern, scope, file_glob, limit)
         except Exception as exc:
             return f"Error: {exc}"
