@@ -92,10 +92,13 @@ def field_line(field: dict[str, Any]) -> str:
     if field["other_parts"]:
         facts.append(f"and what `{field['other_parts']}` sets")
     values = json.loads(field["selection_json"] or "[]")
+    code = f"`{field['selection_from']}`" if field["selection_from"] else ""
     if values:
-        facts.append(f"selection={values}")
-    elif field["selection_from"]:
-        facts.append(f"selection from `{field['selection_from']}`")
+        facts.append(f"selection={values}{f' and the values of {code}' if code else ''}")
+    elif code:
+        facts.append(f"selection from {code}")
+    if field["field_type"] == "Selection" and not (field["selection_whole"] or code or field["related"]):
+        facts.append(f"{'the other' if values else 'the'} values are not in this data")
     where = field["source_module"]
     if field["changed_by"]:
         where += f", changed by {', '.join(field['changed_by'])}"

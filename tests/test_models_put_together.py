@@ -229,6 +229,34 @@ partner_id = fields.Many2one('res.partner', domain=[('active', '=', True)], trac
     assert "Many2one(res.partner) Client" in source.ask("odoo_search", query="partner_id", version="19.0", kind="field")
 
 
+def test_values_that_code_adds_are_named_next_to_the_known_ones(source: Source):
+    line = "status = fields.Selection([('ready', 'R'), ('done', 'D')])\nkind = fields.Selection('_kinds')"
+    source.module("peppol", ["base"], {"models/l.py": HEAD + model("answer", line)})
+    more = "status = fields.Selection(selection_add=[(s, t) for s, t in NEW.items()])\nkind = fields.Selection(selection_add=[('a', 'A')])"
+    source.module("pdp", ["peppol"], {"models/l.py": HEAD + model("", more, "'answer'")})
+    last = "status = fields.Selection(selection_add=[('refused', 'X')])"
+    source.module("pdp_more", ["pdp"], {"models/l.py": HEAD + model("", last, "'answer'")})
+    source.build().close()
+    answer = source.ask("odoo_model", model="answer", version="19.0")
+    assert (
+        "`status`: **Selection** (selection=['ready', 'done', 'refused'] and the values of "
+        "`[(s, t) for s, t in NEW.items()]`) [peppol, changed by pdp, pdp_more]"
+    ) in answer
+    assert "`kind`: **Selection** (selection=['a'] and the values of `_kinds`)" in answer
+    alone = source.ask("odoo_model", model="answer", version="19.0", installed_modules=["peppol"])
+    assert "`status`: **Selection** (selection=['ready', 'done'])" in alone
+
+
+def test_values_that_are_not_in_the_data_are_not_kept_quiet(source: Source):
+    """The module that has the field, for example one of Odoo Enterprise, is not in the index."""
+    line = "status = fields.Selection(selection_add=[('sent', 'S')])\nkind = fields.Selection(string='Kind')"
+    source.module("bridge", ["base"], {"models/l.py": HEAD + model("answer", line)})
+    source.build().close()
+    answer = source.ask("odoo_model", model="answer", version="19.0")
+    assert "`status`: **Selection** (selection=['sent'], the other values are not in this data)" in answer
+    assert "`kind`: **Selection** (the values are not in this data)" in answer
+
+
 def test_values_and_links_are_found_however_they_are_written(source: Source):
     code = "STATES = [('draft', 'Draft')]\n" + model(
         "sale.order",
