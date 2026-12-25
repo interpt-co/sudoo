@@ -324,11 +324,11 @@ The REST bridge serves:
 | :--- | :--- |
 | `GET /healthz`, `GET /health` | Liveness and snapshot availability |
 | `GET /v1/profiles` | Tool profile definitions |
-| `POST /v1/analyze` | Upgrade and development analysis used by Sudoo Cloud |
+| `POST /v1/check` | Run the module check on the files in the request: `{"version": "19.0", "files": {"my_module/__manifest__.py": "..."}}`. Send whole modules. `modules` limits the answer to some of them. With `from_version` it says what the step from that version breaks. A check ends after about half a minute: `not_checked` names the modules that there was no time for. In each module `not_read` names the files that could not be read (encrypted, broken or not there), and `not_here` the modules it builds on that the check cannot see |
 | `GET /v1/tools` | Names, descriptions and JSON input schemas of the read-only `odoo_*` tools |
 | `POST /v1/tool/{tool_name}` | Run one of those tools; the body is the arguments object (or `{"arguments": {...}}`). Returns `{"ok": true, "result": "..."}` |
 
-`/v1/tool` covers `odoo_search`, `odoo_model`, `odoo_method`, `odoo_view`, `odoo_frontend`, `odoo_security`, `odoo_artifacts`, `odoo_guide` and `odoo_diff`. The tools that read files of the computer stay MCP-only: `odoo_check_module`, `odoo_read_source` and `odoo_search_source`.
+`/v1/tool` covers `odoo_search`, `odoo_model`, `odoo_method`, `odoo_view`, `odoo_frontend`, `odoo_security`, `odoo_artifacts`, `odoo_guide` and `odoo_diff`. A call that lacks an argument gets status 422 with the missing names in `missing` and in the `error` text. The tools that read files of the host stay MCP-only: `odoo_check_module`, `odoo_read_source` and `odoo_search_source`. `/v1/check` takes the place of the first one.
 
 ---
 

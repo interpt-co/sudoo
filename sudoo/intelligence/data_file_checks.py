@@ -16,6 +16,7 @@ from sudoo.intelligence.module_source import (
     model_of_ref,
     qualify,
     read_csv,
+    stays_inside,
 )
 from sudoo.knowledge.playbooks import _ver_num, changed_by
 from sudoo.knowledge.renamed_fields import gone_module
@@ -59,7 +60,9 @@ def check_manifest(module: ModuleSource, scope: ModuleScope, report: ModuleCheck
     templates = {src.rel for src in module.xml_files if src.tree is not None and src.tree.tag == "templates"}
     for rel in module.loaded_files:
         model = csv_model(Path(rel))
-        if not (module.path / rel).is_file():
+        if not stays_inside(rel):
+            add("warning", f"'{rel}' is outside of the module, so it was not checked.", "Keep the file in the module.")
+        elif module.file(rel) is None:
             add("critical", f"Manifest data file missing on disk: '{rel}'")
         elif rel in templates:
             add(
@@ -81,7 +84,10 @@ def check_manifest(module: ModuleSource, scope: ModuleScope, report: ModuleCheck
             prefix = f"{module.name}/"
             if not isinstance(pattern, str) or not pattern.startswith(prefix):
                 continue
-            if not glob.glob(str(module.path / pattern[len(prefix) :]), recursive=True):
+            inside = pattern[len(prefix) :]
+            if not stays_inside(inside):
+                add("warning", f"Asset entry '{pattern}' in bundle '{bundle}' is outside of the module.")
+            elif not any(glob.iglob(inside, root_dir=module.path, recursive=True)):
                 add("warning", f"Asset entry '{pattern}' in bundle '{bundle}' matches 0 files.")
 
 
@@ -128,8 +134,8 @@ def check_access(module: ModuleSource, scope: ModuleScope, vnum: float, report: 
     covered: set[str] = set()
     needs_group = vnum >= 20.0  # a row without one limits everyone there and lets nobody in
     for position, rel in enumerate(data_files):
-        path = module.path / rel
-        if csv_model(path) not in _ACCESS_FILES or not path.is_file():
+        path = module.file(rel)
+        if path is None or csv_model(path) not in _ACCESS_FILES:
             continue
         if one_list and csv_model(path) == "ir.model.access":
             report.add(

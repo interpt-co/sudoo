@@ -20,6 +20,7 @@ from sudoo.intelligence.module_source import (
     SourceFile,
     class_values,
     read_model_classes,
+    statements,
 )
 from sudoo.intelligence.old_form_checks import check_old_forms
 from sudoo.intelligence.owl_checks import check_owl
@@ -183,7 +184,8 @@ def _check_python_files(module: ModuleSource, scope: ModuleScope, vnum: float, r
                             )
 
                 # Inspect AST calls inside method
-                for sub in ast.walk(item):
+                parts = list(ast.walk(item))
+                for sub in parts:
                     if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
                         if sub.func.attr == "read_group" and read_group:
                             report.add(
@@ -206,7 +208,7 @@ def _check_python_files(module: ModuleSource, scope: ModuleScope, vnum: float, r
                             )
 
                 # N+1 detection: search() / search_count() inside `for ... in self:`
-                for sub in ast.walk(item):
+                for sub in parts:
                     if isinstance(sub, ast.For) and isinstance(sub.iter, ast.Name) and sub.iter.id == "self":
                         for inner in ast.walk(sub):
                             if isinstance(inner, ast.Call) and isinstance(inner.func, ast.Attribute):
@@ -229,7 +231,7 @@ def _check_osv_imports(tree: ast.Module, rel: str, vnum: float, report: ModuleCh
     rule = changed_by("orm_osv_removed_20", vnum) or changed_by("orm_fields_domain_19_20", vnum)
     if rule is None:
         return
-    for node in ast.walk(tree):
+    for node in statements(tree):
         if isinstance(node, ast.Import):
             names = [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom):

@@ -451,39 +451,3 @@ def test_v4_community_only_and_snapshot_downloader(tmp_path: Path):
         assert db2.get_model("sale.order") is not None
     finally:
         db2.close()
-
-
-def test_http_bridge_v4_contract(tmp_path: Path):
-    from fastapi.testclient import TestClient
-
-    from sudoo.mcp.http_bridge import create_http_bridge_app
-
-    vroot = _make_mini_odoo_tree(tmp_path, "19.0")
-    cache_dir = tmp_path / "cache_v4"
-    cache_dir.mkdir()
-    build_v4_snapshot(vroot, "19.0", cache_dir / "19.0.sqlite", community_only=True)
-
-    app = create_http_bridge_app(cache_dir=cache_dir)
-    client = TestClient(app)
-
-    assert client.get("/healthz").json()["ok"] is True
-    h = client.get("/health").json()
-    assert h["ok"] is True
-    assert "19.0" in h["available_versions"]
-
-    # Match cloud-api's exact payload (uses singular `module`)
-    resp = client.post(
-        "/v1/analyze",
-        json={
-            "module": "sale_custom",
-            "from_version": "18.0",
-            "to_version": "19.0",
-            "task_kind": "upgrade",
-            "prompt": "Upgrade sale_custom from 18.0 to 19.0",
-        },
-    )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["ok"] is True
-    assert data["migration_plan"]["module"] == "sale_custom"
-    assert len(data["tools"]) >= 1
