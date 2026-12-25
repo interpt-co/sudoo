@@ -93,20 +93,15 @@ def create_venv(version: str) -> None:
         raise VenvError(f"Odoo {version} needs Python {python}, which could not be set up. {remedy} {reason}")
 
 
-def _system_packages(python: str) -> str:
+def _system_packages(version: str) -> str:
     """What this computer needs besides Python: PyPI has psycopg2 and python-ldap only as source."""
     if not shutil.which("apt-get"):
         return "a C compiler and the development files of PostgreSQL (with pg_config), OpenLDAP and SASL"
     packages = "build-essential libpq-dev libldap2-dev libsasl2-dev"
     # A Python from uv or pyenv has its own header files. The one of Debian and Ubuntu has them in a package.
-    code = (
-        "import os, sysconfig as s; print(s.get_python_version(), os.path.isfile(s.get_path('include') + '/Python.h'))"
-    )
-    number, has_headers = subprocess.run(
-        [python, "-c", code], capture_output=True, text=True, check=True
-    ).stdout.split()
-    if has_headers == "False":
-        packages += f" python{number}-dev"
+    code = "import os, sysconfig; print(os.path.isfile(sysconfig.get_path('include') + '/Python.h'))"
+    if b"False" in subprocess.run([str(get_python_bin(version)), "-c", code], capture_output=True).stdout:
+        packages += f" python{_python_number(version)}-dev"
     return f"what this command installs: 'sudo apt-get install {packages}'"
 
 
@@ -124,7 +119,7 @@ def install_requirements(version: str) -> None:
     if reason:
         raise VenvError(
             f"The Python packages of Odoo {version} could not be installed. Some are built on this computer. If that "
-            f"failed, install {_system_packages(python)}. Then run the command again. {reason}"
+            f"failed, install {_system_packages(version)}. Then run the command again. {reason}"
         )
 
 
@@ -134,9 +129,16 @@ def _has_odoo_packages(version: str) -> bool:
     return subprocess.run(command, capture_output=True).returncode == 0
 
 
+def _python_number(version: str) -> str:
+    code = "import sysconfig; print(sysconfig.get_python_version())"
+    return subprocess.run([str(get_python_bin(version)), "-c", code], capture_output=True, text=True).stdout.strip()
+
+
 def ensure_venv(version: str) -> None:
     """Make sure that the virtual environment of an Odoo version is there, with everything Odoo needs."""
-    if not venv_exists(version):
+    if venv_exists(version) and _has_odoo_packages(version):
+        return
+    # An empty one that sudoo made with another Python before cannot be completed: not every Python has the packages.
+    if not venv_exists(version) or _python_number(version) != parse_version(version).python_version:
         create_venv(version)
-    if not _has_odoo_packages(version):
-        install_requirements(version)
+    install_requirements(version)
