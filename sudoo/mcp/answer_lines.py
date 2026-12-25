@@ -170,6 +170,8 @@ def route_line(route: dict[str, Any]) -> str:
     if methods:
         about.append(f"methods={methods}")
     changed = f", changes the handler of `{route['overrides']}`" if route.get("overrides") else ""
+    if "{" in route["route_pattern"]:
+        changed += ", **code fills in the part in { }, so there are more addresses like this one**"
     return (
         f"- `{route['route_pattern'] or 'address inherited'}` -> "
         f"`{route['controller_class']}.{route['method_name']}{route['signature']}` "

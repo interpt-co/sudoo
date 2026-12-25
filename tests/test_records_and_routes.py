@@ -237,6 +237,105 @@ def test_a_handler_of_a_class_that_is_not_in_the_index(source: Source):
     )
 
 
+def test_handlers_behind_a_wrapper_around_route(source: Source):
+    """Odoo 20.0 writes `@mail_route` for its messages, and the IoT box has `@route.iot_route`."""
+    tools = """from odoo.http import route
+def mail_route(*route_args, **route_kwargs):
+    def decorator(func):
+        return route(*route_args, **route_kwargs)(func)
+    return decorator
+"""
+    box = """from odoo import http
+def iot_route(route=None, linux_only=False, **kwargs):
+    if 'auth' not in kwargs:
+        kwargs['auth'] = 'none'
+    http_decorator = http.route(route, **kwargs)
+    def decorator(endpoint):
+        return http_decorator(endpoint)
+    return decorator
+"""
+    thread = """from odoo import http
+from odoo.addons.mail.tools.discuss import mail_route
+from odoo.addons.mail.tools import box
+class ThreadController(http.Controller):
+    @mail_route('/mail/message/post', methods=['POST'], type='jsonrpc', auth='public')
+    def mail_message_post(self, thread_id): ...
+    @box.iot_route('/hw/hello', type='http')
+    def hello(self): ...
+    @box.iot_route('/hw/open', auth='public')
+    def open(self): ...
+"""
+    files = {"tools/__init__.py": "", "tools/discuss.py": tools, "tools/box.py": box, "controllers/thread.py": thread}
+    source.module("mail", ["base"], files)
+    shop = """from odoo.addons.mail.controllers.thread import ThreadController
+from odoo.addons.mail.tools.discuss import mail_route
+class ShopThread(ThreadController):
+    @mail_route()
+    def mail_message_post(self, thread_id): ...
+"""
+    source.module("shop", ["mail"], {"controllers/thread.py": shop})
+    source.build("20.0").close()
+    answer = source.ask("odoo_artifacts", version="20.0", kind="route", query="/mail/message/post")
+    about = "(type=`jsonrpc`, auth=`public`, csrf=True, methods=['POST']"
+    assert f"- `/mail/message/post` -> `ThreadController.mail_message_post(self, thread_id)` {about})" in answer
+    assert f"`ShopThread.mail_message_post(self, thread_id)` {about}, changes the handler of `mail.Thread" in answer
+    boxes = source.ask("odoo_artifacts", version="20.0", kind="route", query="/hw")
+    assert "`ThreadController.hello(self)` (type=`http`, auth=`none`" in boxes
+    assert "`ThreadController.open(self)` (type=`http`, auth=`public`" in boxes
+
+
+def test_addresses_that_code_puts_together(source: Source):
+    code = """from odoo import http
+from odoo.http import route
+SHOP_PATH = '/shop'
+OLD = ['/old/a', '/old/b']
+def _parents(depth):
+    if depth < 1:
+        return ''
+    return f'/<category>{_parents(depth - 1)}'
+def _category_routes(suffix=''):
+    return [f'{SHOP_PATH}/category{_parents(depth)}/<category>{suffix}' for depth in range(5)]
+class Main(http.Controller):
+    @route([path for base in ('event', 'events') for path in [f'/{base}', f'/{base}/page/<int:page>']], auth='public')
+    def events(self): ...
+    @route([SHOP_PATH, *_category_routes(), *_category_routes('/page/<int:page>')], auth='public')
+    def shop(self): ...
+    @route(['/new'] + OLD)
+    def old(self): ...
+    @route(some_function())
+    def unknown(self): ...
+"""
+    source.module("website", ["base"], {"controllers/main.py": code})
+    db = source.build()
+    found = {row["route_pattern"]: row["method_name"] for row in db.query_routes(limit=100)}
+    assert found == {
+        **dict.fromkeys(("/event", "/event/page/<int:page>", "/events", "/events/page/<int:page>"), "events"),
+        "/shop": "shop",
+        "/shop/category{_parents(depth)}/<category>": "shop",
+        "/shop/category{_parents(depth)}/<category>/page/<int:page>": "shop",
+        **dict.fromkeys(("/new", "/old/a", "/old/b"), "old"),
+        "{some_function()}": "unknown",
+    }
+    category = source.ask("odoo_artifacts", version="19.0", kind="route", query="/shop/category")
+    assert "there are more addresses like this one" in category
+    assert "more addresses" not in source.ask("odoo_artifacts", version="19.0", kind="route", query="/events")
+    assert {row["method_name"] for row in db.query_routes("/shop/category/5/page/2")} == {"shop"}
+    assert db.query_routes("/other") == []
+
+
+def test_a_class_beside_can_have_changed_the_same_handler_before(source: Source):
+    session = "from odoo import http\nclass Session(http.Controller):\n    @http.route('/logout', auth='none')\n    def logout(self): ...\n"
+    source.module("web", ["base"], {"controllers/session.py": session})
+    change = "from odoo import http\nfrom odoo.addons.web.controllers.session import Session\nclass {}(Session):\n    @http.route({})\n    def logout(self): ...\n"
+    source.module("http_routing", ["web"], {"controllers/main.py": change.format("SessionWebsite", "website=True")})
+    source.module(
+        "website", ["http_routing"], {"controllers/main.py": change.format("WebsiteSession", "auth='public'")}
+    )
+    db = source.build()
+    [last] = [row for row in db.query_routes("/logout") if row["source_module"] == "website"]
+    assert (last["auth"], last["website"], last["overrides"]) == ("public", 1, "http_routing.SessionWebsite")
+
+
 def test_routes_say_when_there_are_more(source: Source):
     many = "".join(f"    @http.route('/api/{n:02}')\n    def a{n}(self): ...\n" for n in range(30))
     source.module("api", ["base"], {"controllers/a.py": f"from odoo import http\nclass Api(http.Controller):\n{many}"})

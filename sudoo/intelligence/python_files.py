@@ -114,7 +114,8 @@ class Scope:
         if isinstance(node, ast.JoinedStr):
             return "".join(self.text(part, depth) or "" for part in node.values)
         if isinstance(node, ast.FormattedValue):
-            return self.text(node.value, depth) or f"{{{ast.unparse(node.value)}}}"
+            text = self.text(node.value, depth)
+            return f"{{{ast.unparse(node.value)}}}" if text is None else text
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
             left, right = self.text(node.left, depth), self.text(node.right, depth)
             return None if left is None or right is None else left + right

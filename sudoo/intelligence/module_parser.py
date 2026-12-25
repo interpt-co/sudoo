@@ -983,14 +983,10 @@ def parse_controllers(module_path: Path) -> dict[str, ControllerDef]:
 
 
 def _find_route_decorator(func_node: ast.FunctionDef) -> ast.Call | None:
-    """Find @http.route or @route decorator on a function."""
+    """The `@route(...)` of a method: `@http.route(...)`, or a wrapper like `@mail_route(...)` of Odoo 20.0."""
     for dec in func_node.decorator_list:
-        if isinstance(dec, ast.Call):
-            if isinstance(dec.func, ast.Attribute):
-                if dec.func.attr == "route":
-                    return dec
-            elif isinstance(dec.func, ast.Name) and dec.func.id == "route":
-                return dec
+        if isinstance(dec, ast.Call) and f"_{ast.unparse(dec.func).split('.')[-1]}".endswith("_route"):
+            return dec
     return None
 
 

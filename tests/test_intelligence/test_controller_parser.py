@@ -238,6 +238,19 @@ class TestParseControllers:
         assert controllers["CustomerPortal"].routes["home"].auth == "inherited"
         assert "NoRoutes" not in controllers
 
+    def test_a_wrapper_around_route(self, module_with_controllers):
+        from sudoo.intelligence.module_parser import parse_controllers
+
+        (module_with_controllers / "controllers" / "thread.py").write_text(
+            "from odoo import http\n"
+            "from odoo.addons.mail.tools.discuss import mail_route\n"
+            "class Thread(http.Controller):\n"
+            "    @mail_route('/mail/more', auth='public')\n"
+            "    def more(self): ...\n"
+        )
+        route = parse_controllers(module_with_controllers)["Thread"].routes["more"]
+        assert (route.route, route.auth) == (["/mail/more"], "public")
+
     def test_no_controllers_dir(self, temp_dir):
         from sudoo.intelligence.module_parser import parse_controllers
 

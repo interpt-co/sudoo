@@ -874,8 +874,11 @@ class V4SnapshotDB:
         params: list[Any] = []
         if query:
             like = f"%{query.strip()}%"
-            where.append("(route_pattern LIKE ? OR controller_class LIKE ? OR method_name LIKE ?)")
-            params.extend([like, like, like])
+            # `/shop/category{...}` stands for every address that starts with `/shop/category`.
+            brace = "instr(route_pattern, '{')"
+            made_by_code = f"({brace} > 1 AND instr(?, substr(route_pattern, 1, {brace} - 1)) = 1)"
+            where.append(f"(route_pattern LIKE ? OR controller_class LIKE ? OR method_name LIKE ? OR {made_by_code})")
+            params.extend([like, like, like, query.strip()])
         if module:
             where.append("source_module = ?")
             params.append(module)
