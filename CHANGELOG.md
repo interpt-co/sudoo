@@ -4,6 +4,17 @@
 
 ### Fixed
 - The setup texts lead to the page where a Sudoo Cloud token is made, https://sudoo.io/agents. The old address did not open.
+- `odoo_view` and the XPath checks work on the screen that Odoo really shows. Every change of an inherited view counts (not only the first), changes to QWeb templates are applied, separate copies (`mode="primary"`) and views that are switched off no longer change the original, and long templates such as the invoice are complete.
+- Changes land in the same place and in the same order as in Odoo: anchors by any attribute, `position="move"`, `$0`, `mode="inner"`, priorities written as `eval`, and the files of the manifest in their order.
+- XPaths with Odoo's `hasclass()` are no longer called invalid.
+- The default form of a model is the one that Odoo opens, for example `base.view_partner_form` for `res.partner`.
+- `view_type` `list` and `tree` mean the same in every version, and when a model has no view of a type the answer lists what it has.
+- Modules are ordered as in Odoo, so `odoo_method` shows the override that wins last.
+- Two programs that download the same snapshot at the same moment no longer disturb each other.
+
+### Changed
+- New snapshot data (revision 2, release `snapshots-v4-r2`). An older file with Community data is replaced automatically on first use. Older files keep working, and data built with Enterprise is never replaced: build it again with `sudoo snapshot build-v4`.
+- `sudoo snapshot pull` says when it could only get older data. `--require-current` makes it fail then, and the Docker image is built that way.
 
 ## 1.1.1 - 2026-12-22
 

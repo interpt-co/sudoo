@@ -26,11 +26,12 @@ RUN uv venv /app/.venv \
 
 ENV PATH=/app/.venv/bin:$PATH HOME=/tmp
 
-# Optionally bake pre-built Community v4 snapshots into the image at build time
+# Optionally bake pre-built Community v4 snapshots into the image at build time.
+# A container cannot fetch newer data later, so the build fails when the current data is not published yet.
 ARG PREFETCH_VERSIONS="16.0 17.0 18.0 19.0 20.0"
 RUN mkdir -p /data/snapshots_v4 \
     && if [ -n "$PREFETCH_VERSIONS" ]; then \
-         sudoo snapshot pull $PREFETCH_VERSIONS --output /data/snapshots_v4; \
+         sudoo snapshot pull $PREFETCH_VERSIONS --output /data/snapshots_v4 --require-current; \
        fi \
     && chmod -R a+rX,go-w /app /data/snapshots_v4
 

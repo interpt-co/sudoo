@@ -2,7 +2,7 @@
 
 Indexes EVERY Odoo layer with per-module provenance and topological load order:
 - Python models (models/, wizard/, report/), fields, methods, constraints (models.Constraint & _sql_constraints)
-- XML views (<record model="ir.ui.view"> AND <template>) across views/, data/, report/, wizard/
+- XML views (<record model="ir.ui.view"> AND <template>) in the files that the manifest lists
 - OWL/JS components, registries, services, patches, static QWeb templates, manifest assets bundles
 - Security: ir.model.access.csv, ir.rule, res.groups, res.groups.privilege
 - Controllers/HTTP routes (including route type http/json/jsonrpc, auth, methods, csrf)
@@ -15,7 +15,6 @@ Indexes EVERY Odoo layer with per-module provenance and topological load order:
 from __future__ import annotations
 
 import ast
-import contextlib
 import csv
 import datetime as dt
 import hashlib
@@ -24,7 +23,6 @@ import logging
 import re
 import sqlite3
 import time
-from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +41,8 @@ from sudoo.intelligence.module_parser import (
     _parse_inherits_dict,
     _parse_parameters,
 )
-from sudoo.intelligence.v4_store import V4_DDL, V4_SCHEMA_VERSION
+from sudoo.intelligence.v4_store import V4_DATA_REVISION, V4_DDL, V4_SCHEMA_VERSION
+from sudoo.intelligence.view_records import VIEW_COLUMNS, ViewCollector, qualify_xml_id
 from sudoo.utils.paths import ODOO_MANIFEST_NAMES
 
 logger = logging.getLogger(__name__)
@@ -98,33 +97,27 @@ def _parse_manifest_full(addon_dir: Path) -> dict[str, Any] | None:
     }
 
 
-def _topological_order(modules: dict[str, dict[str, Any]]) -> dict[str, int]:
-    """Compute Odoo module load ranks via topological sort with alphabetical tiebreak."""
-    in_deg: dict[str, int] = dict.fromkeys(modules, 0)
-    children: dict[str, list[str]] = defaultdict(list)
-    for m, info in modules.items():
-        for dep in info["depends"]:
-            if dep in modules and dep != m:
-                children[dep].append(m)
-                in_deg[m] += 1
+def _load_order(modules: dict[str, dict[str, Any]], version: str) -> dict[str, int]:
+    """The place of every module in the order in which Odoo loads them.
 
-    ready = sorted(m for m, d in in_deg.items() if d == 0)
-    q = deque(ready)
-    order: list[str] = []
-    while q:
-        cur = q.popleft()
-        order.append(cur)
-        for nxt in sorted(children.get(cur, [])):
-            in_deg[nxt] -= 1
-            if in_deg[nxt] == 0:
-                q.append(nxt)
+    Odoo sorts by the longest way down to `base`, then by name over all modules at the same distance.
+    From 19.0 a `test_` module follows directly after the last module it depends on.
+    """
+    tests_follow = version not in ("16.0", "17.0", "18.0")
+    keys: dict[str, tuple[int, str]] = {}
 
-    # Append any remaining cycle nodes deterministically
-    seen = set(order)
-    for m in sorted(modules):
-        if m not in seen:
-            order.append(m)
-    return {m: idx for idx, m in enumerate(order)}
+    def sort_key(name: str, path: tuple[str, ...] = ()) -> tuple[int, str]:
+        if name in keys:
+            return keys[name]
+        # Only `base` stands alone: a module that names no dependency still needs it. ``path`` stops a circle.
+        path = (*path, name)
+        depends = [dep for dep in modules[name]["depends"] if dep in modules] or ["base"]
+        last = max((sort_key(dep, path) for dep in depends if dep in modules and dep not in path), default=(-1, ""))
+        follows = tests_follow and name.startswith("test_")
+        keys[name] = (last[0], f"{last[1]} {name}") if follows else (last[0] + 1, name)
+        return keys[name]
+
+    return {name: rank for rank, name in enumerate(sorted(modules, key=sort_key))}
 
 
 # ---------------------------------------------------------------------------
@@ -406,10 +399,9 @@ def _parse_addon_routes(addon_dir: Path, rel_addon_root: str, module_name: str) 
 # ---------------------------------------------------------------------------
 
 
-def _qualify(xml_id: str, module_name: str) -> str:
-    if not xml_id:
-        return ""
-    return xml_id if "." in xml_id else f"{module_name}.{xml_id}"
+def _xml_files(addon_dir: Path, manifest: dict[str, Any]) -> list[Path]:
+    """The XML files that Odoo loads when it installs a module, in this order. It does not look at any other file."""
+    return [addon_dir / name for name in dict.fromkeys(manifest["data"]) if name.endswith(".xml")]
 
 
 def _parse_addon_xml_and_security(
@@ -417,9 +409,10 @@ def _parse_addon_xml_and_security(
     rel_addon_root: str,
     module_name: str,
     load_rank: int,
-) -> tuple[list[tuple], list[tuple], list[tuple], list[tuple], list[tuple], list[tuple]]:
-    """Parse views (<record> & <template>), ACL CSV, security XML, and curated artifacts."""
-    view_rows: list[tuple] = []
+    manifest: dict[str, Any],
+    views: ViewCollector,
+) -> tuple[list[tuple], list[tuple], list[tuple], list[tuple], list[tuple]]:
+    """Add the module's views to ``views`` and parse its ACL CSV, security XML and curated artifacts."""
     acl_rows: list[tuple] = []
     rule_rows: list[tuple] = []
     group_rows: list[tuple] = []
@@ -444,7 +437,7 @@ def _parse_addon_xml_and_security(
                         grp = f"{module_name}.{grp}"
                     acl_rows.append(
                         (
-                            _qualify(rid, module_name),
+                            qualify_xml_id(rid, module_name),
                             (row.get("name") or "").strip(),
                             m_clean,
                             grp,
@@ -476,7 +469,7 @@ def _parse_addon_xml_and_security(
                         grp = f"{module_name}.{grp}"
                     op = (row.get("operation") or "").strip().lower()
                     dom = (row.get("domain") or "").strip()
-                    qid = _qualify(rid, module_name)
+                    qid = qualify_xml_id(rid, module_name)
                     pr = 1 if "r" in op else 0
                     pw = 1 if "u" in op else 0
                     pc = 1 if "c" in op else 0
@@ -502,19 +495,8 @@ def _parse_addon_xml_and_security(
         except Exception:
             continue
 
-    # 2. Scan XML files across views/, data/, security/, report/, wizard/, root (excluding static/ and demo/ and tests/)
-    xml_files: list[Path] = []
-    for sub in ("views", "view", "data", "security", "report", "reports", "wizard", "wizards"):
-        d = addon_dir / sub
-        if d.is_dir():
-            xml_files.extend(sorted(d.glob("**/*.xml")))
-    xml_files.extend(sorted(addon_dir.glob("*.xml")))
-
-    seen_files: set[Path] = set()
-    for xml_file in xml_files:
-        if xml_file in seen_files:
-            continue
-        seen_files.add(xml_file)
+    # 2. XML files
+    for xml_file in _xml_files(addon_dir, manifest):
         try:
             tree = etree.parse(str(xml_file))
         except Exception:
@@ -522,32 +504,15 @@ def _parse_addon_xml_and_security(
         root = tree.getroot()
         file_rel = f"{rel_addon_root}/{xml_file.relative_to(addon_dir)}"
 
-        # 2a. <template id="..." inherit_id="..."> shorthand -> ir.ui.view (qweb)
-        for tmpl in root.iter("template"):
-            tid = (tmpl.get("id") or "").strip()
-            if not tid:
-                continue
-            qid = _qualify(tid, module_name)
-            inh = (tmpl.get("inherit_id") or "").strip()
-            if inh and "." not in inh:
-                inh = f"{module_name}.{inh}"
-            prio = 16
-            if tmpl.get("priority"):
-                with contextlib.suppress(ValueError):
-                    prio = int(tmpl.get("priority") or "16")
-            arch = etree.tostring(tmpl, encoding="unicode", pretty_print=True)
-            if len(arch) > 25000:
-                arch = arch[:25000]
-            view_rows.append(
-                (qid, tid, "", "qweb", inh, prio, module_name, load_rank, file_rel, tmpl.sourceline or 0, arch, "[]")
-            )
+        # 2a. <template> and <record model="ir.ui.view">
+        views.add_file(root, module_name, load_rank, file_rel)
 
         # 2b. <menuitem id="..." .../> shorthand -> curated menu artifact
         for mi in root.iter("menuitem"):
             mid = (mi.get("id") or "").strip()
             if not mid:
                 continue
-            qmid = _qualify(mid, module_name)
+            qmid = qualify_xml_id(mid, module_name)
             fdict = {k: v for k, v in mi.attrib.items() if k != "id"}
             artifact_rows.append((qmid, "menu", "", mi.get("name") or mid, _cj(fdict), module_name, file_rel))
 
@@ -555,58 +520,9 @@ def _parse_addon_xml_and_security(
         for rec in root.iter("record"):
             rmodel = (rec.get("model") or "").strip()
             rid = (rec.get("id") or "").strip()
-            if not rmodel or not rid:
+            if not rmodel or not rid or rmodel == "ir.ui.view":
                 continue
-            qid = _qualify(rid, module_name)
-
-            if rmodel == "ir.ui.view":
-                vmodel = ""
-                vtype = ""
-                inh = ""
-                prio = 16
-                arch = ""
-                field_refs: list[str] = []
-                for fe in rec.findall("field"):
-                    fn = fe.get("name") or ""
-                    if fn == "model":
-                        vmodel = (fe.text or "").strip()
-                    elif fn == "type":
-                        vtype = (fe.text or "").strip()
-                    elif fn == "inherit_id":
-                        inh = (fe.get("ref") or "").strip()
-                        if inh and "." not in inh:
-                            inh = f"{module_name}.{inh}"
-                    elif fn == "priority":
-                        with contextlib.suppress(ValueError):
-                            prio = int((fe.text or "16").strip())
-                    elif fn == "arch":
-                        arch = etree.tostring(fe, encoding="unicode", pretty_print=True)
-                        for fnode in fe.iter("field"):
-                            fref = fnode.get("name")
-                            if fref and fref not in field_refs:
-                                field_refs.append(fref)
-                if not vtype and arch:
-                    for cand in ("form", "list", "tree", "kanban", "search", "calendar", "pivot", "graph", "activity"):
-                        if f"<{cand}" in arch:
-                            vtype = cand
-                            break
-                view_rows.append(
-                    (
-                        qid,
-                        rid,
-                        vmodel,
-                        vtype,
-                        inh,
-                        prio,
-                        module_name,
-                        load_rank,
-                        file_rel,
-                        rec.sourceline or 0,
-                        arch,
-                        _cj(field_refs[:120]),
-                    )
-                )
-                continue
+            qid = qualify_xml_id(rid, module_name)
 
             # Extract fields dict for security / curated artifacts
             fvals: dict[str, str] = {}
@@ -628,7 +544,7 @@ def _parse_addon_xml_and_security(
                     mname = mname[6:].replace("_", ".")
                 grps_raw = fvals.get("groups", "")
                 grps = re.findall(r"ref\(['\"]([^'\"]+)['\"]\)", grps_raw)
-                grps = [_qualify(g, module_name) for g in grps]
+                grps = [qualify_xml_id(g, module_name) for g in grps]
                 is_global = 0 if grps else 1
                 if "global" in fvals and "False" in fvals["global"]:
                     is_global = 0
@@ -654,7 +570,7 @@ def _parse_addon_xml_and_security(
                 if priv and "." not in priv:
                     priv = f"{module_name}.{priv}"
                 implied = [
-                    _qualify(g, module_name)
+                    qualify_xml_id(g, module_name)
                     for g in re.findall(r"ref\(['\"]([^'\"]+)['\"]\)", fvals.get("implied_ids", ""))
                 ]
                 group_rows.append((qid, fvals.get("name", rid), cat, priv, _cj(implied), module_name, file_rel))
@@ -670,7 +586,7 @@ def _parse_addon_xml_and_security(
                         tmodel = mclean[6:].replace("_", ".")
                 artifact_rows.append((qid, kind, tmodel, fvals.get("name", rid), _cj(fvals), module_name, file_rel))
 
-    return view_rows, acl_rows, rule_rows, group_rows, priv_rows, artifact_rows
+    return acl_rows, rule_rows, group_rows, priv_rows, artifact_rows
 
 
 # ---------------------------------------------------------------------------
@@ -879,7 +795,7 @@ def build_v4_snapshot(
             if mf is not None:
                 addon_entries[cand.name] = (edition, cand, mf)
 
-    load_ranks = _topological_order({m: info[2] for m, info in addon_entries.items()})
+    load_ranks = _load_order({m: info[2] for m, info in addon_entries.items()}, version)
     logger.info("Building v4 snapshot for Odoo %s: %d addons discovered", version, len(addon_entries))
 
     # Aggregated model registry
@@ -887,7 +803,7 @@ def build_v4_snapshot(
     all_fields: list[tuple] = []
     all_methods: list[tuple] = []
     all_constraints: list[tuple] = []
-    all_views: list[tuple] = []
+    views = ViewCollector()
     all_acls: list[tuple] = []
     all_rules: list[tuple] = []
     all_groups: list[tuple] = []
@@ -955,8 +871,7 @@ def build_v4_snapshot(
         all_routes.extend(_parse_addon_routes(addon_dir, rel_root, mod_name))
 
         # Views, security, artifacts
-        v_r, a_r, r_r, g_r, p_r, art_r = _parse_addon_xml_and_security(addon_dir, rel_root, mod_name, rank)
-        all_views.extend(v_r)
+        a_r, r_r, g_r, p_r, art_r = _parse_addon_xml_and_security(addon_dir, rel_root, mod_name, rank, mf, views)
         all_acls.extend(a_r)
         all_rules.extend(r_r)
         all_groups.extend(g_r)
@@ -983,6 +898,7 @@ def build_v4_snapshot(
             "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
             [
                 ("schema_version", str(V4_SCHEMA_VERSION)),
+                ("data_revision", str(V4_DATA_REVISION)),
                 ("odoo_version", version),
                 ("edition", "community" if community_only else "full"),
                 ("source_root", "community" if community_only else str(version_root)),
@@ -1008,7 +924,10 @@ def build_v4_snapshot(
             "INSERT INTO model_constraints(model_name,name,kind,definition,message,source_module,file_path,line_no) VALUES (?,?,?,?,?,?,?,?)",
             all_constraints,
         )
-        cur.executemany("INSERT OR REPLACE INTO views VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", all_views)
+        view_rows = views.rows()
+        cur.executemany(
+            f"INSERT INTO views({', '.join(VIEW_COLUMNS)}) VALUES ({', '.join('?' * len(VIEW_COLUMNS))})", view_rows
+        )
         cur.executemany("INSERT OR REPLACE INTO security_access VALUES (?,?,?,?,?,?,?,?,?)", all_acls)
         cur.executemany("INSERT OR REPLACE INTO security_rules VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", all_rules)
         cur.executemany("INSERT OR REPLACE INTO security_groups VALUES (?,?,?,?,?,?,?)", all_groups)
@@ -1116,7 +1035,7 @@ def build_v4_snapshot(
         "fields": len(all_fields),
         "methods": len(all_methods),
         "constraints": len(all_constraints),
-        "views": len(all_views),
+        "views": len(view_rows),
         "js_components": len(all_comps),
         "js_registries": len(all_regs),
         "qweb_templates": len(all_qweb),

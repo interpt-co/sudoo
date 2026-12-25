@@ -101,7 +101,7 @@ class SnapshotBuilder:
                 self._scan_addons(addons_path, snapshot, all_views)
 
         # Build view resolver from all collected views
-        snapshot.view_resolver = ViewResolver(all_views)
+        snapshot.view_resolver = ViewResolver(all_views, version)
 
         return snapshot
 
@@ -113,7 +113,7 @@ class SnapshotBuilder:
         if addons_path.is_dir():
             self._scan_addons(addons_path, snapshot, all_views)
 
-        snapshot.view_resolver = ViewResolver(all_views)
+        snapshot.view_resolver = ViewResolver(all_views, version)
         return snapshot
 
     def _scan_addons(
@@ -362,7 +362,7 @@ class SnapshotStore:
             snapshot.migration_reports.append(MigrationReportEntry(**rdata))
 
         # Rebuild view resolver
-        snapshot.view_resolver = ViewResolver(list(snapshot.views.values()))
+        snapshot.view_resolver = ViewResolver(list(snapshot.views.values()), snapshot.version)
 
         return snapshot
 

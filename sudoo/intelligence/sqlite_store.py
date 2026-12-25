@@ -332,7 +332,7 @@ class SQLiteSnapshotStore:
                     MigrationReportEntry(**_filter_dataclass_fields(MigrationReportEntry, rdata))
                 )
 
-            snapshot.view_resolver = ViewResolver(list(snapshot.views.values()))
+            snapshot.view_resolver = ViewResolver(list(snapshot.views.values()), snapshot.version)
             return snapshot
         finally:
             conn.close()

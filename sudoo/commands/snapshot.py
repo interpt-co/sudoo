@@ -5,7 +5,7 @@ from typing import Annotated
 
 import typer
 
-from sudoo.utils.terminal import console, error, info, success
+from sudoo.utils.terminal import console, error, info, success, warning
 
 
 def build(
@@ -200,6 +200,10 @@ def pull(
     ] = "",
     force: Annotated[bool, typer.Option("--force", "-f", help="Re-download even if file already exists")] = False,
     base_url: Annotated[str, typer.Option("--base-url", help="Override release download base URL")] = "",
+    require_current: Annotated[
+        bool,
+        typer.Option("--require-current", help="Fail when only older data is available (for building an image)"),
+    ] = False,
 ) -> None:
     """Download pre-built Community SQLite v4 snapshots from GitHub Releases."""
     import os
@@ -208,6 +212,7 @@ def pull(
         PUBLISHED_COMMUNITY_VERSIONS,
         download_v4_snapshot,
     )
+    from sudoo.intelligence.v4_store import V4_DATA_REVISION, V4SnapshotDB
 
     targets = list(PUBLISHED_COMMUNITY_VERSIONS) if all_versions else (list(versions) if versions else ["18.0", "19.0"])
     if output:
@@ -223,7 +228,21 @@ def pull(
         try:
             path = download_v4_snapshot(v, cache_dir, base_url=base_url or None, force=force)
             size_mb = path.stat().st_size / (1024 * 1024)
-            success(f"  {path.name} ready ({size_mb:.1f} MB)")
+            db = V4SnapshotDB(path)
+            db.close()
         except Exception as exc:  # noqa: BLE001
             error(f"  Failed for Odoo {v}: {exc}")
             raise typer.Exit(1)
+        if db.data_revision >= V4_DATA_REVISION:
+            success(f"  {path.name} ready ({size_mb:.1f} MB)")
+            continue
+        reason = (
+            "The current data is not published yet or not reachable."
+            if db.is_community
+            else f"A download does not replace data built with Enterprise, so build it again: {db.update_command}."
+        )
+        message = f"  {path.name} ({size_mb:.1f} MB) has older data. {reason}"
+        if require_current:
+            error(message)
+            raise typer.Exit(1)
+        warning(f"{message} It works, but some answers about views are less exact.")
