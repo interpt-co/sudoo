@@ -40,7 +40,7 @@ class ModelSnapshot:
     methods: dict[str, MethodDef] = field(default_factory=dict)
     inherit_chain: list[str] = field(default_factory=list)
     inherits_map: dict[str, str] = field(default_factory=dict)
-    source_modules: list[str] = field(default_factory=list)
+    source_modules: list[str] = field(default_factory=list)  # the module that defines the model comes first
 
 
 @dataclass
@@ -85,7 +85,8 @@ class SnapshotBuilder:
             model.methods.update(definition.method_defs)
             model.inherit_chain += [parent for parent in definition.inherit if parent not in model.inherit_chain]
             model.inherits_map.update(definition.inherits)
-            model.source_modules.append(module)
+            defines_it = name not in definition.inherit
+            model.source_modules.insert(0 if defines_it else len(model.source_modules), module)
 
         for view in parse_views(addon):
             if view.xml_id:

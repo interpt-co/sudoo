@@ -30,6 +30,7 @@
 - `sudoo_cloud_deploy` explains that a new build replaces the test database, and `mode="update_current"` keeps it. `sudoo_cloud_backups` can restore a backup.
 - The steps for adding the Sudoo Cloud token work when sudoo was added before, and sudoo is then there in every folder.
 - Known errors of the `sudoo` command are one line with their own exit code, and `sudoo run`, `sudoo shell` and `sudoo test` end with the exit code of Odoo.
+- `sudoo rag` finds the screens of a module, and the models that it defines, when the search is limited to that module. Build the index again with `sudoo rag rebuild <version>`.
 - Text in square brackets is no longer missing from the output of commands, such as `sudoo[rag]` in the install hint and the severity of a warning.
 - `--transport http-bridge` names the packages that are missing.
 

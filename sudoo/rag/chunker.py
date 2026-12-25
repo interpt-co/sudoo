@@ -117,8 +117,10 @@ class OdooChunker:
 
         return chunks
 
-    def chunk_view(self, view: ViewDef, module: str) -> list[Chunk]:
-        parts = [f"View: {view.xml_id}"]
+    def chunk_view(self, view: ViewDef, full_id: str) -> list[Chunk]:
+        """``full_id`` has the module in front, because two modules can use the same short id."""
+        module = full_id.split(".")[0]
+        parts = [f"View: {full_id}"]
         if view.model:
             parts.append(f"Model: {view.model}")
         if view.view_type:
@@ -137,7 +139,7 @@ class OdooChunker:
                 model=view.model,
                 chunk_type="view_structure",
                 source_file=view.source_file or f"addons/{module}/views/",
-                name=view.xml_id or f"{module}_view",
+                name=full_id,
                 content="\n".join(parts),
             )
         ]
@@ -170,8 +172,7 @@ class OdooChunker:
             all_chunks.extend(self.chunk_model_snapshot(model_snap, module=module))
 
         # Views from snapshot
-        for _xml_id, view in (snapshot.views or {}).items():
-            module = (view.source_file or "").split("/")[0] if view.source_file else "unknown"
-            all_chunks.extend(self.chunk_view(view, module=module))
+        for full_id, view in (snapshot.views or {}).items():
+            all_chunks.extend(self.chunk_view(view, full_id))
 
         return all_chunks
