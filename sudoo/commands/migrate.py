@@ -7,6 +7,8 @@ from typing import Annotated
 import typer
 from rich.markup import escape
 
+from sudoo.commands.knowledge import complete_changes
+from sudoo.exceptions import MigrationError
 from sudoo.utils.terminal import console, error, info, success
 
 
@@ -15,7 +17,10 @@ def _read_manifest(module_path: Path) -> dict | None:
     for name in ("__manifest__.py", "__openerp__.py"):
         manifest_path = module_path / name
         if manifest_path.is_file():
-            return ast.literal_eval(manifest_path.read_text())
+            try:
+                return ast.literal_eval(manifest_path.read_text(encoding="utf-8"))
+            except (SyntaxError, ValueError) as e:
+                raise MigrationError(f"{manifest_path} is not a manifest that Python can read: {e}") from e
     return None
 
 
@@ -29,9 +34,9 @@ def _resolve_versions(module_path: Path, from_version: str, to_version: str) -> 
                 from_version = f"{parts[0]}.{parts[1]}"
                 info(f"Detected source version from manifest: {from_version}")
 
-    if not to_version and from_version:
-        major = int(from_version.split(".")[0])
-        to_version = f"{major + 1}.0"
+    major = from_version.split(".")[0]
+    if not to_version and major.isdigit():
+        to_version = f"{int(major) + 1}.0"
         info(f"Defaulting target version to: {to_version}")
 
     if not from_version or not to_version:
@@ -57,8 +62,8 @@ def analyze(
     from_version, to_version = _resolve_versions(module, from_version, to_version)
     info(f"Analyzing {module.name} for migration from {from_version} to {to_version}")
 
-    analyzer = MigrationAnalyzer()
-    report = analyzer.analyze(module, from_version, to_version)
+    complete_changes(from_version, to_version)
+    report = MigrationAnalyzer().analyze(module, from_version, to_version)
     report.print_report(console)
 
 
@@ -119,8 +124,8 @@ def generate(
     from sudoo.migration.analyzer import MigrationAnalyzer
     from sudoo.migration.script_generator import ScriptGenerator
 
-    analyzer = MigrationAnalyzer()
-    report = analyzer.analyze(module, from_version, to_version)
+    complete_changes(from_version, to_version)
+    report = MigrationAnalyzer().analyze(module, from_version, to_version)
 
     generator = ScriptGenerator()
     scripts = generator.generate(report, dry_run=dry_run)
@@ -156,8 +161,8 @@ def scripts(
     from_version, to_version = _resolve_versions(module, from_version, to_version)
     info(f"Generating migration scripts for {module.name}: {from_version} -> {to_version}")
 
-    analyzer = MigrationAnalyzer()
-    report = analyzer.analyze(module, from_version, to_version)
+    complete_changes(from_version, to_version)
+    report = MigrationAnalyzer().analyze(module, from_version, to_version)
 
     generator = ScriptGenerator()
     script_files = generator.generate(report, scripts_only=True)
@@ -175,14 +180,10 @@ def breaking_changes(
     to_version: Annotated[str, typer.Option("--to", help="Target Odoo version")] = "",
 ) -> None:
     """Show breaking changes between Odoo versions from the knowledge base."""
-    from sudoo.knowledge.loader import KnowledgeLoader
-
     if not from_version or not to_version:
         error("Both --from and --to versions are required")
         raise typer.Exit(1)
 
     info(f"Breaking changes from {from_version} to {to_version}")
 
-    loader = KnowledgeLoader()
-    changes = loader.load(from_version, to_version)
-    changes.print_summary(console)
+    complete_changes(from_version, to_version).print_summary(console)

@@ -26,14 +26,19 @@
 - `sudoo snapshot build-v4` finds the source through `ODOO_SOURCE_PATH`, writes to the folder that the server reads, and fails when there is nothing to build.
 - `sudoo snapshot info` reads the current data files, and lists all of them when no file is given.
 - Reading a module and building data work on Python 3.14.
-- `sudoo_cloud_promote` and the other Sudoo Cloud tools ask which branch is meant when a project has several staging or development branches, instead of taking the first one. Every answer names the branch.
+- `sudoo_cloud_promote` and the other Sudoo Cloud tools ask which branch is meant when a project has several staging or development branches, and which project when two have the same name, instead of taking the first one. Every answer names the project and the branch.
+- The advice of Sudoo Cloud on the next step names only what this program has, and a build that failed is answered with `"ok": false`.
+- The commands in the setup texts get sudoo from its public repository. Commands that download or build data name the folder that the server reads.
 - `sudoo_cloud_deploy` explains that a new build replaces the test database, and `mode="update_current"` keeps it. `sudoo_cloud_backups` can restore a backup.
 - The steps for adding the Sudoo Cloud token work when sudoo was added before, and sudoo is then there in every folder.
+- `sudoo migrate` and `sudoo kb show` end with an error when there is no change list for a step between the two versions, instead of showing nothing to change. An empty report says that the list is short.
+- `sudoo kb update --file` finds the versions in the file, whatever its name is, and says what is wrong with a file that it cannot use.
 - Known errors of the `sudoo` command are one line with their own exit code, and `sudoo run`, `sudoo shell` and `sudoo test` end with the exit code of Odoo.
-- Text in square brackets is no longer missing from the output of commands, such as `sudoo[rag]` in the install hint and the severity of a warning.
+- Text in square brackets is no longer missing from the output of commands, such as `sudoo[rag]` in the install hint, the severity of a warning and `[rejected]` in an error of git.
 - `--transport http-bridge` names the packages that are missing.
 
 ### Changed
+- The REST bridge offers only lookups. `odoo_check_module`, which works with a local folder, is a tool of the MCP server.
 - New snapshot data (revision 2, release `snapshots-v4-r2`). An older file with Community data is replaced automatically on first use. Older files keep working, and data built with Enterprise is never replaced: build it again with `sudoo snapshot build-v4`.
 - `sudoo snapshot pull` says when it could only get older data. `--require-current` makes it fail then, and the Docker image is built that way.
 - The README starts with the address that needs no installation, says how to install `uv`, and what to do when an app cannot find `uvx`.
@@ -42,8 +47,9 @@
 - Every Sudoo Cloud price says that VAT is excluded.
 
 ### Removed
-- The first generation of MCP tools, which needed data files in a format that is no longer published. The profiles `intelligence` and `upgrade` now give `v2`, and `dev` gives `v2_dev`. `--include-rag` is gone: the profile `all` has the rag tools when `sudoo[rag]` is installed.
-- `sudoo snapshot build` and `build-all`, which wrote the old format, `sudoo kb update --git`, which never worked, and the `sudoo-agent` command.
+- The first generation of MCP tools, which needed data files in a format that is no longer published. The profiles `intelligence` and `upgrade` now give `v2`, and `dev` gives `v2_dev`. `--include-rag` has no effect any more: the profile `all` has the rag tools when `sudoo[rag]` is installed.
+- `sudoo snapshot build` and `build-all`, which wrote the old format, and the `sudoo-agent` command.
+- `sudoo kb update --source` and `--git`, and the step of `sudoo migrate` that wrote a change list from the Odoo source. It needed copies of both Odoo versions and guessed which names belong together. Compare two versions with `odoo_diff`, and add a list of your own with `sudoo kb update --file`.
 - `sudoo scaffold create`, `modify`, `add-model` and `add-report`, which needed an Anthropic API key. Your assistant writes the module itself, with the `odoo_*` tools to check it.
 
 ## 1.1.1 - 2026-12-22
