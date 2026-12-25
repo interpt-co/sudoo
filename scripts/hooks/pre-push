@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Git pre-push hook: runs scripts/check.sh on every commit that is pushed and refuses the push when
+# it fails. Switch it on once per clone with
+#
+#   bash scripts/install-hooks.sh
+#
+# The commit is checked out into a folder of its own under ~/.cache/pre-push-check, so a file that is
+# not committed can neither pass nor fail a push. The folder is kept with the packages installed in
+# it, and deleting it is safe. A commit that passed is not checked again.
+set -uo pipefail
+say() { echo "pre-push: $*" >&2; }
+refuse() { say "$*"; say "push refused"; exit 1; }
+
+root="$(git rev-parse --show-toplevel)" || refuse "no working tree here"
+cd "$root" || exit 1
+# Git exports GIT_DIR to a hook. From here on git finds the repository from the folder.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+common="$(cd "$(git rev-parse --git-common-dir)" && pwd)" || exit 1
+state="$common/pre-push-check"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/pre-push-check"
+mkdir -p "$state" "$cache" || refuse "cannot write to $state or $cache"
+tree="$cache/$(basename "$(dirname "$common")")-$(printf '%s' "$common" | git hash-object --stdin | cut -c1-12)"
+find "$state" -name '*.passed' -mtime +30 -delete
+
+# One check at a time, because they share the folder.
+exec 9>"$state/lock"
+flock 9 || refuse "cannot take the lock in $state"
+
+# in_tree <commit>: leaves a clean checkout in $tree. What git ignores there stays.
+in_tree() {
+  if [ -e "$tree/.git" ] && git -C "$tree" checkout -q --force --detach "$1" 2>/dev/null && git -C "$tree" clean -ffdq; then
+    return 0
+  fi
+  rm -rf "$tree"
+  git worktree prune
+  git worktree add -q --force --detach "$tree" "$1"
+}
+
+# A line is "<local ref> <local id> <remote ref> <remote id>". The local ref may hold spaces.
+while read -ra f; do
+  n="${#f[@]}"
+  [ "$n" -ge 4 ] || continue
+  name="${f[n - 2]#refs/heads/}"
+  # An id of zeros is a delete, or a ref that the remote does not have yet.
+  [[ "${f[n - 3]}" =~ ^0+$ ]] && continue
+  commit="$(git rev-parse --verify -q "${f[n - 3]}^{commit}")" || refuse "$name: ${f[n - 3]} is not a commit"
+  base="$(git rev-parse --verify -q "${f[n - 1]}^{commit}")" || base="$(git merge-base "$commit" origin/main 2>/dev/null)" || base=""
+  if [ -n "$base" ] && git merge-base --is-ancestor "$commit" "$base"; then continue; fi
+  stamp="$state/$commit-${base:-none}.passed"
+  if [ -f "$stamp" ]; then
+    say "$name: ${commit:0:12} passed before"
+    continue
+  fi
+  git cat-file -e "$commit:scripts/check.sh" 2>/dev/null || refuse "$name: ${commit:0:12} has no scripts/check.sh, bring main in first"
+  in_tree "$commit" || refuse "$name: cannot check ${commit:0:12} out into $tree"
+  say "$name: checking ${commit:0:12} in $tree"
+  # The empty tree stands in for a missing base: then every file counts as changed.
+  (cd "$tree" && exec bash scripts/check.sh "${base:-$(git hash-object -t tree /dev/null)}") </dev/null >&2 9>&- \
+    || refuse "$name: the check failed"
+  touch "$stamp"
+done
+exit 0
