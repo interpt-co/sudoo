@@ -200,7 +200,7 @@ sudoo snapshot build-v4 18.0 19.0 20.0 \
   --output ~/.cache/sudoo/snapshots_v4
 ```
 
-Build them again after you update sudoo to a version with new snapshot data. `odoo_view` says so when your files are older. sudoo never replaces them by a download.
+Build them again after you update sudoo to a version with new snapshot data. `odoo_view` says so when your files are older. sudoo never replaces data built with Enterprise by a download. Data built with `--community-only` counts as downloaded data, so newer published data takes its place.
 
 Then optionally pass `ODOO_SOURCE_PATH=~/work/src/odoo` in your MCP env if you also want `odoo_read_source` / `odoo_search_source` enabled.
 

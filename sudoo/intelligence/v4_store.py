@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shlex
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -349,6 +350,8 @@ class V4SnapshotDB:
             self._conn.execute("PRAGMA temp_store = MEMORY")  # the container has a read-only disk
             self._conn.execute(_REVISION_1_VIEWS)
         self.built_at: str = meta.get("built_at", "")
+        # The snapshots that download by themselves hold Odoo Community only.
+        self.is_community: bool = "community" in (meta.get("edition"), self.source_root)
         self._depends_cache: dict[str, list[str]] | None = None
         self._rng_cache: dict[str, etree.RelaxNG] = {}
 
@@ -529,6 +532,14 @@ class V4SnapshotDB:
     # ------------------------------------------------------------------
 
     @property
+    def update_command(self) -> str:
+        """The command that puts current data in the place of this file. A download never replaces Enterprise data."""
+        command = ["sudoo", "snapshot", "pull", self.version]
+        if not self.is_community:
+            command = ["sudoo", "snapshot", "build-v4", self.version, "--source", str(Path(self.source_root).parent)]
+        return shlex.join([*command, "--output", str(self.path.parent)])
+
+    @property
     def outdated_note(self) -> str:
         """What to add to an answer about a screen when this file is older than the program, else ""."""
         if self.data_revision >= V4_DATA_REVISION:
@@ -536,7 +547,7 @@ class V4SnapshotDB:
         return (
             f"The local Odoo {self.version} data is an older edition: long templates are cut, and changes of separate "
             "copies of a screen can be mixed into the original, so check a surprising result in the Odoo source. "
-            f"`sudoo snapshot pull {self.version}` gets the current data (or build it again with `sudoo snapshot build-v4`)."
+            f"To get the current data run `{self.update_command}` and start sudoo again."
         )
 
     def find_views_for_model(

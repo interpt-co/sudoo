@@ -7,12 +7,15 @@ Enterprise checkout can build local full snapshots via ``sudoo snapshot build-v4
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import hashlib
 import logging
 import os
 import shutil
 import sqlite3
+import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -28,6 +31,8 @@ PREVIOUS_SNAPSHOT_BASE_URL = "https://github.com/interpt-co/sudoo/releases/downl
 PUBLISHED_COMMUNITY_VERSIONS = ("16.0", "17.0", "18.0", "19.0", "20.0")
 
 _CHECKSUM_CACHE: dict[str, dict[str, str]] = {}
+# Every download works in its own folder with this name, next to the snapshots.
+_WORK_FOLDER = ".download-"
 
 
 def get_snapshot_base_url(override: str | None = None) -> str:
@@ -55,12 +60,14 @@ def _fetch_checksums(base_url: str, timeout: float = 15.0) -> dict[str, str]:
                 sums[parts[1].lstrip("*")] = parts[0].lower()
     except Exception as exc:  # noqa: BLE001
         logger.debug("Could not fetch SHA256SUMS.txt from %s: %s", url, exc)
+        return {}  # not remembered: the next snapshot asks again
     _CHECKSUM_CACHE[base_url] = sums
     return sums
 
 
 def _read_meta(path: Path) -> dict[str, str]:
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    # immutable: reading must not leave -shm and -wal files next to the snapshot.
+    conn = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
     try:
         return dict(conn.execute("SELECT key, value FROM meta").fetchall())
     finally:
@@ -80,6 +87,14 @@ def _is_older_download(path: Path) -> bool:
         return meta.get("edition") == "community" and int(meta.get("data_revision", "1")) < V4_DATA_REVISION
     except (sqlite3.Error, ValueError):
         return False
+
+
+def _remove_leftovers(cache_dir: Path) -> None:
+    """Delete the work folders of downloads that were stopped halfway, for example by closing the assistant."""
+    for folder in cache_dir.glob(f"{_WORK_FOLDER}*"):
+        with contextlib.suppress(OSError):
+            if folder.stat().st_mtime < time.time() - 24 * 3600:
+                shutil.rmtree(folder)
 
 
 def download_v4_snapshot(
@@ -118,39 +133,26 @@ def download_v4_snapshot(
         logger.warning("The newest Odoo %s data is not published yet or not reachable, using the previous data.", v)
 
     url = f"{resolved_base}/{asset_name}"
-    gz_tmp = cache_dir / f".{v}.sqlite.gz.tmp"
-    db_tmp = cache_dir / f".{v}.sqlite.tmp"
-
     logger.info("Downloading Odoo %s Community v4 snapshot from %s ...", v, url)
-    req = urllib.request.Request(url, headers={"User-Agent": "sudoo-mcp/1.0"})
+    _remove_leftovers(cache_dir)
     try:
-        hasher = hashlib.sha256()
-        with urllib.request.urlopen(req, timeout=timeout) as resp, gz_tmp.open("wb") as fh:
-            while True:
-                chunk = resp.read(256 * 1024)
-                if not chunk:
-                    break
-                fh.write(chunk)
-                hasher.update(chunk)
-
-        if verify_checksum:
-            sums = _fetch_checksums(resolved_base)
-            expected = sums.get(asset_name)
-            actual = hasher.hexdigest().lower()
-            if expected and actual != expected:
+        # Two programs can ask for the same file at the same moment, so each one works in its own folder.
+        with tempfile.TemporaryDirectory(prefix=_WORK_FOLDER, dir=cache_dir) as folder:
+            packed, database = Path(folder) / asset_name, Path(folder) / target.name
+            digest = _download(url, packed, timeout)
+            expected = _fetch_checksums(resolved_base).get(asset_name) if verify_checksum else None
+            if expected and digest != expected:
                 raise ValueError(
-                    f"Checksum mismatch for {asset_name}: expected {expected[:12]}..., got {actual[:12]}..."
+                    f"Checksum mismatch for {asset_name}: expected {expected[:12]}..., got {digest[:12]}..."
                 )
-
-        with gzip.open(gz_tmp, "rb") as src, db_tmp.open("wb") as dst:
-            shutil.copyfileobj(src, dst, length=256 * 1024)
-
-        _verify_sqlite_v4(db_tmp)
-        os.replace(db_tmp, target)
+            with gzip.open(packed, "rb") as src, database.open("wb") as dst:
+                shutil.copyfileobj(src, dst, length=256 * 1024)
+            _verify_sqlite_v4(database)
+            os.replace(database, target)
         logger.info("Ready: %s (%.1f MB)", target, target.stat().st_size / (1024 * 1024))
         return target
-    except (OSError, ValueError, sqlite3.Error) as exc:
-        if keep:
+    except Exception as exc:  # noqa: BLE001
+        if keep:  # whatever went wrong, the old file still works
             logger.warning("Could not get the newer Odoo %s data, using the older one: %s", v, exc)
             return target
         if not isinstance(exc, urllib.error.HTTPError):
@@ -160,7 +162,14 @@ def download_v4_snapshot(
             f"Published versions: {', '.join(PUBLISHED_COMMUNITY_VERSIONS)}. "
             f"Or build locally with `sudoo snapshot build-v4 {v}`."
         ) from exc
-    finally:
-        for tmp in (gz_tmp, db_tmp):
-            if tmp.exists():
-                tmp.unlink(missing_ok=True)
+
+
+def _download(url: str, path: Path, timeout: float) -> str:
+    """Save a file and return its SHA-256."""
+    request = urllib.request.Request(url, headers={"User-Agent": "sudoo-mcp/1.0"})
+    digest = hashlib.sha256()
+    with urllib.request.urlopen(request, timeout=timeout) as response, path.open("wb") as file:
+        while chunk := response.read(256 * 1024):
+            file.write(chunk)
+            digest.update(chunk)
+    return digest.hexdigest()

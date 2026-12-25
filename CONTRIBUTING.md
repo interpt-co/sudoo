@@ -37,7 +37,7 @@ gh release create snapshots-v4-r2 *.sqlite.gz SHA256SUMS.txt --latest=false \
   --title "Odoo Community snapshots, revision 2" --notes "Indexed from LGPL-3 Odoo Community source code only."
 ```
 
-Publish the data first, then the sudoo release and the Docker image: the image downloads the snapshots while it is built.
+Publish the data first, and only then push to `main` or tag a release: the Docker image takes the snapshots in while it is built, and that build fails as long as the data of the current revision is not there. A server that runs an older image keeps the data of that image until it gets the new one.
 
 ## Pull Requests
 

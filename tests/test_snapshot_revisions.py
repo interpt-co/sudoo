@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import os
 import sqlite3
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
+from sudoo.cli import app
 from sudoo.intelligence import snapshot_downloader
 from sudoo.intelligence.v4_store import V4_DATA_REVISION, V4SnapshotDB
 from tests.view_tree import Source, after, fields_of, view
@@ -45,6 +48,26 @@ def test_a_snapshot_of_the_first_revision_still_works(source: Source):
     assert "<b/>" in arch and "<i/>" not in arch and "<u/>" not in arch
     assert "<u/>" in db.resolve_view("web.copy")["arch"]
     assert "sudoo snapshot pull 19.0" in source.ask("odoo_view", target="order", version="19.0")
+
+
+def test_the_note_about_old_data_names_the_command_that_helps(source: Source):
+    """A download never replaces data that was built with Enterprise, so there only a new build helps."""
+    path = source.root / "cache" / "19.0.sqlite"
+    source.build(community_only=True).close()
+    _make_revision_1(path)
+    assert f"run `sudoo snapshot pull 19.0 --output {path.parent}` and" in V4SnapshotDB(path).outdated_note
+
+    # As the command does it: the versions stand next to each other in the source folder.
+    (source.root / "tree").rename(source.root / "19.0")
+    command = ["snapshot", "build-v4", "19.0", "--source", str(source.root), "--output", str(path.parent)]
+    assert CliRunner().invoke(app, command).exit_code == 0
+    _make_revision_1(path)
+    note = V4SnapshotDB(path).outdated_note
+    assert f"run `sudoo {' '.join(command)}` and" in note
+    assert "pull" not in note
+    # And the command that is named does help.
+    assert CliRunner().invoke(app, command).exit_code == 0
+    assert V4SnapshotDB(path).outdated_note == ""
 
 
 def test_a_template_that_is_cut_in_old_data_is_not_called_wrong(source: Source):
@@ -109,11 +132,66 @@ def test_an_older_download_is_replaced_once_the_new_data_is_published(published,
     assert _revision(snapshot_downloader.download_v4_snapshot("19.0", folder)) == V4_DATA_REVISION
 
 
-def test_an_older_file_stays_in_use_when_the_new_download_fails(published, tmp_path: Path):
+@pytest.mark.parametrize("damage", [lambda packed: b"broken", lambda packed: packed[: len(packed) // 2]])
+def test_an_older_file_stays_in_use_when_the_new_download_fails(published, damage):
     release, new, old = published
     release.publish(release.current, new)
-    (release.current / "19.0.sqlite.gz").write_bytes(b"broken")
-    assert _revision(snapshot_downloader.download_v4_snapshot("19.0", old.parent)) == 1
+    packed = release.current / "19.0.sqlite.gz"
+    packed.write_bytes(damage(packed.read_bytes()))
+    # Also without a checksum, which would have found it.
+    for verify in (True, False):
+        path = snapshot_downloader.download_v4_snapshot("19.0", old.parent, verify_checksum=verify)
+        assert _revision(path) == 1
+    assert [file.name for file in old.parent.iterdir()] == ["19.0.sqlite"]
+
+
+def test_two_programs_can_replace_the_same_file_at_the_same_time(published, monkeypatch: pytest.MonkeyPatch):
+    release, new, old = published
+    release.publish(release.current, new)
+    unpack = gzip.open
+
+    def unpack_after_the_other_program(*arguments):
+        monkeypatch.setattr(snapshot_downloader.gzip, "open", unpack)
+        snapshot_downloader.download_v4_snapshot("19.0", old.parent, force=True)
+        return unpack(*arguments)
+
+    monkeypatch.setattr(snapshot_downloader.gzip, "open", unpack_after_the_other_program)
+    path = snapshot_downloader.download_v4_snapshot("19.0", old.parent, force=True)
+    assert _revision(path) == V4_DATA_REVISION
+    assert [file.name for file in old.parent.iterdir()] == ["19.0.sqlite"]
+
+
+def test_what_a_stopped_download_left_behind_is_removed(published, tmp_path: Path):
+    folder = tmp_path / "home"
+    stopped, running = folder / ".download-stopped", folder / ".download-running"
+    for work in (stopped, running):
+        work.mkdir(parents=True)
+        (work / "19.0.sqlite.gz").write_bytes(b"half")
+    os.utime(stopped, (0, 0))
+    snapshot_downloader.download_v4_snapshot("19.0", folder)
+    assert sorted(file.name for file in folder.iterdir()) == [".download-running", "19.0.sqlite"]
+
+
+def test_an_image_is_not_built_with_older_data(published, tmp_path: Path):
+    release, new, _old = published
+    pull = ["snapshot", "pull", "19.0", "--output"]
+    result = CliRunner().invoke(app, [*pull, str(tmp_path / "home")])
+    assert result.exit_code == 0
+    assert "has older data" in result.output
+    result = CliRunner().invoke(app, [*pull, str(tmp_path / "image"), "--require-current"])
+    assert result.exit_code == 1
+    # A failed request is not remembered, so the next try gets the new data.
+    release.publish(release.current, new)
+    result = CliRunner().invoke(app, [*pull, str(tmp_path / "image"), "--require-current"])
+    assert result.exit_code == 0
+    assert _revision(tmp_path / "image" / "19.0.sqlite") == V4_DATA_REVISION
+
+
+def test_the_image_asks_for_current_data():
+    dockerfile = Path(__file__).parent.parent / "Dockerfile"
+    pulls = [line for line in dockerfile.read_text().splitlines() if "sudoo snapshot pull" in line]
+    assert len(pulls) == 1
+    assert "--require-current" in pulls[0]
 
 
 def test_data_built_with_enterprise_is_never_replaced_by_a_download(published, source: Source, tmp_path: Path):
