@@ -12,7 +12,6 @@ from sudoo.intelligence.module_scope import ModuleScope
 from sudoo.intelligence.module_source import ModuleSource
 from sudoo.intelligence.view_checks import ViewChecker
 from sudoo.intelligence.view_records import view_nodes
-from sudoo.knowledge.renamed_fields import renamed_field_hint
 
 _OWN_HELPER = re.compile(r"\bself\.(_\w+)\(")
 
@@ -126,8 +125,7 @@ def _check_record(
                 f"Action `{rid}` opens the model `{opened}`: {missing.reason}.",
                 missing.fix or f"Check the name with `odoo_search('{opened}', '{scope.db.version}', kind='model')`.",
             )
-        hint = renamed_field_hint(model, name, vnum)
-        if hint:
+        if hint := scope.renamed(model, name):
             report.add(
                 "critical",
                 category,

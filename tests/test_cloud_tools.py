@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -500,3 +501,24 @@ def test_bridge_validates_arguments(bridge_client):
     body = resp.json()
     assert body["ok"] is False
     assert body["error"] == "invalid_arguments"
+
+
+def test_the_plan_catalogue_was_rendered_and_not_edited_here():
+    body = {k: v for k, v in ct.PLAN_CATALOG.items() if k != "digest"}
+    text = json.dumps(body, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    assert ct.PLAN_CATALOG["digest"] == "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+
+
+def test_the_comparison_is_the_list_price_of_the_same_workers_storage_and_staging_at_odoo_sh():
+    compared = {t["plan"]: t["odoo_sh_equivalent_eur_per_month"] for t in ct.PRICING_TIERS}
+    assert compared == {"Starter": 139, "Growth": 282, "Scale": 580}
+
+
+def test_the_readme_and_the_agent_instructions_say_the_prices_that_are_sold():
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    for tier in ct.PRICING_TIERS:
+        row = f"| {tier['plan']} | {tier['eur_per_month']} | {tier['workers']} | {tier['storage_gb']} GB |"
+        assert row in readme
+        assert f"{tier['plan']} EUR {tier['eur_per_month']}" in SUDOO_MCP_INSTRUCTIONS
+        assert f"{tier['plan']} EUR {tier['eur_per_month']}" in " ".join(ct.CLOUD_BENEFITS)
+        assert tier["vat"] == "excluded"

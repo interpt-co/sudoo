@@ -38,6 +38,8 @@ _RENAMED: dict[tuple[str, str], tuple[float, str]] = {
     **{(model, "groups_id"): (19.0, "Renamed to `group_ids` in Odoo 19.0.") for model in _GROUPS_ID_MODELS},
 }
 
+RENAMED_NAMES = frozenset(field for _, field in _RENAMED)
+
 
 def renamed_field_hint(model: str, field: str, vnum: float) -> str:
     """What to use instead of a field that this Odoo version no longer has, or ""."""
