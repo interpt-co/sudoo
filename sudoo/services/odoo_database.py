@@ -1,6 +1,7 @@
 """Whole Odoo databases: set up a new one, restore a backup, make a copy safe for tests."""
 
 import gzip
+import json
 import os
 import re
 import secrets
@@ -19,11 +20,11 @@ from typing import IO, cast
 import psycopg2
 
 from sudoo.config import get_config
-from sudoo.exceptions import DatabaseError, DatabaseExists, OdooError
+from sudoo.exceptions import DatabaseError, DatabaseExists, OdooError, SudooError
 from sudoo.services import database as db
 from sudoo.services import odoo_bin
 from sudoo.utils.paths import get_filestore_path
-from sudoo.utils.terminal import last_lines
+from sudoo.utils.terminal import last_lines, warning
 from sudoo.utils.version import validate_version
 
 # What makes a copy easy to work with on this computer. Odoo itself switches off what reaches other people (see
@@ -128,10 +129,15 @@ def restore_database(name: str, dump_path: str | Path, neutralize: bool = True, 
     copy = f"unfinished-{secrets.token_hex(6)}"  # it takes its own name when everything in it is done
     with _new_database(copy), tempfile.TemporaryDirectory() as folder:
         dump, filestore = _unpack(dump_path, Path(folder))
+        # Loading can take long, so what else can fail comes first when the backup says which Odoo it needs.
+        if neutralize and (needed := _version_in_manifest(dump)):
+            _prepare_odoo_for_backup(needed)
         _load(copy, dump)
-        if db.get_database_version(copy) is None:
+        version = db.get_database_version(copy)
+        if version is None:
             raise DatabaseError(f"There is no Odoo database in {dump_path}.")
         if neutralize:
+            _prepare_odoo_for_backup(version)
             unknown = clean_database(copy)
         if filestore:
             shutil.copytree(filestore, get_filestore_path(copy))
@@ -183,6 +189,25 @@ def _modules_without_code(name: str, version: str) -> list[str]:
         """)
         installed = [row[0] for row in cur.fetchall()]
     return [module for module in installed if not any((folder / module).is_dir() for folder in folders)]
+
+
+def _version_in_manifest(dump: Path) -> str | None:
+    """The Odoo version of a backup. Odoo writes it in a file next to the dump, other programs do not."""
+    try:
+        return str(json.loads((dump.parent / "manifest.json").read_text())["major_version"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _prepare_odoo_for_backup(version: str) -> None:
+    validate_version(version)
+    try:
+        odoo_bin.prepare_odoo(version)
+    except SudooError as e:
+        raise OdooError(
+            f"Nothing is wrong with the backup, but it was not restored: Odoo {version}, which makes the copy safe for "
+            f"tests, could not be prepared on this computer. {e}"
+        ) from e
 
 
 def _unpack(dump_path: Path, folder: Path) -> tuple[Path, Path | None]:
@@ -299,4 +324,10 @@ def _replace(name: str, new: str) -> None:
             with suppress(DatabaseError, OSError):
                 db.rename_database(now, before)
         raise
-    db.drop_database(old)
+    try:
+        db.drop_database(old)
+    except (DatabaseError, psycopg2.Error, OSError) as e:
+        warning(
+            f"The backup is in place, but the database that was there before could not be removed completely: {e}. "
+            f"Remove what is left of it: 'sudoo db remove {old}', and the folder {get_filestore_path(old)}."
+        )
