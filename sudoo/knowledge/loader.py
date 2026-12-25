@@ -47,6 +47,9 @@ class ViewChange:
     element: str = ""
     attribute: str = ""
     note: str = ""
+    # What stands in a file that still has the old form, such as `attrs=`. An upgrade plan looks for it in the
+    # files of a module, and leaves a change without it out.
+    code: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -139,6 +142,7 @@ class Gotcha:
     migration: str  # what to do about it
     models: list[str] = field(default_factory=list)
     since: str = ""  # version where this applies
+    code: list[str] = field(default_factory=list)  # as for ViewChange
 
 
 @dataclass
@@ -340,6 +344,7 @@ def _parse_yaml(data: dict) -> VersionChanges:
                 element=item.get("element", ""),
                 attribute=item.get("attribute", ""),
                 note=item.get("note", ""),
+                code=item.get("code", []),
             )
         )
 
@@ -440,6 +445,7 @@ def _parse_yaml(data: dict) -> VersionChanges:
                 migration=item["migration"],
                 models=item.get("models", []),
                 since=item.get("since", ""),
+                code=item.get("code", []),
             )
         )
 

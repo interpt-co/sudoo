@@ -36,9 +36,11 @@ view_changes:
   - type: "attribute_removal"
     old: "attrs"
     new: "invisible / readonly / required inline Python expressions"
+    code: ["attrs="]
   - type: "attribute_removal"
     old: "states"
     new: "invisible='state not in (...)'"
+    code: ["states="]
   - type: "attribute_change"
     old: "decoration-bf"
     new: "decoration-bf (kept; check Bootstrap 5 utility classes)"
@@ -62,21 +64,25 @@ gotchas:
     area: views
     description: "attrs and states attributes are completely removed from XML views in Odoo 17.0. Any view using attrs=\"{'invisible': ...}\" or states=\"draft\" will raise a ValidationError on install/upgrade."
     migration: "Rewrite attrs and states into direct Python expressions on invisible, readonly, required, and column_invisible attributes."
+    code: ["attrs=", "states="]
     since: "17.0"
   - severity: critical
     area: stock
     description: "stock.move.quantity_done and stock.move.reserved_availability were unified into stock.move.quantity in 17.0. Note: product_uom_qty still represents initial demand."
     migration: "Replace references to move.quantity_done and move.reserved_availability with move.quantity. Check stock_move_line.quantity vs qty_done."
+    code: ["quantity_done", "reserved_availability"]
     models: ["stock.move", "stock.move.line"]
     since: "17.0"
   - severity: critical
     area: sale_subscription
     description: "sale_subscription model merged into sale.order. All subscription data, fields, and logic moved to sale.order with is_subscription flag."
     migration: "Update custom references from sale.subscription to sale.order and filter on is_subscription=True."
+    code: ["sale.subscription"]
     models: ["sale.subscription", "sale.order"]
     since: "17.0"
   - severity: warning
     area: web
     description: "Legacy web components fully removed. All frontend code must use OWL 2 components. The LegacyComponent adapter is gone."
     migration: "Rewrite custom JS using the legacy widget/component framework to OWL 2 components registered in the web registry."
+    code: ["LegacyComponent"]
     since: "17.0"

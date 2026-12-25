@@ -33,10 +33,12 @@ view_changes:
     old: "<t t-name=\"kanban-box\">"
     new: "<t t-name=\"card\">"
     note: "Rename QWeb kanban template from t-name='kanban-box' to t-name='card' and remove legacy oe_kanban_global_click wrappers."
+    code: ["kanban-box"]
   - type: "attribute_removal"
     old: "<group expand=\"0\" string=\"Group By\"> in <search>"
     new: "bare <group> inside <search> (strict 19.0 RelaxNG)"
     note: "Remove expand='0' and string='Group By' attributes from <group> inside <search> views so Odoo 19.0 RelaxNG validation passes."
+    code: ["expand="]
 
 method_renames: []
 
@@ -53,18 +55,21 @@ gotchas:
     area: sale
     description: "sale.order.line.product_uom was renamed to product_uom_id and sale.order.line.tax_id was renamed to tax_ids in Odoo 19.0."
     migration: "Update @api.depends, Python references, domains, XML views, and QWeb reports from product_uom -> product_uom_id and tax_id -> tax_ids."
+    code: ["product_uom", "tax_id"]
     models: ["sale.order.line"]
     since: "19.0"
   - severity: critical
     area: sale
     description: "product_packaging_id and product_packaging_qty were removed from sale.order.line as packaging was merged into UoM in Odoo 19.0."
     migration: "Migrate packaging logic to product_uom_id / product_uom_qty and add a post-migrate.py script to recompute dependent stored fields."
+    code: ["product_packaging_id", "product_packaging_qty"]
     models: ["sale.order.line", "product.uom"]
     since: "19.0"
   - severity: warning
     area: views
     description: "Odoo 19.0 enforces strict RelaxNG view schemas: kanban templates must use t-name='card' and <search> <group> tags must omit expand/string attributes."
     migration: "Replace <t t-name='kanban-box'> with <t t-name='card'> and strip expand/string attributes from <group> inside <search> views."
+    code: ["kanban-box", "expand="]
     since: "19.0"
   - severity: info
     area: general
