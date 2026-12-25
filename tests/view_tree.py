@@ -41,8 +41,8 @@ def after(anchor: str, name: str) -> str:
 class Source:
     """A small Odoo source tree."""
 
-    def __init__(self, root: Path) -> None:
-        self.root = root
+    def __init__(self, root: Path, cache: Path | None = None) -> None:
+        self.root, self.cache = root, cache or root / "cache"
 
     @classmethod
     def with_sales(cls, root: Path) -> Source:
@@ -62,16 +62,22 @@ class Source:
         (folder / "__manifest__.py").write_text(repr({"name": name, "depends": depends, "data": data}))
 
     def build(self, version: str = "19.0", **options: bool) -> V4SnapshotDB:
-        path = self.root / "cache" / f"{version}.sqlite"
+        path = self.cache / f"{version}.sqlite"
         build_v4_snapshot(self.root / "tree", version, path, **options)
         return V4SnapshotDB(path)
 
     def ask(self, tool: str, **arguments: object) -> str:
-        server = FastMCP("test")
-        register_v2_tools(server, V4Registry(self.root / "cache"))
-        result = asyncio.run(server.call_tool(tool, arguments))
-        content = result[0] if isinstance(result, tuple) else result
-        return content[0].text
+        return ask(self.cache, tool, **arguments)
+
+
+def ask(folder: Path, tool: str, **arguments: object) -> str:
+    """The answer of a tool to an assistant, from the data in the folder. About Odoo 19.0 when no version is named."""
+    server = FastMCP("test")
+    register_v2_tools(server, V4Registry(folder))
+    if "from_version" not in arguments:
+        arguments.setdefault("version", "19.0")
+    result = asyncio.run(server.call_tool(tool, arguments))
+    return (result[0] if isinstance(result, tuple) else result)[0].text
 
 
 def fields_of(resolved: dict) -> list[str]:

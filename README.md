@@ -339,7 +339,7 @@ git clone https://github.com/interpt-co/sudoo.git
 cd sudoo
 uv venv && source .venv/bin/activate
 uv pip install -e ".[dev]"
-pytest tests/test_v4_mcp.py tests/test_mcp tests/test_cloud_tools.py
+pytest
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).

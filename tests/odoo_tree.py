@@ -42,13 +42,10 @@ def write_module(folder: Path, name: str, files: dict[str, str] | None = None, *
     manifest = {"name": name, "version": "1.0", "depends": ["base"], **manifest}
     (path / "__manifest__.py").write_text(repr(manifest), encoding="utf-8")
     files = {"__init__.py": "", **(files or {})}
-    if any(rel.startswith("models/") for rel in files):
-        stems = [Path(rel).stem for rel in files if rel.startswith("models/")]
-        files = {
-            **files,
-            "__init__.py": "from . import models",
-            "models/__init__.py": "from . import " + ", ".join(stems),
-        }
+    for package in ("models", "controllers"):
+        if stems := [Path(rel).stem for rel in files if rel.startswith(f"{package}/")]:
+            files["__init__.py"] += f"from . import {package}\n"
+            files[f"{package}/__init__.py"] = "from . import " + ", ".join(stems)
     for rel, content in files.items():
         file = path / rel
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -82,6 +79,7 @@ def make_snapshot(
     root = tmp_path / "src" / version
     addons = root / "odoo" / "addons"
     list_tag = "list" if float(version) >= 18 else "tree"
+    tax = "tax_ids" if float(version) >= 19 else "tax_id"
     _write_base(root)
     schemas = {"common.rng": _COMMON_RNG, "search_view.rng": _SEARCH_RNG}
     schemas[f"{list_tag}_view.rng"] = _LIST_RNG.replace("LIST", list_tag)
@@ -115,7 +113,7 @@ def make_snapshot(
         addons,
         "sale",
         {
-            "models/sale.py": """
+            "models/sale.py": f"""
             from odoo import fields, models
             class SaleOrder(models.Model):
                 _name = "sale.order"
@@ -123,11 +121,13 @@ def make_snapshot(
                 name = fields.Char()
                 partner_id = fields.Many2one("res.partner")
                 order_line = fields.One2many("sale.order.line", "order_id")
+                def action_confirm(self):
+                    return True
             class SaleOrderLine(models.Model):
                 _name = "sale.order.line"
                 order_id = fields.Many2one("sale.order")
                 description = fields.Char()
-                tax_ids = fields.Many2many("account.tax")
+                {tax} = fields.Many2many("account.tax")
             class DocumentType(models.Model):
                 _name = "sale_doc.document.type"
                 name = fields.Char()
@@ -148,13 +148,31 @@ def make_snapshot(
                 view(
                     "view_order_form",
                     '<form><header/><group><field name="name"/><field name="partner_id"/></group>'
-                    f'<field name="order_line"><{list_tag}><field name="tax_ids"/></{list_tag}></field></form>',
+                    f'<field name="order_line"><{list_tag}><field name="{tax}"/></{list_tag}></field></form>',
                 ),
                 view("view_order_search", '<search><field name="name"/></search>'),
                 '<template id="report_order"><div class="page"><h2>Order</h2></div></template>',
                 '<record id="action_doc" model="ir.actions.server"><field name="name">Doc</field>'
                 '<field name="model_id" ref="model_sale_doc_document_type"/></record>',
+                '<record id="own_orders" model="ir.rule"><field name="name">Own</field>'
+                '<field name="model_id" ref="model_sale_order"/><field name="domain_force">[(1, "=", 1)]</field></record>',
             ),
+            "controllers/main.py": """
+            from odoo import http
+            class Sale(http.Controller):
+                @http.route("/sale/ping", type="jsonrpc", auth="user")
+                def ping(self): return {}
+            """,
+            "static/src/badge.js": """
+            import { Component, useState } from "@odoo/owl";
+            export class BadgePill extends Component {
+                static template = "sale.BadgePill";
+                static props = { value: Number };
+                setup() { this.state = useState({}); }
+            }
+            registry.category("fields").add("badge_pill", { component: BadgePill });
+            """,
+            "static/src/badge.xml": '<templates><t t-name="sale.BadgePill"><b/></t></templates>',
         },
         depends=["mail"],
         data=["security/ir.model.access.csv", "views/sale.xml"],
@@ -168,6 +186,8 @@ def make_snapshot(
             class SaleOrder(models.Model):
                 _inherit = "sale.order"
                 opportunity_id = fields.Many2one("crm.lead")
+                def action_confirm(self):
+                    return super().action_confirm()
             class CrmLead(models.Model):
                 _name = "crm.lead"
                 name = fields.Char()
