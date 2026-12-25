@@ -4,7 +4,7 @@
 #
 #   bash scripts/check.sh [--list] [base]     base is origin/main when left out, --list only names the tests
 #
-# It is not the whole suite. That is: uv run --extra dev --extra mcp pytest --ignore=tests/test_rag
+# It is not the whole suite. That is: uv run --extra dev pytest --ignore=tests/test_rag
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 MAX_FILES="${CHECK_MAX_FILES:-36}"
@@ -61,7 +61,7 @@ part() {
   pids+=("$!")
 }
 
-uv=(uv run --quiet --extra dev --extra mcp)
+uv=(uv run --quiet --extra dev)
 "${uv[@]}" true || exit 1 # installs the packages once, before the parts need them
 part "ruff check" "${uv[@]}" ruff check sudoo tests
 part "ruff format" "${uv[@]}" ruff format --check sudoo tests
