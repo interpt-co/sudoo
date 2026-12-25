@@ -102,7 +102,7 @@ def test_a_damaged_download_is_refused(published, tmp_path):  # noqa: F811
     assert list((tmp_path / "home").iterdir()) == []
 
 
-def test_a_file_that_an_earlier_sudoo_built_is_replaced(published, tmp_path):  # noqa: F811
+def test_a_file_that_an_earlier_sudoo_built_is_replaced(published, monkeypatch, tmp_path):  # noqa: F811
     """Its tool sets wrote another format under the same name, and every question ended in an error."""
     import sqlite3
 
@@ -111,6 +111,9 @@ def test_a_file_that_an_earlier_sudoo_built_is_replaced(published, tmp_path):  #
     with sqlite3.connect(folder / "19.0.sqlite") as conn:
         conn.executescript("CREATE TABLE meta (key TEXT, value TEXT); INSERT INTO meta VALUES ('format', 'sqlite-v3');")
     conn.close()
+    monkeypatch.setenv("SUDOO_AUTO_DOWNLOAD", "0")
+    with pytest.raises(ValueError, match="Expected SQLite v4 schema"):
+        V4Registry(folder).get_db("19.0")
     assert _revision(snapshot_downloader.download_v4_snapshot("19.0", folder)) == 1
 
 

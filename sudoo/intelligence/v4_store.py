@@ -336,7 +336,13 @@ class _PerThread(threading.local):
         # immutable=1 guarantees read-only access on readOnlyRootFilesystem containers without -shm/-wal files.
         self.conn = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
         self.conn.row_factory = sqlite3.Row
+        # The system keeps the file in memory for all threads. 2 MB more for each of them would only cost memory.
+        self.conn.execute("PRAGMA cache_size = -256")
         self.meta = dict(self.conn.execute("SELECT key, value FROM meta").fetchall())
+        schema = int(self.meta.get("schema_version", "0"))
+        if schema != V4_SCHEMA_VERSION:
+            self.conn.close()
+            raise ValueError(f"Expected SQLite v4 schema (got v{schema}) at {path}")
         self.data_revision = int(self.meta.get("data_revision", "1"))
         if self.data_revision < 2:
             self.conn.execute("PRAGMA temp_store = MEMORY")  # the container has a read-only disk
@@ -351,10 +357,6 @@ class V4SnapshotDB:
         self.path = path
         self._own = _PerThread(path)
         meta = self._own.meta
-        sv = int(meta.get("schema_version", "0"))
-        if sv != V4_SCHEMA_VERSION:
-            self._conn.close()
-            raise ValueError(f"Expected SQLite v4 schema (got v{sv}) at {path}")
         self.version: str = meta.get("odoo_version", path.stem)
         self.source_root: str = meta.get("source_root", "")
         self.data_revision = self._own.data_revision
