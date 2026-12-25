@@ -15,10 +15,54 @@ def _ids(version: str = "19.0", **about) -> set[str]:
 
 
 @pytest.mark.parametrize(
-    "query", ["sale.order", "report vendor form", "standard", "product.supplierinfo", "categories"]
+    "query",
+    [
+        "report vendor form",
+        "standard",
+        "categories",
+        # Models with a keyword in their name.
+        "product.supplierinfo",
+        "loyalty.card",
+        "ir.model.fields",
+        "mail.alias.domain",
+        "account.report.expression",
+        "account.tax.group",
+        "helpdesk.create.fsm.task",
+        # A field that the rule knows from another model, and a method with the name of a keyword.
+        "res.partner.category_id",
+        "account.move.line.tax_ids",
+        "res.partner.search",
+    ],
 )
-def test_a_warning_needs_a_whole_word(query):
-    assert _ids(query=query) <= {"orm_sale_order_line_19"}
+def test_a_warning_needs_a_word_that_means_the_same(query):
+    assert not _ids(query=query)
+
+
+@pytest.mark.parametrize(
+    ("query", "warning"),
+    [
+        ("product.template.detailed_type", "orm_product_type_18"),
+        ("product.detailed_type", "orm_product_type_18"),
+        ("sale.order.line.tax_id", "orm_sale_order_line_19"),
+        ("sale.order.line.product_uom", "orm_sale_order_line_19"),
+        ("line.order_id.tax_id", "orm_sale_order_line_19"),
+        ("picking.move_ids_without_package.quantity", "orm_stock_picking_move_ids_19"),
+        ("ir.cron.numbercall", "cron_numbercall_removed_18"),
+        ("ir.actions.report.groups_id", "sec_res_groups_privilege_19"),
+        ("expression.AND", "orm_fields_domain_19_20"),
+        ("odoo.osv.expression.OR", "orm_fields_domain_19_20"),
+        ("fields.Domain", "orm_fields_domain_19_20"),
+        ("Domain.AND", "orm_fields_domain_19_20"),
+        ("models.Constraint", "orm_models_constraint_19"),
+        ("Command.create", "orm_command_helpers"),
+        ("self.read_group", "orm_private_read_group"),
+        ("@api.model_create_multi", "orm_model_create_multi"),
+        ("sale.order.create", "orm_model_create_multi"),
+        ("FormController.prototype", "owl_patch_two_args"),
+    ],
+)
+def test_a_warning_comes_with_its_word_in_a_dotted_name(query, warning):
+    assert warning in _ids(query=query)
 
 
 def test_a_warning_comes_with_its_word_or_model():
