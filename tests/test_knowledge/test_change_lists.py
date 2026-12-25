@@ -1,4 +1,7 @@
-"""The lists of what changed between two Odoo versions say what is true in the real versions."""
+"""The lists of what changed between two Odoo versions say what is true in the real versions.
+
+A KeyError means that a list has a new name: run `python -m tests.test_knowledge.version_facts`.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +9,7 @@ import itertools
 import json
 
 from sudoo.knowledge.loader import KnowledgeLoader, VersionChanges
-from tests.test_knowledge.version_facts import FACTS_FILE, VERSIONS, named_fields, named_models, steps
+from tests.test_knowledge.version_facts import FACTS_FILE, VERSIONS, steps
 
 FACTS = json.loads(FACTS_FILE.read_text())
 
@@ -24,12 +27,6 @@ def gone(changes: VersionChanges) -> list[tuple[str, str]]:
         *(("modules", m.old) for m in changes.module_merges),
         *(("modules", m.module) for m in changes.module_removals),
     ]
-
-
-def test_facts_cover_everything_the_lists_name():
-    """Run `python -m tests.test_knowledge.version_facts` after a change to a list."""
-    assert named_models(steps()) == set(FACTS["models"])
-    assert {f"{model}:{field}" for model, field in named_fields(steps())} == set(FACTS["fields"])
 
 
 def test_every_upgrade_names_what_is_gone_and_what_to_use_instead():

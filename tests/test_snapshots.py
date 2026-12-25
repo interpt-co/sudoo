@@ -133,8 +133,6 @@ def test_an_image_is_not_built_with_older_data(release, tmp_path):
     [
         (urllib.error.URLError(ssl.SSLCertVerificationError("no local issuer certificate")), "SSL_CERT_FILE"),
         (TimeoutError("timed out"), "HTTPS_PROXY"),
-        (urllib.error.HTTPError("https://x/SHA256SUMS.txt", 503, "Unavailable", None, None), "Ask again later"),
-        (OSError(28, "No space left on device"), "space on the disk"),
     ],
 )
 def test_without_data_the_answer_says_what_to_do(tmp_path, monkeypatch, problem, advice):

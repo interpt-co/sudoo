@@ -116,13 +116,13 @@ def test_a_tool_does_what_was_asked_to_the_right_branch(cloud, call, asked):
         assert "sudoo_cloud_branches" in data["result"]["next"]  # a tool that the assistant has
 
 
-@pytest.mark.parametrize("name", ["deploy", "promote", "logs", "control", "backups"])
-def test_two_branches_or_projects_with_one_name_are_never_guessed(cloud, name):
+def test_two_branches_or_projects_with_one_name_are_never_guessed(cloud):
     """A Growth plan has two staging branches, and the person tested only one of them."""
     cloud.projects = [{**ACME, "branches": [LIVE, STAGING, SECOND]}]
-    data = json.loads(CALLS[name]())
-    assert (data["ok"], data["error"]) == (False, "ambiguous_branch")
-    assert [choice["id"] for choice in data["choices"]] == ["br_stag", "br_stag2"]
+    for name in ("deploy", "promote", "logs", "control", "backups"):
+        data = json.loads(CALLS[name]())
+        assert (data["ok"], data["error"]) == (False, "ambiguous_branch"), name
+        assert [choice["id"] for choice in data["choices"]] == ["br_stag", "br_stag2"]
     cloud.projects = [ACME, {**ACME, "id": "odp_2", "slug": "acme-2"}]
     assert json.loads(ct.sudoo_cloud_promote("Acme ERP"))["error"] == "ambiguous_project"
     assert json.loads(ct.sudoo_cloud_promote("nobody"))["error"] == "project_not_found"

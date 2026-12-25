@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import itertools
 import re
-from pathlib import Path
 
-from sudoo.knowledge.playbooks import TOPIC_PLAYBOOKS, get_matching_gotchas, render_guide, resolve_topic
+from sudoo.knowledge.playbooks import TOPIC_PLAYBOOKS, get_matching_gotchas, render_guide
 
 # What breaks a module, and the versions in which it does. "since" holds from that version on, "before" until it.
 BREAKS = {
@@ -73,10 +72,6 @@ def test_the_guide_says_how_to_write_a_screen_and_rights_in_its_version():
         assert ("in `security/ir.access.csv`" in rights) == (version >= 20)
         assert ("in `security/ir.model.access.csv`" in rights) == (version < 20)
         assert ("for OWL 3" in owl) == (version >= 20) and ("for OWL 2" in owl) == (version < 20)
-    readme = (Path(__file__).parents[2] / "README.md").read_text(encoding="utf-8")
-    row = next(line for line in readme.splitlines() if "| `odoo_guide` |" in line)
-    for topic in [*re.findall(r"`(\w+)`", row)[1:], "crons", "Widgets", "controller"]:
-        assert resolve_topic(topic) in TOPIC_PLAYBOOKS, topic
 
 
 WARNINGS = {

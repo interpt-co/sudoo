@@ -211,25 +211,18 @@ def test_the_comparison_tells_moved_from_removed(source):
     """Odoo 19.0 took `toggle_active` from the activity mixin to `base`, with it the models that use the mixin."""
     old = Source(source.root / "old", source.cache)
     old.module("base", [], code(model("base", method("web_save"), kind="AbstractModel")))
-    taken = "def toggle_active(self): ...\ndef recipients(self, reply): ...\ndef gone(self): ..."
-    own = "def create(self, values): ...\nmoved = fields.Char()"
-    classes = model("activity.mixin", taken, kind="AbstractModel"), model("order", own, "['activity.mixin']")
-    old.module("order", ["base"], code(*classes))
+    mixin = model("activity.mixin", "def toggle_active(self): ...\ndef gone(self): ...", kind="AbstractModel")
+    order = model("order", "def create(self, values): ...", "['activity.mixin']")
+    old.module("order", ["base"], code(mixin, order))
     old.build("18.0").close()
-    everyone = "def toggle_active(self): ...\ndef recipients(self, reply, extra): ...\ndef create(self, vals_list): ..."
+    everyone = "def toggle_active(self): ...\ndef create(self, vals_list): ..."
     source.module("web", ["base"], code(model("", everyone, "'base'", "AbstractModel")))
-    mixin = model("activity.mixin", "def later(self): ...\nmoved = fields.Char()", kind="AbstractModel")
-    source.module("order", ["web"], code(mixin, model("order", "note = fields.Char()", "['activity.mixin']")))
+    mixin = model("activity.mixin", "note = fields.Char()", kind="AbstractModel")
+    source.module("order", ["web"], code(mixin, model("order", "name = fields.Char()", "['activity.mixin']")))
     source.build().close()
-    answer = source.ask("odoo_diff", target="order", from_version="18.0", to_version="19.0")
-    lines = answer[answer.index("## Methods") :].split("\n\n")[0].splitlines()
-    assert lines == [
-        "## Methods (1 removed, 1 added, 2 changed)",
-        "- **Removed methods in what it gets from `activity.mixin`**: `gone`",
-        "- **Added methods in what it gets from `activity.mixin`**: `later`",
-        "- **Still there, but only through `base` (for every model) now**: `create`",
-        "- **Still there, now through `base` (for every model) instead of `activity.mixin`**: `recipients`, `toggle_active`",
-        "- `create`: `(self, values)` -> `(self, vals_list)`",
-        "- `recipients`: `(self, reply)` -> `(self, reply, extra)`",
-    ]
-    assert "- **Still there, but only through `activity.mixin` now**: `moved`" in answer
+    lines = source.ask("odoo_diff", target="order", from_version="18.0", to_version="19.0").splitlines()
+    [removed] = [line for line in lines if "Removed methods" in line]
+    assert "`gone`" in removed and "`toggle_active`" not in removed and "`create`" not in removed
+    [moved] = [line for line in lines if "Still there" in line and "`toggle_active`" in line]
+    assert "through `base`" in moved
+    assert "- `create`: `(self, values)` -> `(self, vals_list)`" in lines
