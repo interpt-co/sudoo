@@ -19,8 +19,18 @@
 - The values of a selection field include those that other modules add with `selection_add`, in `odoo_model` and `odoo_diff`. Values that are set by code are named as not known instead of being left out.
 - Warnings are matched on whole words, also in the plural ("sql constraints", "domains") or in a dotted name (`product.template.detailed_type`, `Command.create`), and leave out rules about other models. Every guide topic in the README works, in the singular and in the plural.
 - `odoo_search_source` searches text with special characters as it is (`def action_confirm(`, `-> str`), says when an expression is not valid, the search failed or lines were left out, works when the source folder is a link, and names the real reason when there is no source folder. Other answers name it only where it can be used.
+- `odoo_guide` gives only advice that is right for the version you ask for. Before, 16.0 got rules of newer versions such as `<list>` and `patch()` with two arguments, and 20.0 was told to write `ir.model.access.csv`.
+- For Odoo 20.0 the guide teaches OWL 3. The code it taught before (`useState`, `static props`) does not open in 20.0.
+- The change lists are checked against real Odoo: every renamed or removed model, field and module. Wrong entries are gone, for example that `sale_subscription` was merged into `sale`, and `quantity_done` leads to `quantity`.
+- The upgrade tools and `sudoo kb show` name every step that has no change list, and say when the two versions could not be compared. They no longer call a module compatible.
+- An upgrade from 16.0 to 17.0 is no longer told to use `<list>`.
+
+### Added
+- The change list from Odoo 19.0 to 20.0.
 
 ### Changed
+- `sudoo kb update --from ... --to ...` is gone. It wrote lists that were guessed from the source, left out the `base` module, and presented the guesses as facts. Lists that it wrote before are no longer read. Compare two versions with `odoo_diff`. Your own list still goes in with `sudoo kb update --file`; add it again, because it has a new place.
+- The benchmark table in the README counts ten tasks. Two are left out until they have been run again, because one asked for a file that Odoo 20.0 does not have and the other accepted a screen that did not open.
 - New snapshot data (revision 2, release `snapshots-v4-r2`). An older file with Community data is replaced automatically on first use. Older files keep working, and data built with Enterprise is never replaced: build it again with `sudoo snapshot build-v4`.
 - `sudoo snapshot pull` says when it could only get older data. `--require-current` makes it fail then, and the Docker image is built that way.
 - The Sudoo Cloud plans and the Odoo.sh comparison are read from one file, `sudoo/mcp/plan_catalog.json`. The comparison is now worked out from the public Odoo.sh list prices for the same workers, storage and staging branches: 139, 282 and 580 EUR a month.
