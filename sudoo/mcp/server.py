@@ -619,7 +619,7 @@ async def get_migration_plan(
                     }
                 )
 
-        told = {a["summary"].split("`")[1] for a in actions if a["category"].startswith("dependency_")}
+        told = {a["summary"].split("`")[1] for a in actions if a["category"] == "dependency"}
         for dep in report.module_info.manifest.depends:
             if dep in old_snap.modules and dep not in new_snap.modules and dep not in told:
                 actions.append(

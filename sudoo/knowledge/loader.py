@@ -306,7 +306,9 @@ def _build(cls: type, row: dict[str, Any], since: str) -> Any:
 
 
 def _rule(entry: dict[str, Any], since: str) -> GotchaRule:
-    lists = {key: tuple(entry.get(key) or ()) for key in ("topics", "models", "keywords", "code", "maybe")}
+    lists: dict[str, Any] = {
+        key: tuple(entry.get(key) or ()) for key in ("topics", "models", "keywords", "code", "maybe")
+    }
     texts = {key: entry.get(key, "") for key in ("summary", "wrong", "right", "do", "before")}
     return GotchaRule(
         id=entry["id"],
@@ -373,9 +375,9 @@ def changed_modules(changes: VersionChanges) -> Iterator[tuple[str, str, str, st
     for m in changes.module_merges:
         note = f" {m.note}." if m.note else ""
         yield m.old, f"is part of {m.new} since", m.since, f"Depend on `{m.new}` in the manifest.{note}"
-    for m in changes.module_removals:
+    for r in changes.module_removals:
         without = "Look for another module that does the same, and take this one out of `depends`."
-        yield m.module, "is gone since", m.since, f"{m.note}." if m.note else without
+        yield r.module, "is gone since", r.since, f"{r.note}." if r.note else without
 
 
 @lru_cache(maxsize=32)
