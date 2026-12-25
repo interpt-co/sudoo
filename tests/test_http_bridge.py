@@ -80,6 +80,8 @@ def test_a_lookup_answers_and_nothing_reads_the_files_of_this_machine(bridge):
     answer = bridge.post("/v1/tool/odoo_model", json={"version": "19.0"})
     assert (answer.status_code, answer.json()["missing"]) == (422, ["model"])
 
+    assert bridge.get("/healthz").json() == {"ok": True}  # or the hosted lookups are taken for dead
+
     offered = {tool["name"] for tool in bridge.get("/v1/tools").json()["tools"]}
     for name in ("odoo_read_source", "odoo_search_source", "odoo_check_module", "sudoo_cloud_deploy"):
         assert name not in offered

@@ -53,6 +53,8 @@ def stack(source: Source, name: str, method_name: str, installed: list[str] | No
 
 
 def test_a_model_has_the_fields_of_its_mixins_of_its_delegated_model_and_of_every_model(source):
+    # A module that adds to a model with a class of another kind does not change what the model is.
+    source.module("log", ["product"], code(model("", "log = fields.Text()", "'product.product'", "AbstractModel")))
     source.module("report", ["base"], code(model("sale.report", "_auto = False\ntotal = fields.Float()")))
     db = source.build()
     fields = db.get_model("product.product")["fields"]

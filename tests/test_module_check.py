@@ -126,6 +126,14 @@ case("other-model", xml(OTHER), '<field name="model">sale.order</field>', tested
 case("no-model", xml(OTHER.replace('<field name="model">sale.order.line</field>', "")), "names no model")
 OPENED = python("_inherit = 'sale.order'\ndef go(self): return self.env.ref('my_module.c')")
 case("other-model-opened-by-id", {**xml(OTHER.replace('name="name"/>', 'name="tax_ids"/>')), **OPENED})
+LEAD_COPY = view(
+    "copy",
+    '<xpath expr="//field[@name=\'order_line\']" position="replace"/>',
+    model="crm.lead",
+    inherit="sale.view_order_form",
+    extra='<field name="mode">primary</field>',
+)
+case("other-model-in-a-copy", xml(LEAD_COPY), depends=["sale_crm"], tested={"anchors_verified": 1})
 CREW = {**python('_name = "my.crew"\ncrew = fields.Char()'), **rights("model_my_crew")}
 OWN = view("view_order_form", '<form><field name="crew"/></form>', model="my.crew")
 CHANGE = view("change", after("crew", "crew"), model="my.crew", inherit="view_order_form")
@@ -185,6 +193,13 @@ for number, (parents, wrong) in enumerate((("MIXINS", True), ("[*MIXINS]", True)
     code = computed('"rating_count", "colour"', f'_name = "my.a"\n_inherit = {parents}')["models/a.py"]
     files = {"models/a.py": f'MIXINS = ["mail.thread", "rating.mixin"]\n{code}', **rights("model_my_a")}
     case(f"parents-{number}", files, *["`colour` of `my.a`"][:wrong], depends=["mail", "rating"])
+TWO = (
+    '_inherit = "sale.order"\nx = fields.Char(compute="_x")\n@api.depends("{}")\n@api.depends("{}")\ndef _x(self): pass'
+)
+case("upper-of-two-decorators", python(TWO.format("colour", "name")), "`colour` of `sale.order`")
+case("lower-of-two-decorators", python(TWO.format("name", "colour")))
+UNUSED = '_inherit = "sale.order"\n@api.depends("colour")\ndef _old(self): pass'
+case("computes-nothing", python(UNUSED), warnings=("`colour` of `sale.order`",))
 LOOP = """
 from odoo import fields, models
 for name in ("a", "b"):
@@ -325,6 +340,8 @@ FORGOTTEN = {**CREW, **xml(OWN), "static/src/x.xml": "<templates/>"}
 NOT_LISTED = ("'views/v.xml' is not listed", "`my.crew` has no access rule")
 case("not-in-the-manifest", FORGOTTEN, f"Add '{ACCESS}' to 'data'", warnings=NOT_LISTED, data=[])
 case("static-file-in-data", {"static/src/a.xml": "<templates/>"}, "List it in 'assets' instead")
+IN_STATIC = {"static/shapes/a.xml": odoo_file(record("p", "res.partner", "name", "nickname"))}
+case("records-in-static", IN_STATIC, "`nickname` of `res.partner`")
 case("data-file-missing", {}, "Manifest data file missing on disk", data=["views/gone.xml"])
 MIGRATIONS = {
     "migrations/19.0.1.0/tools.py": "def rename(cr): pass\n",
