@@ -59,54 +59,55 @@ def venv_exists(version: str, use_pyenv: bool | None = None) -> bool:
     return python_bin.is_file()
 
 
-def create_venv(version: str, use_pyenv: bool | None = None) -> None:
+def _first_that_works(commands: list[list[str]]) -> str:
+    """Run one command after the other until one works. Returns nothing then, and otherwise why the last one failed."""
+    reason = f"There is no {' or '.join(command[0] for command in commands)} on this computer."
+    for command in commands:
+        if shutil.which(command[0]):
+            result = subprocess.run(command, capture_output=True, text=True)
+            if result.returncode == 0:
+                return ""
+            reason = f"{Path(command[0]).name} says: {last_lines(result.stderr or result.stdout)}"
+    return reason
+
+
+def create_venv(version: str) -> None:
     """Create the virtual environment for an Odoo version, with the Python that this version needs."""
-    if use_pyenv is None:
-        use_pyenv = get_config().use_pyenv
-
     parsed = parse_version(version)
-    python = f"python{parsed.python_version}"
-    path = get_venv_path(version, use_pyenv)
-    info(f"Creating virtual environment: Python {parsed.python_version} (odoo_{parsed.branch})")
+    python = parsed.python_version
+    path = get_venv_path(version)
+    info(f"Creating virtual environment: Python {python} (odoo_{parsed.branch})")
 
-    if use_pyenv:
-        ways = [["pyenv", "virtualenv", "--force", parsed.python_version, f"odoo_{parsed.branch}"]]
-        remedy = f"Run 'pyenv install {parsed.python_version}' first."
+    if get_config().use_pyenv:
+        reason = _first_that_works([["pyenv", "virtualenv", "--force", python, f"odoo_{parsed.branch}"]])
+        remedy = f"Run 'pyenv install {python}' first."
     else:
-        ways = [
-            ["uv", "venv", "--seed", "--python", parsed.python_version, str(path)],  # also downloads the Python
-            [python, "-m", "venv", str(path)],
-        ]
-        remedy = "Install uv, which brings the right one: https://docs.astral.sh/uv/getting-started/installation/"
         shutil.rmtree(path, ignore_errors=True)  # what is left of one whose Python is gone
         path.parent.mkdir(parents=True, exist_ok=True)
-
-    reason = ""
-    for way in ways:
-        if not shutil.which(way[0]):
-            continue
-        result = subprocess.run(way, capture_output=True, text=True)
-        if result.returncode == 0:
-            return
-        reason = f" {way[0]} says: {last_lines(result.stderr or result.stdout)}"
-        if not use_pyenv:
+        uv = ["uv", "venv", "--seed", "--python", python, str(path)]  # also downloads the Python
+        reason = _first_that_works([uv, [f"python{python}", "-m", "venv", "--clear", str(path)]])
+        remedy = "Install uv, which brings the right one: https://docs.astral.sh/uv/getting-started/installation/"
+        if reason:
             shutil.rmtree(path, ignore_errors=True)  # half an environment would count as a finished one next time
-    raise VenvError(f"Odoo {version} needs Python {parsed.python_version}, which could not be set up. {remedy}{reason}")
+    if reason:
+        raise VenvError(f"Odoo {version} needs Python {python}, which could not be set up. {remedy} {reason}")
 
 
 def install_requirements(version: str) -> None:
     """Install the packages that Odoo needs in its virtual environment."""
     odoo = get_version_path(version) / "odoo"
+    python = str(get_python_bin(version))
     info("Installing the Python packages that Odoo needs. This takes a few minutes, once per Odoo version.")
     # setuptools 82 no longer has pkg_resources, which Odoo 16.0 and 17.0 use. The rest is for tests and debugging.
     extra = ["wheel", "setuptools<82", "pudb", "ipdb", "websocket-client", "phonenumbers"]
-    command = [str(get_python_bin(version)), "-m", "pip", "install", *extra, "-r", str(odoo / "requirements.txt")]
-    result = subprocess.run(command, capture_output=True, text=True)
-    if result.returncode != 0:
+    packages = [*extra, "-r", str(odoo / "requirements.txt")]
+    reason = _first_that_works(
+        [["uv", "pip", "install", "--python", python, *packages], [python, "-m", "pip", "install", *packages]]
+    )
+    if reason:
         raise VenvError(
             f"The Python packages of Odoo {version} could not be installed. Odoo also needs some system packages: on "
-            f"Debian and Ubuntu, 'sudo {odoo}/setup/debinstall.sh' installs them. Then run the command again. "
-            f"pip says: {last_lines(result.stderr or result.stdout)}"
+            f"Debian and Ubuntu, 'sudo {odoo}/setup/debinstall.sh' installs them. Then run the command again. {reason}"
         )
 
 
