@@ -702,6 +702,9 @@ OLD_FORMS = {
     "owl_patch_two_args": {"static/src/a.js": 'patch(Form.prototype, "my_module.form", {});'},
     "owl_field_registry_descriptor": {"static/src/a.js": 'registry.category("fields").add("x", MyField);'},
     "owl_version_3_20": {"static/src/a.js": 'import { useState } from "@odoo/owl";'},
+    "owl_rpc_user_18": {"static/src/a.js": 'this.rpc = useService("rpc");'},
+    "orm_api_returns_19": {"models/a.py": model('_inherit = "sale.order"\n@api.returns("self")\ndef a(self): pass')},
+    "orm_removed_methods_20": {"models/a.py": model('_inherit = "sale.order"\ndef a(self): self.toggle_active()')},
 }
 
 
@@ -712,6 +715,15 @@ def test_old_forms_are_reported_from_the_version_and_with_the_words_of_the_guide
         [advice] = [rule.do for rule in GOTCHA_RULES if rule.id == fact]
         told = [f for f in check(db, tmp_path / fact, files).findings if advice in f.fix]
         assert len(told) == (changed_by(fact, float(version)) is not None), fact
+
+
+def test_a_method_of_the_module_and_a_comment_are_no_old_form(tmp_path):
+    code = """_inherit = "sale.order"
+def toggle_active(self):
+    \"\"\"Instead of the check_access_rights() that Odoo had.\"\"\"
+    self.message = "check_access_rights is gone"  # and so is self.name_get()
+def a(self): self.toggle_active()"""
+    assert found(check(make_snapshot(tmp_path, "20.0"), tmp_path, {"models/a.py": model(code)})) == []
 
 
 ONE_RECORD = "def create(self, vals): return super().create({**vals, 'name': vals['name'].strip()})"

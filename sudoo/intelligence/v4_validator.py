@@ -12,6 +12,7 @@ from sudoo.intelligence.check_report import ModuleCheckReport
 from sudoo.intelligence.data_file_checks import check_access, check_manifest
 from sudoo.intelligence.module_scope import ModuleScope
 from sudoo.intelligence.module_source import (
+    CODE_FOLDERS,
     UNREADABLE,
     ModelClass,
     ModuleSource,
@@ -19,11 +20,12 @@ from sudoo.intelligence.module_source import (
     class_values,
     read_model_classes,
 )
+from sudoo.intelligence.old_form_checks import check_old_forms
 from sudoo.intelligence.owl_checks import check_owl
 from sudoo.intelligence.renamed_field_checks import check_renamed_fields
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.intelligence.xml_checks import check_xml_files
-from sudoo.knowledge.playbooks import _ver_num, changed_by
+from sudoo.knowledge.playbooks import _ver_num, advice, changed_by
 
 _RE_THREE_ARG_PATCH = re.compile(r"\bpatch\(\s*[^,]+,\s*['\"][^'\"]+['\"]\s*,")
 _RE_FIELD_REG_ADD = re.compile(
@@ -31,7 +33,6 @@ _RE_FIELD_REG_ADD = re.compile(
 )
 # Odoo runs only these files. Everything else in the folder is there for the scripts to use.
 _RE_MIGRATION_SCRIPT = re.compile(r"(migrations|upgrades)/[^/]+/(pre|post|end)-[^/]*\.py")
-_CODE_FOLDERS = ("models", "controllers", "wizard", "wizards", "report", "reports")
 
 
 def check_custom_module(
@@ -62,6 +63,7 @@ def check_custom_module(
     _check_frontend_files(module.path, vnum, report)
     check_owl(module.path, vnum, report)
     _check_migration_scripts(module, report)
+    check_old_forms(module, scope, report)
     return report
 
 
@@ -84,7 +86,7 @@ def _check_package_inits(module: ModuleSource, report: ModuleCheckReport) -> Non
     folders: dict[str, list[str]] = {}
     for src in module.python_files:
         folder, _, name = src.rel.rpartition("/")
-        if folder in _CODE_FOLDERS and name != "__init__.py" and _has_odoo_classes(src):
+        if folder in CODE_FOLDERS and name != "__init__.py" and _has_odoo_classes(src):
             folders.setdefault(folder, []).append(name.removesuffix(".py"))
     for rel in module.unreadable:
         if rel.endswith(".py") and not (module.path / rel).is_file():
@@ -143,9 +145,7 @@ def _check_python_files(module: ModuleSource, scope: ModuleScope, vnum: float, r
         is_controller_file = "controllers/" in rel
         is_test_file = "tests/" in rel
         # Code that Odoo never loads may name anything. Forgotten imports in the usual folders are reported above.
-        is_loaded = not is_test_file and (
-            rel.removesuffix(".py") in module.imported or rel.rpartition("/")[0] in _CODE_FOLDERS
-        )
+        is_loaded = not is_test_file and module.loads(rel)
         models = {cls.node: cls for cls in read_model_classes(src.tree)}
 
         # Class-level checks
@@ -199,7 +199,8 @@ def _check_python_files(module: ModuleSource, scope: ModuleScope, vnum: float, r
                                 rel,
                                 sub.lineno,
                                 "`.sudo()` used inside an HTTP controller: it bypasses access rights and record rules.",
-                                "Remove `.sudo()` or verify explicit `check_access()` / record ownership.",
+                                "Remove `.sudo()`, or check first that this user may see the record. "
+                                + advice("orm_check_access_18", vnum),
                             )
 
                 # N+1 detection: search() / search_count() inside `for ... in self:`
@@ -214,7 +215,7 @@ def _check_python_files(module: ModuleSource, scope: ModuleScope, vnum: float, r
                                         rel,
                                         inner.lineno,
                                         f"Potential N+1 query: `.{inner.func.attr}()` called inside `for ... in self:` loop.",
-                                        "Batch outside the loop with `_read_group(..., groupby=[...], aggregates=[...])`.",
+                                        f"Ask once before the loop. {advice('orm_private_read_group', vnum)}",
                                     )
 
         if is_loaded or is_test_file:

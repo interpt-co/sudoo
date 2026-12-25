@@ -204,6 +204,12 @@ GOTCHA_RULES: tuple[GotchaRule, ...] = (*bundled_rules(), *_PRACTICES)
 RULE_BY_ID = {rule.id: rule for rule in GOTCHA_RULES}
 
 
+def advice(rule_id: str, vnum: float) -> str:
+    """What to write in this version, on either side of a change."""
+    rule = RULE_BY_ID[rule_id]
+    return rule.do if vnum >= _ver_num(rule.min_version) else rule.before
+
+
 def changed_by(rule_id: str, vnum: float) -> GotchaRule | None:
     """The rule when it holds in this version, or None when the old form is still right."""
     rule = RULE_BY_ID[rule_id]
@@ -485,7 +491,8 @@ def get_matching_gotchas(
             sev_bonus = 2 if rule.severity == "critical" else (1 if rule.severity == "warning" else 0)
             scored.append((score + sev_bonus, rule))
 
-    scored.sort(key=lambda pair: (-pair[0], pair[1].id))
+    # With the same score the latest version comes first, and then the order of the list, which starts with what counts.
+    scored.sort(key=lambda pair: (-pair[0], -_ver_num(pair[1].min_version)))
     return [r for _, r in scored[:limit]]
 
 
