@@ -19,10 +19,30 @@
 - The values of a selection field include those that other modules add with `selection_add`, in `odoo_model` and `odoo_diff`. Values that are set by code are named as not known instead of being left out.
 - Warnings are matched on whole words, also in the plural ("sql constraints", "domains") or in a dotted name (`product.template.detailed_type`, `Command.create`), and leave out rules about other models. Every guide topic in the README works, in the singular and in the plural.
 - `odoo_search_source` searches text with special characters as it is (`def action_confirm(`, `-> str`), says when an expression is not valid, the search failed or lines were left out, works when the source folder is a link, and names the real reason when there is no source folder. Other answers name it only where it can be used.
+- A server that is reached over HTTP (`streamable-http`, `sse`) listens on this computer only unless `SUDOO_MCP_HOST` says otherwise, and starts only with a password in `SUDOO_MCP_PASSWORD`. The assistant sends it as `Authorization: Bearer <password>`. The server also answers under its real host name now.
+- The first question about a version no longer makes the server look dead: tools work in the background and tell the assistant how much of the data has arrived. `odoo_diff` gets both versions at the same time, and older data is renewed when the server starts.
+- Data is only used when its checksum is right. When the list of checksums cannot be read, the download stops and the next question tries again.
+- A download that fails says why and what to do: proxy, certificate, disk space, the address, the folder and the command that tries again.
+- `sudoo snapshot build-v4` finds the source through `ODOO_SOURCE_PATH`, writes to the folder that the server reads, and fails when there is nothing to build.
+- `sudoo snapshot info` reads the current data files, and lists all of them when no file is given.
+- Reading a module and building data work on Python 3.14.
+- `sudoo_cloud_promote` and the other Sudoo Cloud tools ask which branch is meant when a project has several staging or development branches, instead of taking the first one. Every answer names the branch.
+- `sudoo_cloud_deploy` explains that a new build replaces the test database, and `mode="update_current"` keeps it. `sudoo_cloud_backups` can restore a backup.
+- The steps for adding the Sudoo Cloud token work when sudoo was added before, and sudoo is then there in every folder.
+- Known errors of the `sudoo` command are one line with their own exit code, and `sudoo run`, `sudoo shell` and `sudoo test` end with the exit code of Odoo.
+- Text in square brackets is no longer missing from the output of commands, such as `sudoo[rag]` in the install hint and the severity of a warning.
+- `--transport http-bridge` names the packages that are missing.
 
 ### Changed
 - New snapshot data (revision 2, release `snapshots-v4-r2`). An older file with Community data is replaced automatically on first use. Older files keep working, and data built with Enterprise is never replaced: build it again with `sudoo snapshot build-v4`.
 - `sudoo snapshot pull` says when it could only get older data. `--require-current` makes it fail then, and the Docker image is built that way.
+- The README starts with the address that needs no installation, says how to install `uv`, and what to do when an app cannot find `uvx`.
+- `anthropic` is only installed with the `mcp` extra.
+
+### Removed
+- The first generation of MCP tools, which needed data files in a format that is no longer published. The profiles `intelligence` and `upgrade` now give `v2`, and `dev` gives `v2_dev`. `--include-rag` is gone: the profile `all` has the rag tools when `sudoo[rag]` is installed.
+- `sudoo snapshot build` and `build-all`, which wrote the old format, `sudoo kb update --git`, which never worked, and the `sudoo-agent` command.
+- `sudoo scaffold create`, `modify`, `add-model` and `add-report`, which needed an Anthropic API key. Your assistant writes the module itself, with the `odoo_*` tools to check it.
 
 ## 1.1.1 - 2026-12-22
 
