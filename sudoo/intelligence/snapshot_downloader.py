@@ -114,6 +114,8 @@ def download_v4_snapshot(
         resolved_base = PREVIOUS_SNAPSHOT_BASE_URL
     if keep and resolved_base != DEFAULT_SNAPSHOT_BASE_URL:
         return target  # nothing newer is published, or a mirror decides what is current
+    if not newest:
+        logger.warning("The newest Odoo %s data is not published yet or not reachable, using the previous data.", v)
 
     url = f"{resolved_base}/{asset_name}"
     gz_tmp = cache_dir / f".{v}.sqlite.gz.tmp"
