@@ -130,7 +130,7 @@ def restore_database(name: str, dump_path: str | Path, neutralize: bool = True, 
     with _new_database(copy), tempfile.TemporaryDirectory() as folder:
         dump, filestore = _unpack(dump_path, Path(folder))
         # Loading can take long, so what else can fail comes first when the backup says which Odoo it needs.
-        if neutralize and (needed := _version_in_manifest(dump)):
+        if neutralize and dump != dump_path and (needed := _version_in_manifest(dump)):
             _prepare_odoo_for_backup(needed)
         _load(copy, dump)
         version = db.get_database_version(copy)
@@ -205,8 +205,8 @@ def _prepare_odoo_for_backup(version: str) -> None:
         odoo_bin.prepare_odoo(version)
     except SudooError as e:
         raise OdooError(
-            f"Nothing is wrong with the backup, but it was not restored: Odoo {version}, which makes the copy safe for "
-            f"tests, could not be prepared on this computer. {e}"
+            f"The backup was not restored, because Odoo {version}, which makes the copy safe for tests, could not be "
+            f"prepared on this computer. That is not a fault of the backup. {e}"
         ) from e
 
 
