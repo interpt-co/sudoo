@@ -12,10 +12,8 @@ from sudoo.commands import knowledge as kb_commands
 from sudoo.commands import migrate as migrate_commands
 from sudoo.commands import odoo as odoo_commands
 from sudoo.commands import rag as rag_commands
-from sudoo.commands import scaffold as scaffold_commands
 from sudoo.commands import sh as sh_commands
 from sudoo.commands import snapshot as snapshot_commands
-from sudoo.commands import workspace as ws_commands
 from sudoo.exceptions import SudooError
 from sudoo.utils.terminal import console, error
 
@@ -60,12 +58,7 @@ sh_app = typer.Typer(
 )
 migrate_app = typer.Typer(
     name="migrate",
-    help="Migration generator - analyze and migrate Odoo modules between versions",
-    no_args_is_help=True,
-)
-scaffold_app = typer.Typer(
-    name="scaffold",
-    help="Write parts of an Odoo module",
+    help="See what has to change in a module for a newer Odoo version",
     no_args_is_help=True,
 )
 kb_app = typer.Typer(
@@ -76,11 +69,6 @@ kb_app = typer.Typer(
 snapshot_app = typer.Typer(
     name="snapshot",
     help="The data of the Odoo versions: download it, build it, look at it",
-    no_args_is_help=True,
-)
-ws_app = typer.Typer(
-    name="workspace",
-    help="Autonomous Docker workspace management",
     no_args_is_help=True,
 )
 rag_app = typer.Typer(
@@ -148,15 +136,8 @@ sh_app.command("dump", help="Download database dump from Odoo.sh (unstable)")(sh
 sh_app.command("rebuild", help="Rebuild a branch on Odoo.sh (unstable)")(sh_commands.rebuild)
 
 # Register migration commands
-migrate_app.command("analyze", help="Analyze a module for migration")(migrate_commands.analyze)
-migrate_app.command("generate", help="Generate migration scripts and update code")(migrate_commands.generate)
-migrate_app.command("scripts", help="Generate only migration scripts")(migrate_commands.scripts)
-migrate_app.command("breaking-changes", help="Show breaking changes between versions")(
-    migrate_commands.breaking_changes
-)
-
-# Register scaffold commands
-scaffold_app.command("add-view", help="Add views for a model")(scaffold_commands.add_view)
+migrate_app.command("analyze", help="Show what a newer Odoo version refuses in a module")(migrate_commands.analyze)
+migrate_app.command("breaking-changes", help="Show the known changes between two versions")(kb_commands.show)
 
 # Register knowledge base commands
 kb_app.command("update", help="Add your own change list for an upgrade")(kb_commands.update)
@@ -174,12 +155,6 @@ snapshot_app.command("info", help="Show which Odoo versions there is data for, a
     snapshot_commands.info_cmd
 )
 
-# Register workspace commands
-ws_app.command("up", help="Start an existing workspace")(ws_commands.up)
-ws_app.command("down", help="Stop and remove workspace containers")(ws_commands.down)
-ws_app.command("status", help="Show workspace container status")(ws_commands.status)
-ws_app.command("logs", help="Show workspace container logs")(ws_commands.logs)
-
 # Register RAG commands
 rag_app.command("index", help="Index an Odoo version into the RAG database")(rag_commands.index)
 rag_app.command("query", help="Search the RAG knowledge base")(rag_commands.query)
@@ -190,10 +165,8 @@ rag_app.command("rebuild", help="Wipe and re-index a version")(rag_commands.rebu
 app.add_typer(db_app, name="db")
 app.add_typer(sh_app, name="sh")
 app.add_typer(migrate_app, name="migrate")
-app.add_typer(scaffold_app, name="scaffold")
 app.add_typer(kb_app, name="kb")
 app.add_typer(snapshot_app, name="snapshot")
-app.add_typer(ws_app, name="workspace")
 app.add_typer(rag_app, name="rag")
 
 # Also add database commands as shortcuts

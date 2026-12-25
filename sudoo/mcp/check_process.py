@@ -19,9 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from sudoo.intelligence.v4_store import V4SnapshotDB
-from sudoo.knowledge.loader import KnowledgeLoader
 from sudoo.mcp.sent_modules import Checked, Finding, ModuleFindings, RefusedFiles, on_disk
-from sudoo.mcp.upgrade_plan import UpgradeCheck
 
 logger = logging.getLogger(__name__)
 
@@ -39,26 +37,20 @@ class TooMuch(Exception):
 
 def check_apart(
     files: Mapping[str, str],
-    db_to: Path | None,
+    db: Path,
     *,
-    versions: tuple[str, str] | None = None,
     db_from: Path | None = None,
     only: Sequence[str] = (),
-    first: str = "",
-    lang: str = "en",
 ) -> Checked:
-    """Check the modules in ``files``. With ``versions``, say what the step from the one to the other breaks.
+    """Check the modules in ``files``. With ``db_from``, say what the step from that version breaks.
 
     Raises RefusedFiles when the files cannot be checked, and TooMuch.
     """
     job = {
         "files": dict(files),
-        "db_to": str(db_to) if db_to else None,
+        "db": str(db),
         "db_from": str(db_from) if db_from else None,
-        "versions": versions,
         "only": list(only),
-        "first": first,
-        "lang": lang,
     }
     # What the process leaves on the disk when it is stopped goes with this folder.
     with tempfile.TemporaryDirectory(prefix="sudoo-check-") as tmp:
@@ -89,22 +81,16 @@ def check_apart(
 
 def _answers(job: dict[str, Any]) -> Iterator[dict[str, Any]]:
     """First the names of the modules to check, then the findings of one after the other."""
-    db_to, db_from = (V4SnapshotDB(Path(job[key])) if job[key] else None for key in ("db_to", "db_from"))
-    with on_disk(job["files"], job["only"], job["first"]) as sent:
+    db = V4SnapshotDB(Path(job["db"]))
+    db_from = V4SnapshotDB(Path(job["db_from"])) if job["db_from"] else None
+    with on_disk(job["files"], job["only"]) as sent:
         yield {"names": sent.names}
-        step = None
-        if job["versions"]:
-            changes = KnowledgeLoader().load(*job["versions"])
-            step = UpgradeCheck(changes, sent, db_from, db_to, job["lang"])
         for name in sent.names:
-            if step:
-                module = step.check(name)
-            elif db_to:
-                module = sent.check(name, db_to)
+            module = sent.check_step(name, db_from, db) if db_from else sent.check(name, db)
             shown = [
                 replace(f, message=f.message[:_MAX_TEXT], fix=f.fix[:_MAX_TEXT]) for f in module.findings[:MAX_FINDINGS]
             ]
-            yield asdict(replace(module, findings=shown))
+            yield asdict(replace(module, findings=shown, unread=module.unread[:MAX_FINDINGS]))
 
 
 def main() -> None:

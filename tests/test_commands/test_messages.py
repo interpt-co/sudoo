@@ -69,28 +69,12 @@ def test_the_severity_of_a_change_is_shown():
     assert "[critical]" in text
 
 
-def test_generated_code_is_shown_as_it_is(tmp_path):
-    module = tmp_path / "my_module"
-    module.mkdir()
-    (module / "__manifest__.py").write_text("{'name': 'My', 'version': '18.0.1.0.0', 'depends': ['sale']}")
-    script = {module / "migrations" / "pre-migrate.py": "keys = [red]\nvalues = data[bold]\n"}
-    with patch("sudoo.migration.script_generator.ScriptGenerator.generate", return_value=script):
-        code, text = run("migrate", "generate", str(module), "--dry-run")
-    assert code == 0
-    assert "keys = [red] values = data[bold]" in text
-
-
 def test_an_upgrade_without_a_change_list_is_never_called_harmless(tmp_path, mock_config):
     """An empty report would say that nothing has to change. A list of the person's own fills the gap."""
-    module = tmp_path / "my_module"
-    module.mkdir()
-    (module / "__manifest__.py").write_text("{'name': 'My', 'version': '30.0.1.0.0'}")
-    looked_up = [("analyze", str(module)), ("scripts", str(module)), ("breaking-changes", "--from", "30.0")]
-    for command in looked_up:
-        code, text = run("migrate", *command, "--to", "31.0")
-        assert code == ExitCode.KNOWLEDGE_ERROR
-        assert "no change list for 30.0 to 31.0" in text
-    assert not (module / "migrations").exists()
+    look_up = ("migrate", "breaking-changes", "--from", "30.0", "--to", "31.0")
+    code, text = run(*look_up)
+    assert code == ExitCode.KNOWLEDGE_ERROR
+    assert "no change list for 30.0 to 31.0" in text
 
     changes = tmp_path / "my changes.yaml"
     for broken in ("version: {from: '30.0'", "field_renames: [{model: x}]", "- a", "", "version: {from: 1, to: 2}"):
@@ -100,10 +84,5 @@ def test_an_upgrade_without_a_change_list_is_never_called_harmless(tmp_path, moc
         assert "Traceback" not in text
     changes.write_text("version: {from: '30.0', to: '31.0'}\nfield_removals: [{model: res.partner, field: title}]\n")
     assert run("kb", "update", "--file", str(changes))[0] == 0
-    code, text = run("migrate", *looked_up[-1], "--to", "31.0")
+    code, text = run(*look_up)
     assert (code, "res.partner.title" in text) == (0, True)
-
-
-@pytest.mark.parametrize("group", [("workspace", "prompt", "x"), ("scaffold", "add-model", ".", "x")])
-def test_commands_that_never_worked_are_gone(group):
-    assert run(*group)[0] == 2

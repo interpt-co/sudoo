@@ -15,7 +15,6 @@ from sudoo.mcp.cloud_tools import CLOUD_TOOL_NAMES, register_cloud_tools
 from sudoo.mcp.network import PASSWORD_VARIABLE, new_password, serve, web_app
 from sudoo.mcp.rag_tools import RAG_TOOL_NAMES, register_rag_tools
 from sudoo.mcp.v2_tools import _V4_REG, V2_TOOL_NAMES, register_v2_tools
-from sudoo.mcp.workspace_tools import register_workspace_tools
 from sudoo.rag import is_installed as rag_is_installed
 from sudoo.utils.local_data import package_with
 
@@ -55,7 +54,6 @@ Sudoo Cloud (https://sudoo.io), optional managed hosting that pairs natively wit
 
 mcp = FastMCP("sudoo", instructions=SUDOO_MCP_INSTRUCTIONS)
 
-register_workspace_tools(mcp)
 register_v2_tools(mcp)
 register_cloud_tools(mcp)
 answer_in_background(mcp, V2_TOOL_NAMES | CLOUD_TOOL_NAMES)
@@ -85,32 +83,17 @@ async def get_knowledge_resource(name: str) -> str:
 # Profiles: which tools an assistant sees. Fewer tools leave it more room to think.
 # ---------------------------------------------------------------------------
 
-_WORKSPACE_BASICS = frozenset(
-    {
-        "install_module",
-        "update_module",
-        "restart_odoo",
-        "run_odoo_tests",
-        "validate_module",
-        "prompt_user",
-        "signal_completion",
-        "signal_failure",
-    }
-)
-
 TOOL_PROFILES: dict[str, frozenset[str] | None] = {
     "all": None,
     "v2": V2_TOOL_NAMES | CLOUD_TOOL_NAMES,
-    "v2_dev": V2_TOOL_NAMES | CLOUD_TOOL_NAMES | _WORKSPACE_BASICS,
     "cloud": CLOUD_TOOL_NAMES,
-    "workspace": _WORKSPACE_BASICS | {"db_list", "db_create", "db_restore", "db_clean"},
 }
-# Profiles of earlier versions. A client that still asks for one gets the profile that took its place.
-_REPLACED_PROFILES = {"intelligence": "v2", "upgrade": "v2", "dev": "v2_dev"}
+# Profiles of earlier versions. A client that still asks for one gets the default tools.
+_OLD_PROFILES = frozenset({"intelligence", "upgrade", "dev", "v2_dev", "workspace"})
 
 
 def _profile(name: str) -> str:
-    name = _REPLACED_PROFILES.get(name, name)
+    name = "v2" if name in _OLD_PROFILES else name
     if name not in TOOL_PROFILES:
         raise argparse.ArgumentTypeError(f"unknown profile '{name}'. Use one of: {', '.join(sorted(TOOL_PROFILES))}.")
     return name

@@ -18,6 +18,8 @@ from pathlib import Path
 from sudoo.intelligence.module_source import ModuleSource
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.intelligence.v4_validator import check_custom_module
+from sudoo.knowledge.loader import KnowledgeLoader
+from sudoo.knowledge.old_forms import find_old_forms, line_list
 
 logger = logging.getLogger(__name__)
 
@@ -99,9 +101,9 @@ def _refuse_what_cannot_be_written(files: Mapping[str, str]) -> None:
 class SentModules:
     """The modules of one request, written to a folder of their own."""
 
-    def __init__(self, root: Path, files: Mapping[str, str], only: Collection[str] = (), first: str = "") -> None:
+    def __init__(self, root: Path, files: Mapping[str, str], only: Collection[str] = ()) -> None:
         """`only` names the modules to check. The others still count, because a module may build on another one of
-        the same repository. Modules that stand in the text `first` go first."""
+        the same repository."""
         _refuse_what_cannot_be_written(files)
         self.root = root
         self.folders = module_folders(files)
@@ -117,11 +119,7 @@ class SentModules:
                 self.files[names[home]][path] = text
                 self._write(path, root / names[home] / path[len(home) + 1 :], text)
         # The small ones go first: when the time is over, as many modules as possible have their answer.
-        named = {name for name in self.folders if re.search(rf"\b{name}\b", first)}
-        self.names = sorted(
-            only or self.folders,
-            key=lambda name: (name not in named, sum(map(len, self.files[name].values())), name),
-        )
+        self.names = sorted(only or self.folders, key=lambda name: (sum(map(len, self.files[name].values())), name))
 
     @staticmethod
     def _write(path: str, target: Path, text: str) -> None:
@@ -131,24 +129,20 @@ class SentModules:
         except OSError as exc:
             raise RefusedFiles(f"{path[:200]!r} cannot be written: {exc.strerror}.") from exc
 
-    def check(self, name: str, db: V4SnapshotDB | None) -> ModuleFindings:
-        """Check one module against one Odoo version. Without its data, only tell what could not be read."""
+    def check(self, name: str, db: V4SnapshotDB) -> ModuleFindings:
+        """Check one module against one Odoo version."""
         folder = self.folders[name]
         checked = ModuleFindings(name, folder, len(self.files[name]))
         try:
             module = ModuleSource(self.root / name)
-            report = check_custom_module(module.path, db) if db else None
-            unread = report.unreadable_files.get(name, []) if report else module.unreadable
+            report = check_custom_module(module.path, db)
         except Exception:  # code that nobody foresaw must not take the answer about the other modules along
             logger.exception("The check of a sent module failed")
             checked.unread = [folder]
             return checked
-        if module.manifest_error:
-            unread = ["__manifest__.py", *unread]
-        checked.unread = [f"{folder}/{rel}" for rel in unread]
+        unread = report.unreadable_files.get(name, [])
+        checked.unread = [f"{folder}/{rel}" for rel in (["__manifest__.py"] if module.manifest_error else []) + unread]
         checked.files -= len(self.files[name].keys() & checked.unread)
-        if report is None:
-            return checked
         checked.unseen = report.unseen_modules
         here = f"{self.root}/"
         order = {"critical": 0, "warning": 1}
@@ -159,9 +153,35 @@ class SentModules:
         checked.findings = sorted(found, key=lambda f: (order.get(f.severity, 2), f.path, f.line, f.message))
         return checked
 
+    def check_step(self, name: str, db_from: V4SnapshotDB, db: V4SnapshotDB) -> ModuleFindings:
+        """What the step to a newer version breaks: the problems that the module does not have today."""
+
+        def key(f: Finding) -> tuple[str, int, str, str]:
+            return f.path, f.line, f.category, re.sub(r"\d\d\.0\+?", "", f.message)
+
+        checked = self.check(name, db)
+        if checked.findings:
+            today = {key(f) for f in self.check(name, db_from).findings}
+            checked.findings = [f for f in checked.findings if f.severity != "info" and key(f) not in today]
+        checked.findings += self._to_look_at(name, db_from.version, db.version)
+        return checked
+
+    def _to_look_at(self, name: str, old: str, new: str) -> Iterator[Finding]:
+        """Places that can be the old form of a known change, and right code as well."""
+        folder = self.folders[name]
+        files = {path[len(folder) + 1 :]: text for path, text in self.files[name].items()}
+        for change, places in find_old_forms(files, KnowledgeLoader().load(old, new).gotchas):
+            for place in places:
+                if not place.certain:
+                    lines = f" (line {line_list(place.lines)})" if place.lines[1:] else ""
+                    text = f"This can be old or right code, so look at it{lines}. {change.description}"
+                    yield Finding(
+                        "warning", "upgrade", f"{folder}/{place.path}", place.lines[0], text, change.migration
+                    )
+
 
 @contextmanager
-def on_disk(files: Mapping[str, str], only: Collection[str] = (), first: str = "") -> Iterator[SentModules]:
+def on_disk(files: Mapping[str, str], only: Collection[str] = ()) -> Iterator[SentModules]:
     """Write the modules in ``files`` to a folder that is gone at the end. Raises RefusedFiles."""
     with tempfile.TemporaryDirectory(prefix="sudoo-modules-") as tmp:
-        yield SentModules(Path(tmp).resolve(), files, only, first)
+        yield SentModules(Path(tmp).resolve(), files, only)

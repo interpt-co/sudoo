@@ -28,7 +28,7 @@ def rag_search(
     Args:
         query: Question in normal words (e.g. "how does invoice posting work").
         version: Odoo version to search (e.g. "18.0").
-        chunk_types: Comma-separated filter (model_snapshot, field_detail, method_source, method_summary, type_info, view_structure, module_manifest, version_diff, raw_code).
+        chunk_types: Comma-separated filter (model_snapshot, field_detail, method_source, method_summary, view_structure, module_manifest).
         module: Only this module (e.g. "account").
         model: Only this model (e.g. "account.move").
         limit: Max results (default 10).

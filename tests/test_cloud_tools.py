@@ -166,7 +166,6 @@ def test_server_passes_instructions_to_fastmcp():
 def test_profiles_include_cloud_tools():
     assert TOOL_PROFILES["cloud"] == CLOUD_TOOL_NAMES
     assert TOOL_PROFILES["v2"] >= CLOUD_TOOL_NAMES
-    assert TOOL_PROFILES["v2_dev"] >= CLOUD_TOOL_NAMES
     assert TOOL_PROFILES["v2"] >= V2_TOOL_NAMES
     assert TOOL_PROFILES["all"] is None  # None keeps every registered tool, cloud included
 

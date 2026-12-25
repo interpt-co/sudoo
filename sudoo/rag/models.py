@@ -4,20 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-CHUNK_TYPES = [
-    "model_snapshot",
-    "field_detail",
-    "method_source",
-    "method_summary",
-    "call_graph",
-    "data_flow",
-    "type_info",
-    "view_structure",
-    "module_manifest",
-    "version_diff",
-    "raw_code",
-]
-
 
 def _generate_chunk_id(module: str, model: str | None, chunk_type: str, name: str) -> str:
     """Generate a deterministic chunk ID from its identifying attributes."""

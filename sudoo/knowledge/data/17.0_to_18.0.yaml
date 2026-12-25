@@ -1,97 +1,239 @@
+# What changed from Odoo 17.0 to 18.0. CONTRIBUTING.md explains the format and how the entries are checked.
 version:
   from: "17.0"
   to: "18.0"
 
+changes:
+  - id: views_list_not_tree_18
+    title: "Use <list> and view_mode='list,form' instead of <tree> (18.0+)"
+    severity: critical
+    topics: [views, migrations]
+    keywords: [tree, list, view_mode, xpath]
+    code: ["<tree", "//tree", "]/tree", "tree,form", "tree,kanban", "form,tree", "kanban,tree"]
+    view: {type: element_rename, old: "<tree>", new: "<list>", xpath: "//tree | //xpath[contains(@expr, '/tree')]"}
+    summary: "Odoo 18.0 renamed the tag <tree> to <list> in views and in XPath expressions, and the view type tree to list in the view_mode of a window action. 18.0 and later refuse a view with <tree>."
+    do: "Write `<list>`, `//list` in an XPath and `view_mode=\"list,form\"`, never `<tree>`."
+    before: "Write `<tree>`, `//tree` in an XPath and `view_mode=\"tree,form\"`. The tag `<list>` only exists from Odoo 18.0."
+    wrong: |-
+      <tree><field name='name'/></tree>
+      <field name='view_mode'>tree,form</field>
+    right: |-
+      <list><field name='name'/></list>
+      <field name='view_mode'>list,form</field>
+
+  - id: views_kanban_card_18
+    title: "New kanban views use t-name='card', the old t-name='kanban-box' still works in 18.0"
+    severity: tip
+    topics: [views, migrations]
+    until: "18.0"
+    keywords: [kanban, kanban-box, card, t-name]
+    summary: "Odoo 18.0 introduced <t t-name='card'> (with <main>/<footer/>). Existing views with <t t-name='kanban-box'> still work in 18.0, with a deprecation warning in the log, so leave them alone unless you prepare for 19.0, which removed kanban-box."
+    do: "Use `<t t-name=\"card\">` for new kanban views. `kanban-box` still works in 18.0 and is gone in 19.0."
+    before: "The template of a kanban view is `<t t-name=\"kanban-box\">`. The name `card` only works from Odoo 18.0."
+    right: '<templates><t t-name="card"><field name="name" class="fw-bold"/><field name="state"/></t></templates>'
+
+  - id: views_chatter_18
+    title: "The messages below a form are <chatter/> since 18.0"
+    severity: critical
+    topics: [views, mail, migrations]
+    keywords: [chatter, oe_chatter, message_ids]
+    code: [oe_chatter]
+    view: {type: element_change, old: "<div class=\"oe_chatter\">", new: "<chatter/>", xpath: "//*[contains(@class, 'oe_chatter')] | //xpath[contains(@expr, 'oe_chatter')]"}
+    summary: "18.0 no longer turns <div class='oe_chatter'> into the message area. The form opens without messages, activities and followers, or shows them as plain fields."
+    do: "Put `<chatter/>` after `</sheet>` for the messages of a record."
+    before: "The messages of a record are `<div class=\"oe_chatter\">` with the fields message_follower_ids, activity_ids and message_ids. The tag `<chatter/>` only exists from Odoo 18.0."
+    wrong: |-
+      <div class="oe_chatter">
+        <field name="message_follower_ids"/>
+        <field name="message_ids"/>
+      </div>
+    right: "<chatter/>"
+
+  - id: orm_product_type_18
+    title: "detailed_type is gone: type is 'consu', 'service' or 'combo', and stock is tracked with is_storable (18.0+)"
+    severity: critical
+    topics: [orm, migrations, tests]
+    models: [product.template, product.product]
+    keywords: [detailed_type, is_storable, product]
+    summary: "18.0 removed detailed_type and the value type='product'. A product that is kept in stock has type='consu' and is_storable=True."
+    do: "Create stockable products with `type='consu'` and `is_storable=True`."
+    before: "Create stockable products with `detailed_type='product'`. The field `is_storable` only exists from Odoo 18.0."
+    wrong: "env['product.product'].create({'name': 'X', 'detailed_type': 'product'})"
+    right: "env['product.product'].create({'name': 'X', 'type': 'consu', 'is_storable': True})"
+
+  - id: orm_check_access_18
+    title: "check_access() replaces check_access_rights() and check_access_rule() (18.0+)"
+    severity: warning
+    topics: [orm, security, migrations]
+    until: "19.0"
+    keywords: [check_access_rights, check_access_rule, check_access, has_access]
+    summary: "18.0 has one method for both checks: check_access(operation) raises an error, has_access(operation) answers yes or no. The old methods still work in 18.0 and 19.0 with a warning, and are gone in 20.0. user_has_groups() was removed in 18.0."
+    do: "Check rights with `records.check_access('write')` or `records.has_access('write')`, and groups with `self.env.user.has_group('module.group')`."
+    before: "Check rights with both `records.check_access_rights('write')` and `records.check_access_rule('write')`. `check_access()` only exists from Odoo 18.0."
+    wrong: |-
+      records.check_access_rights('write')
+      records.check_access_rule('write')
+    right: "records.check_access('write')"
+
+  - id: orm_user_has_groups_18
+    title: "user_has_groups() on a model was removed in 18.0"
+    severity: critical
+    topics: [orm, security, migrations]
+    keywords: [user_has_groups, has_groups]
+    code: [user_has_groups]
+    summary: "self.user_has_groups('a,b') no longer exists. The user has the method now."
+    do: "Ask the user: `self.env.user.has_groups('base.group_user,!base.group_system')` or `self.env.user.has_group('base.group_user')`."
+    wrong: "self.user_has_groups('sales_team.group_sale_manager')"
+    right: "self.env.user.has_group('sales_team.group_sale_manager')"
+
+  - id: orm_name_get_18
+    title: "name_get() was removed in 18.0: read display_name"
+    severity: critical
+    topics: [orm, migrations]
+    keywords: [name_get, display_name]
+    code: [".name_get("]
+    summary: "A call of name_get() raises an AttributeError since 18.0."
+    do: "Read the name of a record from `record.display_name`."
+    wrong: "name = partner.name_get()[0][1]"
+    right: "name = partner.display_name"
+
+  - id: orm_aggregator_18
+    title: "The field attribute group_operator is called aggregator since 18.0"
+    severity: warning
+    topics: [orm, migrations]
+    keywords: [group_operator, aggregator]
+    code: [group_operator]
+    summary: "18.0 and later still accept group_operator and write a deprecation warning."
+    do: "Set how a number is summed up in groups with `aggregator='avg'`."
+    before: "Set how a number is summed up in groups with `group_operator='avg'`. The name `aggregator` only works from Odoo 18.0."
+    wrong: "margin = fields.Float(group_operator='avg')"
+    right: "margin = fields.Float(aggregator='avg')"
+
+  - id: cron_numbercall_removed_18
+    title: "ir.cron removed the numbercall field in Odoo 18.0+"
+    severity: critical
+    topics: [cron, reports, migrations]
+    models: [ir.cron]
+    keywords: [ir.cron, numbercall, doall, interval_number]
+    summary: "18.0 removed numbercall and doall from ir.cron. A data file that sets one of them no longer loads: Invalid field 'numbercall' on model 'ir.cron'. A scheduled action now always repeats."
+    do: "A scheduled action always repeats. Never set `numbercall` or `doall`."
+    before: "Set `<field name=\"numbercall\">-1</field>` on a scheduled action. Without it Odoo runs the action once and then switches it off."
+    wrong: |-
+      <record id='cron_x' model='ir.cron'>
+        <field name='numbercall'>-1</field>
+      </record>
+    right: |-
+      <record id='cron_x' model='ir.cron'>
+        <field name='name'>My Cron</field>
+        <field name='model_id' ref='model_my_model'/>
+        <field name='state'>code</field>
+        <field name='code'>model._cron_run()</field>
+        <field name='interval_number'>1</field>
+        <field name='interval_type'>days</field>
+      </record>
+
+  - id: reports_tax_totals_18
+    title: "The keys of tax_totals changed in 18.0"
+    severity: critical
+    topics: [reports, migrations]
+    models: [account.move, sale.order, purchase.order]
+    keywords: [tax_totals, groups_by_subtotal]
+    code: ["tax_totals['groups_by_subtotal']", "tax_totals[\"groups_by_subtotal\"]", "tax_totals['formatted_amount_total']", "tax_totals[\"formatted_amount_total\"]"]
+    maybe: [groups_by_subtotal, formatted_amount_total]
+    summary: "The dictionary tax_totals of invoices and orders was rebuilt in 18.0. groups_by_subtotal, formatted_amount_total and formatted_amount are gone, so an invoice layout that reads them stops with a KeyError. The amounts are numbers now, and each subtotal holds its own tax_groups."
+    do: "Read `tax_totals['subtotals']`, in each of them `subtotal['tax_groups']`, and `tax_totals['total_amount_currency']`. Format amounts with `t-options`."
+    before: "Read `tax_totals['groups_by_subtotal'][subtotal['name']]` and the ready texts in `formatted_amount` and `formatted_amount_total`."
+    wrong: "<t t-foreach=\"tax_totals['groups_by_subtotal'][subtotal['name']]\" t-as=\"group\"/>"
+    right: "<t t-foreach=\"subtotal['tax_groups']\" t-as=\"group\"/>"
+
+  - id: owl_rpc_user_18
+    title: "The services rpc and user were removed in 18.0: import them instead"
+    severity: critical
+    topics: [owl, migrations]
+    keywords: [rpc, useService]
+    code: ["useService(\"rpc\")", "useService('rpc')", "useService(\"user\")", "useService('user')"]
+    summary: "useService('rpc') and useService('user') throw 'Service rpc is not available' since 18.0. Both are plain imports. The service orm is still there."
+    do: "Import `rpc` from `@web/core/network/rpc` and `user` from `@web/core/user`. Call models with `useService(\"orm\")`."
+    before: "Get them as services: `useService(\"rpc\")` and `useService(\"user\")`. The imports from `@web/core/network/rpc` and `@web/core/user` only exist from Odoo 18.0."
+    wrong: "this.rpc = useService(\"rpc\");"
+    right: |-
+      import { rpc } from "@web/core/network/rpc";
+      const result = await rpc("/my_module/count", { ids });
+
+  - id: assets_module_header_18
+    title: "Files in static/src are JavaScript modules without a comment on top since 18.0"
+    severity: tip
+    topics: [assets, owl]
+    keywords: ["odoo-module"]
+    summary: "Since 18.0 every file in static/src and static/tests is read as a module. The comment /** @odoo-module **/ is no longer needed and does no harm."
+    do: "Use `import` and `export` in every file of `static/src`. The comment `/** @odoo-module **/` is not needed."
+    before: "Start every file that uses `import` or `export` with `/** @odoo-module **/`. Without that line Odoo does not read the file as a module, and it fails in the browser."
+
+  - id: tests_hoot_18
+    title: "JavaScript tests use Hoot instead of QUnit since 18.0"
+    severity: tip
+    topics: [tests, owl]
+    keywords: [hoot, qunit]
+    summary: "Unit tests of screens import from @odoo/hoot and stand in the bundle web.assets_unit_tests. 20.0 has no QUnit bundle any more."
+    do: "Write JavaScript unit tests with Hoot (`@odoo/hoot`) in `static/tests/`, in the bundle `web.assets_unit_tests`."
+    before: "Write JavaScript unit tests with QUnit in `static/tests/`, in the bundle `web.qunit_suite_tests`. Hoot only exists from Odoo 18.0."
+
 field_renames:
-  - model: "product.template"
-    old: "detailed_type"
-    new: "type"
-    note: "detailed_type merged back into type in 18.0; storable goods use type='consu' with is_storable=True"
-  - model: "product.product"
-    old: "detailed_type"
-    new: "type"
-    note: "detailed_type merged back into type in 18.0; storable goods use type='consu' with is_storable=True"
-  - model: "account.payment"
-    old: "sdd_paying_mandate_id"
-    new: "sdd_mandate_id"
-    note: "Simplified SEPA Direct Debit field name"
+  - {model: [product.template, product.product], old: detailed_type, new: type, note: "Stockable products have type='consu' and is_storable=True"}
+  - {model: account.account, old: company_id, new: company_ids, note: "An account can belong to several companies"}
+  - {model: account.move, old: payment_id, new: origin_payment_id}
+  - {model: account.move, old: reversal_move_id, new: reversal_move_ids}
+  - {model: account.payment, old: ref, new: memo, note: "A payment can exist without a journal entry now, so it no longer has the fields of account.move"}
+  - {model: project.project, old: analytic_account_id, new: account_id}
 
 field_removals:
-  - model: "product.template"
-    field: "detailed_type"
-    note: "Merged into type + is_storable in 18.0"
-  - model: "product.product"
-    field: "detailed_type"
-    note: "Merged into type + is_storable in 18.0"
+  - {model: ir.cron, field: [numbercall, doall], note: "Delete the line, a scheduled action now always repeats"}
+  - {model: project.task, field: analytic_account_id, note: "Use the analytic account of the project, `project_id.account_id`"}
+  - {model: sale.order, field: analytic_account_id, note: "Use the project of the order, or the analytic distribution of its lines"}
+  - {model: account.payment, field: [is_internal_transfer, destination_journal_id], note: "Odoo has no internal transfer payment any more, enter two payments"}
+  - {model: res.company, field: period_lock_date, note: "Use `sale_lock_date`, `purchase_lock_date`, `fiscalyear_lock_date` or `hard_lock_date`"}
+  - {model: hr.leave, field: [holiday_type, employee_ids, category_id, mode_company_id], note: "A request is for one employee, several are created with the wizard hr.leave.generate.multi.wizard"}
 
 field_value_changes:
-  - model: "product.template"
-    field: "type"
-    old_value: "product"
-    new_value: "consu"
-  - model: "product.product"
-    field: "type"
-    old_value: "product"
-    new_value: "consu"
+  - {model: [product.template, product.product], field: type, old_value: product, new_value: consu}
 
-model_renames: []
+model_renames:
+  - {old: pos.combo, new: product.combo}
+  - {old: pos.combo.line, new: product.combo.item}
+  - {old: mail.shortcode, new: mail.canned.response}
+  - {old: mrp.document, new: product.document}
 
-view_changes:
-  - type: "element_rename"
-    old: "<tree>"
-    new: "<list>"
-    code: ["<tree", "//tree", "tree,form", "tree,kanban"]
-  - type: "attribute_removal"
-    element: "search group"
-    attribute: "expand"
-    code: ["expand="]
+model_removals:
+  - {model: ir.property, note: "A field with company_dependent=True is stored in its own table, so read and write the field with with_company()"}
+  - {model: purchase.requisition.type, note: "Use the field `requisition_type`"}
 
-method_renames: []
+module_merges:
+  - {old: account_audit_trail, new: account}
+  - {old: account_payment_term, new: account}
+  - {old: l10n_de_audit_trail, new: l10n_de}
+  - {old: l10n_dk_audit_trail, new: l10n_dk}
+  - {old: account_debit_note_sequence, new: account_debit_note}
+  - {old: im_livechat_mail_bot, new: mail_bot}
+  - {old: l10n_br_pix, new: l10n_br}
+  - {old: [l10n_es_edi_facturae_adm_centers, l10n_es_edi_facturae_invoice_period], new: l10n_es_edi_facturae}
+  - {old: l10n_es_edi_tbai_multi_refund, new: l10n_es_edi_tbai}
+  - {old: l10n_es_pos_tbai, new: l10n_es_edi_tbai_pos}
+  - {old: [l10n_fr_fec, l10n_fr_invoice_addr], new: l10n_fr_account}
+  - {old: l10n_ro_efactura, new: l10n_ro_edi}
+  - {old: mrp_subonctracting_landed_costs, new: mrp_subcontracting_landed_costs}
+  - {old: payment_ogone, new: payment_worldline}
+  - {old: pos_sale_product_configurator, new: pos_sale}
+  - {old: sale_product_configurator, new: sale}
+  - {old: website_sale_product_configurator, new: website_sale}
+  - {old: stock_landed_costs_company, new: stock_landed_costs}
+  - {old: website_form_project, new: website_project}
+  - {old: website_sale_picking, new: website_sale_collect}
 
-js_changes:
-  - type: "asset_bundle_move"
-    module: "appointment"
-    from_bundle: "web.assets_backend"
-    to_bundle: "web.assets_backend_lazy"
-  - type: "template_rename"
-    old: "appointment.AppointmentBookingGanttPopover"
-    new: "appointment.GanttPopover"
-
-field_attribute_changes: []
-selection_changes: []
-method_signature_changes: []
-controller_changes: []
-view_arch_changes: []
-
-gotchas:
-  - severity: critical
-    area: product
-    description: "product.template/product.product detailed_type was merged into type in 18.0 and type='product' became type='consu' with is_storable=True."
-    migration: "Replace detailed_type with type. Update checks for type == 'product' to type == 'consu' and is_storable == True."
-    code: ["detailed_type"]
-    models: ["product.template", "product.product"]
-    since: "18.0"
-  - severity: warning
-    area: views
-    description: "All <tree> view tags were renamed to <list> in Odoo 18.0 and view_mode 'tree' became 'list'. Studio views and xpaths targeting //tree can break."
-    migration: "Replace <tree> with <list> in XML views, update xpaths from //tree to //list, and change view_mode from tree to list in ir.actions.act_window."
-    code: ["<tree", "//tree", "tree,form", "tree,kanban"]
-    since: "18.0"
-  - severity: warning
-    area: views
-    description: "search group 'expand' attribute removed in 18.0. Views with expand='1' on search groups will show warnings."
-    migration: "Remove expand attribute from search group elements in custom views."
-    code: ["expand="]
-    since: "18.0"
-  - severity: warning
-    area: reports
-    description: "Tax totals display system overhauled in 18.0. Report templates using legacy tax_totals keys must migrate to the new tax_totals structure."
-    migration: "Check custom QWeb invoice/order reports against standard account/sale report templates in 18.0."
-    code: ["tax_totals"]
-    models: ["account.move", "sale.order"]
-    since: "18.0"
-  - severity: info
-    area: studio
-    description: "Studio view customization points shifted in 18.0. Many xpaths targeting standard fields may break if the field moved or was restructured."
-    migration: "After the upgrade, open the Studio screens on a test copy and fix broken xpaths before promoting to production."
-    since: "18.0"
+module_removals:
+  - module: [payment_alipay, payment_payulatam, payment_payumoney, pos_mercury, website_twitter]
+  - {module: account_lock, note: "The company has `hard_lock_date` in the module `account` for a lock that cannot be undone"}
+  - {module: l10n_dk_bookkeeping, note: "Every invoice keeps its rate in `invoice_currency_rate`, in the module `account`"}
+  - {module: l10n_fr_pdp_penalty_rate, note: "`l10n_fr_pdp` writes the penalty for late payment on the invoice"}
+  - {module: payment_sips, note: "Use `payment_worldline`"}
+  - {module: spreadsheet_dashboard_purchase, note: "Part of `spreadsheet_dashboard_purchase_stock` in Odoo Enterprise now"}
+  - {module: spreadsheet_dashboard_purchase_stock, note: "Part of Odoo Enterprise now"}

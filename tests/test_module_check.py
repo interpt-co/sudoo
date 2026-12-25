@@ -8,6 +8,7 @@ import pytest
 
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.intelligence.v4_validator import check_custom_module
+from sudoo.knowledge.playbooks import GOTCHA_RULES, changed_by
 from tests.odoo_tree import make_revision_1, make_snapshot, odoo_file, page, view, write_module
 
 HEADER = "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n"
@@ -56,7 +57,7 @@ def test_search_view_is_checked_with_the_official_format(odoo19, tmp_path):
     bad = view("search", '<search><field name="name"/><group string="Group By"><filter name="a"/></group></search>')
     [message] = found(check(odoo19, tmp_path / "bad", {"views/v.xml": odoo_file(bad)}))
     assert "official format" in message
-    assert "use a bare `<group>`" in message
+    assert "in a bare `<group>`" in message
 
 
 def test_change_that_breaks_the_official_format_of_a_standard_view(odoo19, tmp_path):
@@ -74,7 +75,7 @@ def test_list_view_of_17_uses_the_schema_with_the_old_name(tmp_path):
     bad = view("l", '<tree wrong="1"><field name="name"/></tree>')
     assert "official format" in found(check(db, tmp_path / "bad", {"views/v.xml": odoo_file(bad)}))[0]
     new_tag = check(db, tmp_path / "new", {"views/v.xml": odoo_file(view("l", '<list><field name="name"/></list>'))})
-    assert "only from Odoo 18.0" in found(new_tag)[0]
+    assert "which Odoo 17.0 does not know" in found(new_tag)[0] and "Write `<tree>`" in found(new_tag)[0]
 
 
 def test_format_that_could_not_be_loaded_is_not_counted_as_checked(tmp_path):
@@ -413,17 +414,25 @@ def test_class_that_does_not_say_which_model_it_changes(odoo19, tmp_path):
 
 
 def test_renamed_field_gets_the_new_name(odoo19, tmp_path):
-    files = {
-        "models/sale.py": computed('"order_line.tax_id"'),
-        "views/v.xml": odoo_file(
-            order_form(
-                "<xpath expr=\"//field[@name='order_line']//field[@name='tax_id']\"/>",
-                '<field name="tax_id" position="after"/>',
-            )
-        ),
-    }
-    messages = found(check(odoo19, tmp_path, files))
-    assert ["tax_ids" in m for m in messages] == [True, True, True]
+    def files(name: str) -> dict[str, str]:
+        related = f'taxes = fields.Many2many(related="order_line.{name}")'
+        changes = order_form(
+            f"<xpath expr=\"//field[@name='order_line']//field[@name='{name}']\"/>",
+            f'<field name="{name}" position="after"/>',
+            f"""<xpath expr="//field[@name='order_line']/*/field" position="attributes">
+            <attribute name="invisible">not {name} and parent.name</attribute></xpath>""",
+        )
+        action = f"""<record id="lines" model="ir.actions.act_window"><field name="res_model">sale.order.line</field>
+        <field name="domain">[('{name}', '=', False), ('order_id.create_uid', '=', uid)]</field></record>"""
+        return {
+            "models/sale.py": computed(f'"order_line.{name}"', f'_inherit = "sale.order"\n{related}'),
+            "models/line.py": model(f'_inherit = "sale.order.line"\n_order = "{name}, id desc"'),
+            "views/v.xml": odoo_file(changes, action),
+        }
+
+    messages = found(check(odoo19, tmp_path / "old", files("tax_id")))
+    assert ["tax_ids" in m for m in messages] == [True] * 7
+    assert found(check(odoo19, tmp_path / "new", files("tax_ids"))) == []
 
 
 def test_fields_from_another_file_a_mixin_and_a_delegated_model_are_known(odoo19, tmp_path):
@@ -519,6 +528,18 @@ def test_enterprise_dependency_makes_missing_things_a_warning(tmp_path):
     assert "not part of Odoo 19.0 Community" in messages[0]
     assert all("cannot see `helpdesk`" in m for m in messages[1:]), messages
     assert len(messages) == 7
+
+
+def test_a_removed_field_that_enterprise_still_has(tmp_path):
+    """The bar code module of Odoo Enterprise has `qty_done` on stock.move.line again, and nothing has `numbercall`."""
+    db = make_snapshot(tmp_path, community_only=True)
+    code = 'def a(self):\n    self.env["stock.move.line"].create({"qty_done": 1})'
+    cron = '<record id="c" model="ir.cron"><field name="numbercall">-1</field></record>'
+    files = {"models/a.py": model(f'_inherit = "sale.order"\n{code}'), "data/c.xml": odoo_file(cron)}
+    for depends, severity in {("sale",): "critical", ("sale", "stock_barcode"): "warning"}.items():
+        report = check(db, tmp_path / severity, files, depends=list(depends))
+        assert {f.severity for f in report.findings if "qty_done" in f.message} == {severity}
+        assert {f.severity for f in report.findings if "numbercall" in f.message} == {"critical"}
 
 
 def test_community_snapshot_names_enterprise_when_no_dependency_explains_it(tmp_path):
@@ -682,6 +703,55 @@ def test_osv_and_sql_constraints_follow_the_version(tmp_path, version, critical,
         assert "the constraint is not created" in found(report)[0]
 
 
+# Code that one version still takes and a later one does not, by the fact in the change lists it belongs to.
+OLD_FORMS = {
+    "orm_osv_removed_20": {"models/a.py": "from odoo.osv import expression\n"},
+    "orm_read_group_20": {"models/a.py": model("def go(self): return self.read_group([], [], ['name'])")},
+    "orm_models_constraint_19": {"models/a.py": OLD_CODE},
+    "ctrl_jsonrpc_19": {
+        "controllers/a.py": "from odoo import http\nclass A(http.Controller):\n    @http.route('/a', type='json')\n    def a(self): pass\n"
+    },
+    "views_list_not_tree_18": {"views/v.xml": odoo_file(view("v", '<tree><field name="name"/></tree>'))},
+    "views_inline_modifiers_17": {
+        "views/v.xml": odoo_file(
+            order_form('<sheet position="attributes"><attribute name="attrs">{}</attribute></sheet>')
+        )
+    },
+    "views_kanban_card_19": {"views/v.xml": odoo_file(view("v", '<kanban><t t-name="kanban-box"/></kanban>'))},
+    "sec_ir_access_20": {"security/ir.model.access.csv": "id,name,model_id/id,group_id/id\n"},
+    "owl_patch_two_args": {"static/src/a.js": 'patch(Form.prototype, "my_module.form", {});'},
+    "owl_field_registry_descriptor": {"static/src/a.js": 'registry.category("fields").add("x", MyField);'},
+    "owl_version_3_20": {"static/src/a.js": 'import { useState } from "@odoo/owl";'},
+    "owl_rpc_user_18": {"static/src/a.js": 'this.rpc = useService("rpc");'},
+    "orm_api_returns_19": {"models/a.py": model('_inherit = "sale.order"\n@api.returns("self")\ndef a(self): pass')},
+    "orm_removed_methods_20": {"models/a.py": model('_inherit = "sale.order"\ndef a(self): self.toggle_active()')},
+}
+
+
+@pytest.mark.parametrize("version", ["16.0", "17.0", "18.0", "19.0", "20.0"])
+def test_old_forms_are_reported_from_the_version_and_with_the_words_of_the_guide(tmp_path, version):
+    db = make_snapshot(tmp_path, version)
+    for fact, files in OLD_FORMS.items():
+        [advice] = [rule.do for rule in GOTCHA_RULES if rule.id == fact]
+        told = [f for f in check(db, tmp_path / fact, files).findings if advice in f.fix]
+        assert len(told) == (changed_by(fact, float(version)) is not None), fact
+
+
+def test_a_renamed_module_in_depends(odoo19, tmp_path):
+    report = check(odoo19, tmp_path, {}, depends=["membership", "website_jitsi"])
+    assert "membership' in 'depends' is part of partnership since 19.0" in "".join(found(report))
+    assert "website_jitsi' in 'depends' is gone since 19.0" in "".join(found(report, "warning"))
+
+
+def test_a_method_of_the_module_and_a_comment_are_no_old_form(tmp_path):
+    code = """_inherit = "sale.order"
+def toggle_active(self):
+    \"\"\"Instead of the check_access_rights() that Odoo had.\"\"\"
+    self.message = "check_access_rights is gone"  # and so is self.name_get()
+def a(self): self.toggle_active()"""
+    assert found(check(make_snapshot(tmp_path, "20.0"), tmp_path, {"models/a.py": model(code)})) == []
+
+
 ONE_RECORD = "def create(self, vals): return super().create({**vals, 'name': vals['name'].strip()})"
 ANY_NUMBER = "def create(self, vals): return super().create(vals)"
 
@@ -763,7 +833,7 @@ def test_old_name_of_the_groups_of_a_user_in_code(odoo19, tmp_path):
     report = check(odoo19, tmp_path / "used", {"models/a.py": USERS})
     messages = found(report)
     assert [message.split(":")[1] for message in messages] == ["5", "8", "9", "10", "12", "13"]
-    assert all("`groups_id` of `res.users`" in m and "Renamed to `group_ids`" in m for m in messages)
+    assert all("`groups_id` of `res.users`" in m and "Use `group_ids`" in m for m in messages)
     assert [message.split(":")[1] for message in found(report, "warning")] == ["15", "16"]
 
     # A model can have a field of that name itself.

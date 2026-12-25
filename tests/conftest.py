@@ -2,7 +2,6 @@
 
 import tempfile
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -48,27 +47,3 @@ def mock_config(temp_dir):
 
     # Reset after test
     sudoo.config._config = None
-
-
-@pytest.fixture
-def mock_db_connection():
-    """Mock PostgreSQL connection."""
-    mock_conn = MagicMock()
-    mock_cursor = MagicMock()
-    mock_conn.__enter__ = MagicMock(return_value=mock_conn)
-    mock_conn.__exit__ = MagicMock(return_value=None)
-    mock_conn.cursor.return_value.__enter__ = MagicMock(return_value=mock_cursor)
-    mock_conn.cursor.return_value.__exit__ = MagicMock(return_value=None)
-
-    with patch("sudoo.services.database.get_connection") as mock_get_conn:
-        mock_get_conn.return_value.__enter__ = MagicMock(return_value=mock_conn)
-        mock_get_conn.return_value.__exit__ = MagicMock(return_value=None)
-        yield mock_cursor
-
-
-@pytest.fixture
-def mock_subprocess():
-    """Mock subprocess.run."""
-    with patch("subprocess.run") as mock_run:
-        mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
-        yield mock_run

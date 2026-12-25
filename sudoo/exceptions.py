@@ -15,11 +15,7 @@ class ExitCode(IntEnum):
     VERSION_ERROR = 6
     GIT_ERROR = 7
     VENV_ERROR = 8
-    LLM_ERROR = 9
-    MIGRATION_ERROR = 10
-    SCAFFOLD_ERROR = 11
     KNOWLEDGE_ERROR = 12
-    WORKSPACE_ERROR = 13
 
 
 class SudooError(Exception):
@@ -107,24 +103,6 @@ class PyenvNotFound(VenvError):
     """Pyenv is not installed or not in PATH."""
 
 
-class LLMError(SudooError):
-    """LLM/Claude API errors."""
-
-    exit_code = ExitCode.LLM_ERROR
-
-
-class MigrationError(SudooError):
-    """Migration generation errors."""
-
-    exit_code = ExitCode.MIGRATION_ERROR
-
-
-class ScaffoldError(SudooError):
-    """Module scaffolding errors."""
-
-    exit_code = ExitCode.SCAFFOLD_ERROR
-
-
 class SnapshotError(SudooError):
     """The data of an Odoo version cannot be downloaded or built."""
 
@@ -133,13 +111,3 @@ class KnowledgeError(SudooError):
     """Knowledge base errors."""
 
     exit_code = ExitCode.KNOWLEDGE_ERROR
-
-
-class WorkspaceError(SudooError):
-    """Workspace/Docker errors."""
-
-    exit_code = ExitCode.WORKSPACE_ERROR
-
-
-class DockerNotFound(WorkspaceError):
-    """Docker or docker compose not found."""

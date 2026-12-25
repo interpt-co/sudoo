@@ -11,7 +11,7 @@
 `sudoo` gives Claude Code, Cursor, Windsurf, Gemini CLI, and other MCP clients instant, verified knowledge of **Odoo 16.0, 17.0, 18.0, 19.0, and 20.0** without grepping gigabytes of Odoo source files:
 
 - **12 focused MCP tools** backed by direct-query **SQLite v4 + FTS5** snapshots (<25 MB RAM, most answers take a few milliseconds)
-- **Full-stack coverage**: Python models/fields/methods/constraints, XML view inheritance resolution, live **XPath testing**, official Odoo **RelaxNG (`*.rng`) validation**, **OWL 2 / JS** components/registries/services/patches/assets, security (**`ir.model.access`/`ir.rule`** in 16-19 and unified **`ir.access.csv`** in 20.0), HTTP/JSON-RPC routes, crons, mail templates, and version-to-version diffs
+- **Full-stack coverage**: Python models/fields/methods/constraints, XML view inheritance resolution, live **XPath testing**, official Odoo **RelaxNG (`*.rng`) validation**, **OWL / JS** (OWL 2 in 16-19, OWL 3 in 20.0) components/registries/services/patches/assets, security (**`ir.model.access`/`ir.rule`** in 16-19 and unified **`ir.access.csv`** in 20.0), HTTP/JSON-RPC routes, crons, mail templates, and version-to-version diffs
 - **Zero-config Community snapshots**: pre-built LGPL-3 Odoo Community snapshots (`16.0`-`20.0`) download automatically on first use from GitHub Releases (or before that with `sudoo snapshot pull`)
 - **BYO Enterprise support**: build local Enterprise-aware snapshots directly from your own licensed Odoo checkout with `sudoo snapshot build-v4`
 - **Built-in static + snapshot validator (`odoo_check_module`)**: catches missing `__init__.py` imports, broken XPaths, RelaxNG schema violations, fields that do not exist, removed APIs (`<tree>`, `attrs=`, `_sql_constraints`, `numbercall`, `category_id`, `tax_id`), files missing from the manifest, security ordering bugs, and N+1 ORM loops before you ever touch `odoo-bin`. Only the modules your manifest depends on count as installed, and what the snapshot cannot see (Enterprise, other custom modules) is reported as a warning that says so
@@ -21,20 +21,28 @@
 
 ## Real-Odoo Benchmark Results
 
-Evaluated across **178 real-Odoo runs** (12 Community + 6 Enterprise tasks across Odoo `18.0`, `19.0`, and `20.0`, graded via live `odoo-bin -i <module> --test-tags` inside fresh PostgreSQL databases):
+The agent writes a module, and a real Odoo installs it in an empty database and runs hidden tests on it (`odoo-bin -i <module> --test-tags`). The table has ten hard tasks for Odoo `18.0`, `19.0` and `20.0`, with the first run of each task:
 
-| Model | Arm | Pass@1 (12 Hard Tasks) | Avg Score | Avg Time | Avg Cost | Tokens |
+| Model | Arm | Passed | Avg Score | Avg Time | Avg Cost | Tokens |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| `Claude Haiku` | `no_tools` | 67% | 73.4 | 60.0s | $0.210 | 176k |
-| `Claude Haiku` | `raw_source` (grep Odoo) | 100% | 97.8 | 105.1s | $0.279 | 876k |
-| **`Claude Haiku`** | **`sudoo` (v2 MCP)** | **100%** | **98.1** | **61.1s** | **$0.158** | **464k** |
-| `Claude Sonnet` | `raw_source` (grep Odoo) | 100% | 97.8 | 107.4s | $0.637 | 642k |
-| `Gemini 3.5 Flash-Lite` | `no_tools` | 50% | 59.9 | 32.8s | $0.032 | 240k |
-| **`Gemini 3.5 Flash-Lite`** | **`sudoo` (v2 MCP)** | **83%** | **90.2** | **51.8s** | **$0.055** | **730k** |
-| `Gemini 3.1 Pro Preview` | `no_tools` | 50% | 60.1 | 68.4s | $0.178 | 110k |
-| **`Gemini 3.1 Pro Preview`** | **`sudoo` (v2 MCP)** | **83%** *(100% Ent)* | **87.3** | **100.8s** | **$0.288** | **454k** |
+| `Claude Haiku` | `no_tools` | 7 of 10 | 76.1 | 62s | $0.216 | 181k |
+| `Claude Haiku` | `raw_source` (grep Odoo) | 10 of 10 | 98.2 | 91s | $0.227 | 743k |
+| `Claude Haiku` | `sudoo` | 10 of 10 | 98.2 | 60s | $0.144 | 468k |
+| `Claude Sonnet` | `raw_source` (grep Odoo) | 10 of 10 | 98.2 | 100s | $0.576 | 542k |
+| `Claude Sonnet` | `sudoo` | 9 of 10 | 97.6 | 95s | $0.588 | 624k |
+| `Gemini 3.1 Pro Preview` | `no_tools` | 5 of 10 | 60.4 | 73s | $0.143 | 121k |
+| `Gemini 3.1 Pro Preview` | `sudoo` | 9 of 10 | 89.8 | 92s | $0.179 | 416k |
+| `Gemini 3 Flash Preview` | `no_tools` | 2 of 10 | 50.7 | 36s | $0.027 | 96k |
+| `Gemini 3 Flash Preview` | `sudoo` | 5 of 10 | 68.1 | 53s | $0.045 | 411k |
+| `Gemini 3.5 Flash-Lite` | `no_tools` | 5 of 9 | 64.1 | 33s | $0.011 | 229k |
+| `Gemini 3.5 Flash-Lite` | `sudoo` | 5 of 9 | 75.0 | 52s | $0.019 | 690k |
 
-`Claude Haiku + sudoo` achieves **100% Pass@1** (18/18 overall) while running **1.76x faster** and **4x cheaper** than `Claude Sonnet` reading raw Odoo source.
+What to know before you compare:
+
+- These runs are from December 2026 with sudoo 1.0. The `sudoo` arm had more than a new installation has: snapshots that included Odoo Enterprise, and the full Odoo source behind `odoo_read_source` and `odoo_search_source`. Agents used those two tools in 29 of its 49 runs.
+- Six of the ten tasks need Odoo Enterprise. They are private, so nobody else can repeat that part. The other four are `t02`, `t03`, `t06` and `t10` in [`evals/tasks`](evals/tasks).
+- `Gemini 3.5 Flash-Lite` was run on nine of the ten tasks.
+- `t04` and `t08` are not counted. At the time, one named a file that Odoo 20.0 no longer has, and the other accepted a screen that did not open in 20.0. Both are corrected, and `python -m evals run` now gives the `sudoo` arm only what a new installation has. The new form has not been run with agents yet.
 
 ---
 
@@ -164,7 +172,7 @@ claude mcp add sudoo --scope user -- uvx --from https://github.com/interpt-co/su
 | `odoo_method` | One method's signature, `super()` override chain across modules, mixins and Odoo's own base code, complete source code and source location |
 | `odoo_model` | Full model schema with per-module provenance, own and inherited fields (types, relations, compute, values), method override stack (`super()`), constraints, and inline gotchas |
 | `odoo_view` | Resolve full inherited XML view architecture (`inherit_id` chain) and live-test XPath expressions + RelaxNG validity |
-| `odoo_frontend` | Inspect OWL 2 components, `registry.category(...)` entries, JS services, `patch()` targets, static QWeb templates, and manifest `assets` bundles |
+| `odoo_frontend` | Inspect OWL components (OWL 2 in 16.0-19.0, OWL 3 in 20.0), `registry.category(...)` entries, JS services, `patch()` targets, static QWeb templates, and manifest `assets` bundles |
 | `odoo_security` | Inspect `ir.model.access`, `ir.rule`, `res.groups`, `res.groups.privilege` (19.0+), and unified `ir.access.csv` (20.0+) |
 | `odoo_artifacts` | Search HTTP routes (with the handler that a route changes), `ir.actions.*`, `ir.ui.menu`, `ir.cron`, `mail.template`, `ir.sequence`, and XMLIDs |
 | `odoo_diff` | Compare a model or a view between any two Odoo versions (e.g. `18.0 -> 19.0`, `19.0 -> 20.0`): what was removed or is new, what changed about each field, method signatures, and curated breaking changes |
@@ -269,7 +277,7 @@ Then optionally pass `ODOO_SOURCE_PATH=~/work/src/odoo` in your MCP env if you a
 | `SUDOO_AUTO_DOWNLOAD` | `1` | Set to `0` to disable automatic snapshot downloads from GitHub Releases |
 | `SUDOO_SNAPSHOT_BASE_URL` | `https://github.com/interpt-co/sudoo/releases/download/snapshots-v4-r2` | Custom mirror URL for `<version>.sqlite.gz` + `SHA256SUMS.txt` |
 | `ODOO_SOURCE_PATH` | *(unset)* | Optional local Odoo source root for `odoo_read_source`, `odoo_search_source`, and `build-v4` |
-| `SUDOO_MCP_PROFILE` | `v2` | Which tools the assistant sees: `v2` (default, 12 intelligence tools plus the 8 cloud tools), `cloud` (only those 8), `v2_dev` (also tools that install and test modules in a local Odoo), `workspace` (only the tools for a local Odoo) or `all` |
+| `SUDOO_MCP_PROFILE` | `v2` | Which tools the assistant sees: `v2` (default, 12 intelligence tools plus the 8 cloud tools), `cloud` (only those 8) or `all` (`v2` and, when `sudoo[rag]` is installed, the search by meaning) |
 | `SUDOO_MCP_TRANSPORT` | `stdio` | Transport: `stdio`, `streamable-http`, `sse`, or `http-bridge` |
 | `SUDOO_MCP_PASSWORD` | *(unset)* | Password for `streamable-http` and `sse`, which do not start without one. When it is set, `http-bridge` asks for it too |
 | `SUDOO_MCP_HOST` | `127.0.0.1` | Address to listen on. `127.0.0.1` is this computer only, `0.0.0.0` is every network it is in (the Docker image sets that, inside its container) |
@@ -316,7 +324,6 @@ The REST bridge serves:
 | :--- | :--- |
 | `GET /healthz`, `GET /health` | Liveness and snapshot availability |
 | `GET /v1/profiles` | Tool profile definitions |
-| `POST /v1/analyze` | Upgrade and development analysis used by Sudoo Cloud. With `files` (path to text) an upgrade plan names what it found in them, by file and line. Without them it lists the known changes and says that no code was read |
 | `POST /v1/check` | Run the module check on the files in the request: `{"version": "19.0", "files": {"my_module/__manifest__.py": "..."}}`. Send whole modules. `modules` limits the answer to some of them. With `from_version` it says what the step from that version breaks. A check ends after about half a minute: `not_checked` names the modules that there was no time for. In each module `not_read` names the files that could not be read (encrypted, broken or not there), and `not_here` the modules it builds on that the check cannot see |
 | `GET /v1/tools` | Names, descriptions and JSON input schemas of the read-only `odoo_*` tools |
 | `POST /v1/tool/{tool_name}` | Run one of those tools; the body is the arguments object (or `{"arguments": {...}}`). Returns `{"ok": true, "result": "..."}` |

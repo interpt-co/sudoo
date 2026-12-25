@@ -475,6 +475,11 @@ class V4SnapshotDB:
         )
         return [(r["name"], json.loads(r["installs_with_json"]), json.loads(r["countries_json"])) for r in rows]
 
+    def model_with_underscores(self, name: str) -> str:
+        """The model `sale.order` for `sale_order`, as an external id writes it, or ""."""
+        row = self._conn.execute("SELECT name FROM models WHERE replace(name, '.', '_') = ?", (name,)).fetchone()
+        return row["name"] if row else ""
+
     def model_modules(self, model_name: str) -> list[str]:
         """The Odoo modules that define or extend a model, the one that defines it first."""
         row = self._conn.execute("SELECT source_modules_json FROM models WHERE name = ?", (model_name,)).fetchone()

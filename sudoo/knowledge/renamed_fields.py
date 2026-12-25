@@ -1,47 +1,48 @@
-"""Fields that Odoo renamed or removed, with what to use instead.
+"""What to use instead of a field or a module that Odoo renamed or removed.
 
-A plain comparison with the snapshot says that a field is gone. This table says what to do about it,
-and it holds for every Odoo of that version, also when the snapshot does not know the model.
+A plain comparison with the snapshot says that something is gone. The change lists say what to do about it, also when
+the snapshot does not know the model.
 """
 
 from __future__ import annotations
 
-_GROUPS_ID_MODELS = (
-    "ir.ui.menu",
-    "ir.ui.view",
-    "ir.actions.act_window",
-    "ir.actions.server",
-    "ir.actions.report",
-    "ir.cron",
-    "res.users",
-    "website.page",
+from functools import lru_cache
+
+from sudoo.knowledge.loader import KnowledgeLoader, ModuleChange, VersionChanges, bundled_steps, changed_modules
+
+_FIRST_LIST = 16
+
+
+@lru_cache(maxsize=8)
+def _changes(major: int) -> VersionChanges:
+    """Everything that changed up to a version, since the oldest one with a list."""
+    if major <= _FIRST_LIST:
+        return VersionChanges()
+    return KnowledgeLoader().load(f"{_FIRST_LIST}.0", f"{major}.0")
+
+
+@lru_cache(maxsize=8)
+def _hints(major: int) -> dict[tuple[str, str], tuple[str, str]]:
+    changes = _changes(major)
+    hints = {(r.model, r.field): (f"{r.note}.", r.enterprise) for r in changes.field_removals if r.note}
+    for r in changes.field_renames:
+        hints[r.model, r.old] = f"Use `{r.new}`.{f' {r.note}.' if r.note else ''}", r.enterprise
+    return hints
+
+
+# Every name of a field that Odoo renamed or removed in some version.
+RENAMED_NAMES = frozenset(
+    name
+    for step in bundled_steps()
+    for name in (*(r.old for r in step.field_renames), *(r.field for r in step.field_removals))
 )
 
-# (model, field): (first version without it, what to do)
-_RENAMED: dict[tuple[str, str], tuple[float, str]] = {
-    ("sale.order.line", "tax_id"): (19.0, "Renamed to `tax_ids` in Odoo 19.0."),
-    ("sale.order.line", "product_uom"): (19.0, "Renamed to `product_uom_id` in Odoo 19.0."),
-    ("sale.order.line", "product_packaging_id"): (19.0, "Removed in Odoo 19.0 (unified into UoM)."),
-    ("stock.picking", "move_ids_without_package"): (19.0, "Removed in Odoo 19.0; use `move_ids`."),
-    ("res.groups", "category_id"): (
-        19.0,
-        "Removed in Odoo 19.0. Define a `res.groups.privilege` record (with `category_id`) and point to it with "
-        '`<field name="privilege_id" ref="..."/>` on `res.groups`.',
-    ),
-    ("res.groups", "users"): (19.0, "Renamed to `user_ids` in Odoo 19.0."),
-    ("ir.cron", "numbercall"): (18.0, "Removed in Odoo 18.0. Delete this line, a scheduled action now always repeats."),
-    ("ir.cron", "doall"): (18.0, "Removed in Odoo 18.0. Delete this line."),
-    ("product.template", "detailed_type"): (
-        18.0,
-        "Merged into `type` ('consu', 'service', 'combo') + `is_storable` in Odoo 18.0.",
-    ),
-    **{(model, "groups_id"): (19.0, "Renamed to `group_ids` in Odoo 19.0.") for model in _GROUPS_ID_MODELS},
-}
 
-RENAMED_NAMES = frozenset(field for _, field in _RENAMED)
+def renamed_field_hint(model: str, field: str, vnum: float) -> tuple[str, str] | None:
+    """What to use instead of a field that Odoo no longer has, and the Enterprise module that still has it, if any."""
+    return _hints(int(vnum)).get((model, field))
 
 
-def renamed_field_hint(model: str, field: str, vnum: float) -> str:
-    """What to use instead of a field that this Odoo version no longer has, or ""."""
-    since, hint = _RENAMED.get((model, field), (float("inf"), ""))
-    return hint if vnum >= since else ""
+def gone_module(name: str, vnum: float) -> ModuleChange | None:
+    """What happened to a module that Odoo no longer has under this name, and what to do. None for any other name."""
+    return next((change for change in changed_modules(_changes(int(vnum))) if change.name == name), None)

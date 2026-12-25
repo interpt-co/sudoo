@@ -15,38 +15,6 @@ from sudoo.mcp import check_process, http_bridge
 from sudoo.mcp.http_bridge import create_http_bridge_app
 from tests.test_v4_mcp import _make_mini_odoo_tree
 
-PURCHASE = {
-    "__manifest__.py": '{"name": "Purchase", "depends": ["base"], "data": ["views/purchase_views.xml"]}',
-    "models/purchase_order.py": """from odoo import fields, models
-
-class PurchaseOrder(models.Model):
-    _name = "purchase.order"
-    _description = "Purchase Order"
-
-    partner_id = fields.Many2one("res.partner")
-    date_order = fields.Datetime()
-    amount_total = fields.Monetary()
-    origin = fields.Char()
-""",
-    "views/purchase_views.xml": """<odoo>
-  <record id="purchase_order_form" model="ir.ui.view">
-    <field name="name">purchase.order.form</field>
-    <field name="model">purchase.order</field>
-    <field name="arch" type="xml">
-      <form><sheet><group><field name="partner_id"/><field name="date_order"/></group></sheet></form>
-    </field>
-  </record>
-</odoo>""",
-}
-
-# Odoo prefers the form of this module, where it is installed.
-TRADE = {
-    "__manifest__.py": '{"name": "Trade", "depends": ["purchase"], "data": ["views/trade_views.xml"]}',
-    "views/trade_views.xml": PURCHASE["views/purchase_views.xml"]
-    .replace('id="purchase_order_form"', 'id="trade_form"')
-    .replace('<field name="arch"', '<field name="priority">1</field>\n    <field name="arch"'),
-}
-
 # A module that only adds a report, and nothing of it changed in 19.0.
 REPORT = {
     "my_report/__manifest__.py": '{"name": "My report", "version": "18.0.1.0.0", "depends": ["sale"], '
@@ -93,24 +61,12 @@ def bridge(tmp_path_factory: pytest.TempPathFactory) -> TestClient:
     cache.mkdir()
     for version in ("18.0", "19.0"):
         source = _make_mini_odoo_tree(root, version)
-        for module, files in (("purchase", PURCHASE), ("trade", TRADE)):
-            for path, text in files.items():
-                target = source / "odoo" / "addons" / module / path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(text, encoding="utf-8")
         if version == "18.0":
             for path in (source / "odoo" / "addons" / "sale").rglob("*.*"):
                 if path.suffix in (".py", ".xml"):
                     path.write_text(path.read_text().replace("tax_ids", "tax_id"), encoding="utf-8")
         build_v4_snapshot(source, version, cache / f"{version}.sqlite", community_only=True)
     return TestClient(create_http_bridge_app(cache_dir=cache))
-
-
-def upgrade(bridge: TestClient, files: dict[str, str] | None = None, lang: str = "en") -> dict:
-    body = {"task_kind": "upgrade", "from_version": "18.0", "to_version": "19.0", "module": "my_report", "lang": lang}
-    answer = bridge.post("/v1/analyze", json=body if files is None else {**body, "files": files})
-    assert answer.status_code == 200, answer.text
-    return answer.json()
 
 
 def check(bridge: TestClient, files: dict[str, str], version: str = "19.0", **more) -> dict:
@@ -124,17 +80,6 @@ def workplace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The folder in which the modules of a request are written down."""
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     return tmp_path
-
-
-def develop(bridge: TestClient, prompt: str) -> dict:
-    body = {"task_kind": "feature", "from_version": "19.0", "to_version": "19.0", "prompt": prompt}
-    return bridge.post("/v1/analyze", json=body).json()
-
-
-# the lookups
-
-
-# the module check
 
 
 def test_the_check_reads_the_files_it_is_sent(bridge: TestClient, workplace: Path):
@@ -153,13 +98,30 @@ def test_the_check_for_a_newer_version_says_what_the_step_breaks(bridge: TestCli
     # `tax_id` in a method is something that no comparison of screens and fields sees.
     body = {"version": "19.0", "from_version": "18.0", "files": {**SHOP, **REPORT}}
     report, shop = bridge.post("/v1/check", json=body).json()["modules"]
-    assert (report["name"], report["findings"]) == ("my_report", [])
+    # Only its version has to change, or 19.0 does not install it.
+    assert [f["where"] for f in report["findings"]] == ["my_report/__manifest__.py:1"]
     assert shop["critical"] >= 2
     where = {f["where"] for f in shop["findings"]}
     assert {"addons/shop/models/line.py:8", "addons/shop/models/line.py:11"} <= where
     assert any(place.startswith("addons/shop/views/order.xml:") for place in where)
+    # A comment may name what is gone.
+    assert "addons/shop/models/line.py:6" not in where
     alone = bridge.post("/v1/check", json={**body, "modules": ["my_report"]}).json()["modules"]
     assert [m["name"] for m in alone] == ["my_report"]
+
+
+def test_the_step_to_a_newer_version_never_calls_code_fine_that_nobody_could_read(bridge: TestClient):
+    locked = {
+        "locked/__manifest__.py": '{"name": "Locked", "version": "18.0.1.0.0", "license": "LGPL-3", "depends": ["till"]}',
+        "locked/__init__.py": "from pyarmor_runtime import __pyarmor__\n__pyarmor__(__name__, __file__, b'x')\n",
+    }
+    broken = {"broken/__manifest__.py": "{'name': ", "broken/__init__.py": ""}
+    modules = check(bridge, {**REPORT, **locked, **broken}, from_version="18.0")["modules"]
+    assert {m["name"]: (m["not_read"], m["not_here"]) for m in modules} == {
+        "broken": (["broken/__manifest__.py"], []),
+        "locked": (["locked/__init__.py"], ["till"]),
+        "my_report": ([], []),
+    }
 
 
 def test_the_check_takes_no_folder_of_this_machine(bridge: TestClient, tmp_path: Path):
@@ -174,7 +136,7 @@ def test_the_check_takes_no_folder_of_this_machine(bridge: TestClient, tmp_path:
 def with_manifest(**manifest) -> dict[str, str]:
     """The report module with some other values in its manifest."""
     path = "my_report/__manifest__.py"
-    return {**REPORT, path: repr({**ast.literal_eval(REPORT[path]), **manifest})}
+    return {**REPORT, path: repr({**ast.literal_eval(REPORT[path]), "version": "19.0.1.0.0", **manifest})}
 
 
 def test_a_manifest_does_not_lead_the_check_out_of_the_module(bridge: TestClient, tmp_path: Path):
@@ -226,17 +188,14 @@ def test_a_check_that_takes_too_long_is_stopped_and_its_place_is_free(
     assert [m["name"] for m in both["modules"]] == ["my_report"] and both["not_checked"] == ["till"]
 
 
-def test_only_a_request_with_files_waits_for_its_turn(bridge: TestClient, monkeypatch: pytest.MonkeyPatch):
+def test_a_check_waits_for_its_turn_and_a_lookup_does_not(bridge: TestClient, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(http_bridge, "WAIT_FOR_A_TURN_S", 0.01)
-    body = {"task_kind": "upgrade", "from_version": "18.0", "to_version": "19.0", "version": "19.0"}
     turns = bridge.app.state.turns
     try:
-        for path, files in (("check", REPORT), ("analyze", REPORT), ("analyze", {"README.md": "x" * 200_000})):
-            bridge.app.state.turns = asyncio.Semaphore(0)  # somebody else has all of them
-            answer = bridge.post(f"/v1/{path}", json={**body, "files": files})
-            assert (answer.status_code, answer.json()["code"]) == (503, "busy")
-        assert develop(bridge, "Add a delivery deadline to purchase orders")["diffs"]
-        assert "No module code was read" in upgrade(bridge)["summary"]
+        bridge.app.state.turns = asyncio.Semaphore(0)  # somebody else has all of them
+        answer = bridge.post("/v1/check", json={"version": "19.0", "files": REPORT})
+        assert (answer.status_code, answer.json()["code"]) == (503, "busy")
+        assert bridge.post("/v1/tool/odoo_model", json={"model": "sale.order", "version": "19.0"}).json()["ok"]
     finally:
         bridge.app.state.turns = turns
 
@@ -267,63 +226,3 @@ def sale_module(name: str, depends: str, after: str, field: str, body: str) -> d
   <field name="arch" type="xml"><field name="{after}" position="after"><field name="{field}"/></field></field>
 </record></odoo>""",
     }
-
-
-# the upgrade plan
-
-
-def test_a_plan_gives_the_real_file_and_line_once(bridge: TestClient):
-    plan = upgrade(bridge, SHOP)["migration_plan"]
-    where = [place for item in plan["items"] for place in item["locations"]]
-    lines = {path: text.splitlines() for path, text in SHOP.items()}
-    assert sorted(where) == sorted(set(where)), "one line is told twice"
-    told = {}
-    for place in where:
-        path, _, number = place.rpartition(":")
-        told[place] = lines[path][int(number) - 1]
-    assert any("self.tax_id" in line for line in told.values())
-    assert any("_sql_constraints" in line for line in told.values())
-    assert any(place.startswith("addons/shop/views/order.xml:") for place in told)
-    assert not any("was the name before" in line for line in told.values())
-    # The code says of which model it uses the field, so there is no doubt about it.
-    tax = next(i for i in plan["items"] if "addons/shop/models/line.py:11" in i["locations"])
-    assert tax["severity"] == "critical"
-    assert plan["counts"]["critical"] == sum(1 for i in plan["items"] if i["severity"] == "critical")
-
-
-def test_a_plan_never_calls_a_module_fine_that_it_could_not_read(bridge: TestClient):
-    locked = {
-        "locked/__manifest__.py": REPORT["my_report/__manifest__.py"].replace('"report/label.xml"', ""),
-        "locked/__init__.py": "from pyarmor_runtime import __pyarmor__\n__pyarmor__(__name__, __file__, b'x')\n",
-    }
-    summary = upgrade(bridge, {**REPORT, **locked})["summary"]
-    assert "code of my_report (files: 3). Nothing in it is known to break" in summary
-    assert "Not everything could be read: locked (__init__.py)." in summary
-
-
-# the facts for a new feature
-
-
-def test_a_new_field_goes_on_the_screen_of_its_own_model(bridge: TestClient):
-    for prompt in (
-        "Add a delivery deadline to purchase orders",
-        "Novo campo nas ordens de compra",
-        "In purchase.order",
-    ):
-        facts = develop(bridge, prompt)["model_context"]
-        assert (facts["model"], facts["parent_view_ref"], facts["base_depends"]) == (
-            "purchase.order",
-            "purchase.purchase_order_form",
-            "purchase",
-        ), prompt
-        assert facts["fields"]["partner_id"] == "Many2one res.partner"
-        assert facts["fields"]["date_order"] == "Datetime"
-
-
-def test_a_request_without_a_model_gets_no_facts_about_another_one(bridge: TestClient):
-    answer = develop(bridge, "Make it nicer")
-    assert answer["diffs"] == [] and answer["model_context"]["model"] == ""
-    assert "It is not clear which part of Odoo" in answer["summary"]
-    unknown = develop(bridge, "Add a field to helpdesk.ticket")
-    assert unknown["model_context"]["model"] == "helpdesk.ticket"
-    assert unknown["model_context"]["parent_view_ref"] == "" and unknown["diffs"] == []

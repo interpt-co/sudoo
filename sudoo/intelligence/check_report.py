@@ -42,3 +42,35 @@ class ModuleCheckReport:
     @property
     def warning_count(self) -> int:
         return self.count("warning")
+
+    def text(self, compared_with: str) -> str:
+        """The answer to the person or the assistant that asked for the check."""
+        verdict = "PASS" if self.critical_count == 0 else "FAIL"
+        lines = [
+            f"# Module Check: `{self.module_name}` (Odoo {self.target_version}) -> "
+            f"**{verdict} ({self.critical_count} critical, {self.warning_count} warnings)**",
+            f"Compared with {compared_with}: {self.views_checked} view(s), {self.anchors_verified} change(s) to other "
+            f"views, {self.fields_verified} field name(s) in views, {self.rng_validated} view(s) against Odoo's official "
+            "format.",
+        ]
+        if self.unseen_modules:
+            names = ", ".join(f"`{name}`" for name in self.unseen_modules)
+            lines.append(f"Not checked: everything that comes from {names}, because this snapshot does not have it.")
+        for module, files in self.unreadable_files.items():
+            more = f" and {len(files) - 5} more" if len(files) > 5 else ""
+            lines.append(
+                f"Not checked: what `{module}` defines in {', '.join(f'`{file}`' for file in files[:5])}{more}. This check "
+                "cannot read that, because it is broken, encrypted, compiled or not there. Odoo cannot load a broken or "
+                "missing file either."
+            )
+        lines.append("")
+        if not self.findings:
+            lines.append("No problems found by these checks. An install on a test database is still the final proof.")
+            return "\n".join(lines)
+
+        order = {"critical": 0, "warning": 1, "info": 2}
+        for f in sorted(self.findings, key=lambda x: (order.get(x.severity, 9), x.file, x.line)):
+            lines.append(f"- **[{f.severity.upper()} / {f.category}]** `{f.file}:{f.line}`: {f.message}")
+            if f.fix:
+                lines.append(f"  - Fix: {f.fix}")
+        return "\n".join(lines)

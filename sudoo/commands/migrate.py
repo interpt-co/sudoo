@@ -1,189 +1,72 @@
-"""Migration generator commands."""
+"""Commands for moving a module to a newer Odoo version."""
 
 import ast
+import re
 from pathlib import Path
 from typing import Annotated
 
 import typer
-from rich.markup import escape
 
 from sudoo.commands.knowledge import complete_changes
-from sudoo.exceptions import MigrationError
-from sudoo.utils.terminal import console, error, info, success
+from sudoo.exceptions import KnowledgeError
+from sudoo.knowledge.old_forms import find_old_forms, line_list, read_module
+from sudoo.utils.terminal import console, error, info
 
 
-def _read_manifest(module_path: Path) -> dict | None:
-    """Read and parse a module's __manifest__.py."""
-    for name in ("__manifest__.py", "__openerp__.py"):
-        manifest_path = module_path / name
-        if manifest_path.is_file():
-            try:
-                return ast.literal_eval(manifest_path.read_text(encoding="utf-8"))
-            except (SyntaxError, ValueError) as e:
-                raise MigrationError(f"{manifest_path} is not a manifest that Python can read: {e}") from e
-    return None
-
-
-def _resolve_versions(module_path: Path, from_version: str, to_version: str) -> tuple[str, str]:
-    """Auto-detect migration versions from module manifest."""
-    if not from_version:
-        manifest = _read_manifest(module_path)
-        if manifest and manifest.get("version"):
-            parts = manifest["version"].split(".")
-            if len(parts) >= 2:
-                from_version = f"{parts[0]}.{parts[1]}"
-                info(f"Detected source version from manifest: {from_version}")
-
-    major = from_version.split(".")[0]
-    if not to_version and major.isdigit():
-        to_version = f"{int(major) + 1}.0"
-        info(f"Defaulting target version to: {to_version}")
-
-    if not from_version or not to_version:
-        error("Could not detect versions. Please specify --from and --to")
-        raise typer.Exit(1)
-
-    return from_version, to_version
+def _version_of(module_path: Path) -> str:
+    """The Odoo version that the manifest names, or "". A version such as 1.0 does not say it."""
+    try:
+        manifest = ast.literal_eval((module_path / "__manifest__.py").read_text(encoding="utf-8"))
+    except (OSError, ValueError, SyntaxError):
+        return ""
+    version = str(manifest.get("version", "")) if isinstance(manifest, dict) else ""
+    return version[:4] if re.match(r"\d\d\.0\.", version) else ""
 
 
 def analyze(
-    module_path: Annotated[str, typer.Argument(help="Path to the Odoo module to analyze")],
-    from_version: Annotated[str, typer.Option("--from", help="Source Odoo version")] = "",
-    to_version: Annotated[str, typer.Option("--to", help="Target Odoo version")] = "",
-) -> None:
-    """Analyze a module and show what needs to change for migration."""
-    from sudoo.migration.analyzer import MigrationAnalyzer
-
-    module = Path(module_path).resolve()
-    if not module.is_dir():
-        error(f"Module not found: {module}")
-        raise typer.Exit(1)
-
-    from_version, to_version = _resolve_versions(module, from_version, to_version)
-    info(f"Analyzing {module.name} for migration from {from_version} to {to_version}")
-
-    complete_changes(from_version, to_version)
-    report = MigrationAnalyzer().analyze(module, from_version, to_version)
-    report.print_report(console)
-
-
-def generate(
     module_path: Annotated[str, typer.Argument(help="Path to the Odoo module")],
-    from_version: Annotated[str, typer.Option("--from", help="Source Odoo version")] = "",
-    to_version: Annotated[str, typer.Option("--to", help="Target Odoo version")] = "",
-    dry_run: Annotated[bool, typer.Option("--dry-run", help="Show what would be generated without writing")] = False,
-    summon: Annotated[bool, typer.Option("--summon", help="Summon autonomous Docker workspace")] = False,
-    dump: Annotated[str | None, typer.Option("--dump", help="Path to DB dump to restore in workspace")] = None,
-    saas: Annotated[
-        bool, typer.Option("--saas", help="Target is Odoo SaaS/Online (XML-only modules, no Python)")
-    ] = False,
+    from_version: Annotated[str, typer.Option("--from", help="Odoo version it is written for (read from it)")] = "",
+    to_version: Annotated[str, typer.Option("--to", help="New Odoo version (the next one)")] = "",
 ) -> None:
-    """Generate migration automatically (creates migration scripts + updates code)."""
-    module = Path(module_path).resolve()
+    """Show what a newer Odoo version refuses in a module. Changes nothing."""
+    from sudoo.intelligence.v4_validator import check_custom_module
+    from sudoo.mcp.v2_tools import V4Registry
+
+    module = Path(module_path).expanduser().resolve()
     if not module.is_dir():
         error(f"Module not found: {module}")
         raise typer.Exit(1)
 
-    from_version, to_version = _resolve_versions(module, from_version, to_version)
+    from_version = from_version or _version_of(module)
+    major = from_version.partition(".")[0]
+    if not to_version and major.isdigit():
+        to_version = f"{int(major) + 1}.0"
+    if not to_version:
+        error("Which Odoo version this module is for cannot be read from its manifest. Name the new version with --to")
+        raise typer.Exit(1)
 
-    if summon:
-        from sudoo.workspace.context import WorkspaceContext
-        from sudoo.workspace.manager import WorkspaceManager
+    info(f"Checking {module.name} for Odoo {to_version}")
+    try:
+        db = V4Registry().get_db(to_version)
+    except Exception as exc:
+        error(str(exc))
+        raise typer.Exit(1) from exc
 
-        ctx = WorkspaceContext(
-            task_type="migrate",
-            task_description=f"Migrate module {module.name}",
-            odoo_version=to_version,
-            from_version=from_version,
-            to_version=to_version,
-            module_path=module,
-            dump_path=Path(dump) if dump else None,
-            saas=saas,
-            use_named_volumes=saas,
-        )
-
-        errors = ctx.validate()
-        if errors:
-            for e in errors:
-                error(e)
-            raise typer.Exit(1)
-
-        info("Starting autonomous workspace...")
-        manager = WorkspaceManager(ctx.workspace_dir)
-
-        urls = manager.summon(ctx)
-        success("Workspace ready")
-        console.print()
-        for label, url in urls.items():
-            console.print(f"  [bold]{label}:[/bold] {url}")
-        console.print()
+    console.print(check_custom_module(module, db).text(db.label), markup=False, highlight=False, soft_wrap=True)
+    info(
+        "The check cannot see everything, such as field names in printed documents or a method that works in another way."
+    )
+    if not major.isdigit() or int(major) >= int(db.version.partition(".")[0]):
         return
-
-    info(f"Generating migration for {module.name}: {from_version} -> {to_version}")
-
-    from sudoo.migration.analyzer import MigrationAnalyzer
-    from sudoo.migration.script_generator import ScriptGenerator
-
-    complete_changes(from_version, to_version)
-    report = MigrationAnalyzer().analyze(module, from_version, to_version)
-
-    generator = ScriptGenerator()
-    scripts = generator.generate(report, dry_run=dry_run)
-
-    if dry_run:
-        console.print("\n[bold]Dry run - files that would be generated:[/bold]")
-        for path, content in scripts.items():
-            console.print(f"\n[cyan]{escape(str(path))}[/cyan]")
-            console.print(content, markup=False)
-    else:
-        for path, content in scripts.items():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content)
-            info(f"Generated: {path}")
-
-        success(f"Migration scripts generated for {module.name}")
-
-
-def scripts(
-    module_path: Annotated[str, typer.Argument(help="Path to the Odoo module")],
-    from_version: Annotated[str, typer.Option("--from", help="Source Odoo version")] = "",
-    to_version: Annotated[str, typer.Option("--to", help="Target Odoo version")] = "",
-) -> None:
-    """Generate only migration scripts (pre/post/end) without modifying source."""
-    from sudoo.migration.analyzer import MigrationAnalyzer
-    from sudoo.migration.script_generator import ScriptGenerator
-
-    module = Path(module_path).resolve()
-    if not module.is_dir():
-        error(f"Module not found: {module}")
-        raise typer.Exit(1)
-
-    from_version, to_version = _resolve_versions(module, from_version, to_version)
-    info(f"Generating migration scripts for {module.name}: {from_version} -> {to_version}")
-
-    complete_changes(from_version, to_version)
-    report = MigrationAnalyzer().analyze(module, from_version, to_version)
-
-    generator = ScriptGenerator()
-    script_files = generator.generate(report, scripts_only=True)
-
-    for path, content in script_files.items():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
-        info(f"Generated: {path}")
-
-    success(f"Migration scripts generated for {module.name}")
-
-
-def breaking_changes(
-    from_version: Annotated[str, typer.Option("--from", help="Source Odoo version")] = "",
-    to_version: Annotated[str, typer.Option("--to", help="Target Odoo version")] = "",
-) -> None:
-    """Show breaking changes between Odoo versions from the knowledge base."""
-    if not from_version or not to_version:
-        error("Both --from and --to versions are required")
-        raise typer.Exit(1)
-
-    info(f"Breaking changes from {from_version} to {to_version}")
-
-    complete_changes(from_version, to_version).print_summary(console)
+    try:
+        changes = complete_changes(from_version, to_version)
+    except KnowledgeError as exc:
+        info(str(exc))
+        return
+    for change, places in find_old_forms(read_module(module), changes.gotchas):
+        for place in places:
+            if not place.certain:
+                where = f"{place.path}, line {line_list(place.lines)}"
+                info(f"{where}: this can be old or right code, so look at it. {change.description} {change.migration}")
+    info("All known changes:")
+    console.print(f"  sudoo migrate breaking-changes --from {from_version} --to {to_version}", soft_wrap=True)
