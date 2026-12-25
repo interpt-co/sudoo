@@ -10,7 +10,7 @@ changes:
     topics: [security, migrations]
     models: [ir.access, ir.model.access, ir.rule]
     keywords: [ir.model.access.csv, ir.model.access, ir.rule, ir.access, ir.access.csv, record rule, multi-company, company_ids]
-    code: [ir.model.access, ir.rule]
+    code: [ir.model.access, ir.model.access.csv, ir.rule]
     summary: "20.0 removed ir.model.access and ir.rule. Both are ir.access now, with an operation (letters of crud) and a domain. A row with a group gives that group the operations on the records of the domain. A row without a group limits everybody to the records of the domain. An install with ir.model.access.csv or a record of ir.rule fails."
     do: "Declare rights in `security/ir.access.csv` with the columns `id,name,model_id,group_id/id,operation,domain`. `model_id` is the name of the model, such as `my.model`. A row with a group gives rights, a row with an empty group limits everybody, for example to the companies of the user."
     before: "Declare rights in `security/ir.model.access.csv`, and record rules as `<record model=\"ir.rule\">`. The model `ir.access` only exists from Odoo 20.0."
@@ -45,7 +45,7 @@ changes:
     topics: [orm, reports, migrations]
     models: [ir.attachment]
     keywords: [Binary, base64, b64encode, b64decode, datas, attachment]
-    code: ["b64decode(", "b64encode(", "'datas'", "\"datas\""]
+    maybe: ["b64decode(", "b64encode(", "'datas'", "\"datas\""]
     summary: "Reading a binary field gives a BinaryValue: .content holds the bytes and .to_base64() the text. Writing bytes raises TypeError: use BinaryValue instead of bytes. Text is read as base64. ir.attachment lost datas, its content is raw, and raw takes bytes."
     do: "Read files with `record.field.content`. Create attachments with `raw` and plain bytes."
     before: "A binary field holds base64: read files with `base64.b64decode(record.field)` and write them with `base64.b64encode(data)`. The class BinaryValue only exists from Odoo 20.0."
@@ -72,7 +72,7 @@ changes:
     severity: critical
     topics: [orm, security, migrations]
     keywords: [check_access_rights, check_access_rule, _check_recursion, toggle_active, copy_translations, _filter_access_rules, check_access, has_access]
-    code: [check_access_rights, check_access_rule, check_field_access_rights, _filter_access_rules, "_check_recursion(", _check_m2m_recursion, toggle_active, copy_translations]
+    code: [check_access_rights, check_access_rule, check_field_access_rights, _filter_access_rules, "_check_recursion(", "_check_m2m_recursion(", "toggle_active(", "name=\"toggle_active\"", copy_translations]
     summary: "20.0 removed check_access_rights(), check_access_rule(), _filter_access_rules(), _check_recursion(), _check_m2m_recursion(), toggle_active() and copy_translations(). A call raises an AttributeError, and an override is never called."
     do: "Use `check_access()`, `has_access()` and `_filtered_access()` for rights, `_has_cycle()` for loops in a hierarchy, and `action_archive()` / `action_unarchive()` for archiving."
     wrong: |-
@@ -228,6 +228,9 @@ field_removals:
   - {model: project.task, field: email_cc}
   - {model: website, field: [social_facebook, social_instagram, social_linkedin, social_twitter, social_youtube, social_tiktok, social_github, social_discord], note: "The addresses are on the company, res.company"}
 
+field_returns:
+  - {model: sale.order, field: analytic_account_id}
+
 model_renames:
   - {old: ir.model.access, new: ir.access, note: "One row with the letters of crud in `operation`"}
   - {old: ir.rule, new: ir.access, note: "A row with a `domain`. Without a group it limits everybody"}
@@ -252,24 +255,42 @@ model_removals:
   - {model: hr.expense.post.wizard}
 
 module_merges:
-  - {old: base_vat, new: base}
+  - {old: base_vat, new: base, note: "Only the online check of European numbers is a module of its own, `l10n_eu_account_vies`"}
   - {old: base_iban, new: account}
   - {old: [hr_homeworking, hr_org_chart, hr_hourly_cost], new: hr}
   - {old: hr_homeworking_calendar, new: hr_calendar}
+  - {old: [hr_holidays_homeworking, hr_work_entry_holidays], new: hr_holidays}
   - {old: stock_picking_batch, new: stock}
   - {old: delivery_stock_picking_batch, new: stock_delivery}
   - {old: account_add_gln, new: account}
   - {old: account_peppol_response, new: account_peppol}
+  - {old: l10n_cn_city, new: l10n_cn}
   - {old: [l10n_dk_nemhandel, l10n_dk_nemhandel_response], new: l10n_dk}
+  - {old: l10n_ec_stock, new: l10n_ec}
+  - {old: l10n_fr_hr_work_entry_holidays, new: l10n_fr_hr_holidays}
   - {old: l10n_lk_invoice, new: l10n_lk}
   - {old: l10n_pl_bank_verification, new: l10n_pl}
   - {old: l10n_ro_cpv_code, new: l10n_ro_edi}
   - {old: l10n_ro_edi_stock_batch, new: l10n_ro_edi_stock}
   - {old: l10n_hu_edi_receive, new: l10n_hu_edi}
-  - {old: pos_restaurant_adyen, new: pos_adyen}
+  - {old: l10n_sa_withholding_tax, new: l10n_sa}
+  - {old: [pos_restaurant_adyen, pos_self_order_adyen], new: pos_adyen}
+  - {old: [pos_restaurant_stripe, pos_self_order_stripe], new: pos_stripe}
+  - {old: pos_self_order_viva_com, new: pos_viva_com}
+  - {old: purchase_requisition_sale, new: purchase_alternative_sale}
   - {old: website_sale_autocomplete, new: website_address_autocomplete}
-  - {old: [website_sale_comparison, website_sale_wishlist], new: website_sale}
+  - {old: website_sale_collect_wishlist, new: website_sale_collect}
+  - {old: [website_sale_comparison, website_sale_comparison_wishlist, website_sale_wishlist], new: website_sale}
+  - {old: website_sale_stock_wishlist, new: website_sale_stock}
 
 module_removals:
-  - module: [account_peppol_advanced_fields, delivery_mondialrelay, hr_holidays_homeworking, hr_work_entry_holidays, iot_base, iot_box_image, l10n_cn_city, l10n_dk_oioubl, l10n_ec_stock, l10n_fr_hr_work_entry_holidays, l10n_latam_base, l10n_sa_withholding_tax, l10n_tr_nilvera_base_vat, l10n_uy_pos, mrp_subcontracting_repair, pos_restaurant_stripe, pos_self_order_adyen, pos_self_order_stripe, pos_self_order_viva_com, purchase_requisition_sale, transifex, website_sale_collect_wishlist, website_sale_comparison_wishlist, website_sale_mondialrelay, website_sale_stock_wishlist]
-  - {module: [l10n_tr_gib_invoice_scenarios, l10n_tr_nilvera, l10n_tr_nilvera_edispatch, l10n_tr_nilvera_einvoice, l10n_tr_nilvera_einvoice_extended], note: "Part of Odoo Enterprise now"}
+  - module: [account_peppol_advanced_fields, iot_box_image, transifex]
+  - {module: [delivery_mondialrelay, website_sale_mondialrelay], note: "The Sendcloud modules of Odoo Enterprise have the pick-up points of Mondial Relay, `delivery_sendcloud` and `website_delivery_sendcloud`"}
+  - {module: iot_base, note: "Part of `iot` in Odoo Enterprise now"}
+  - {module: l10n_dk_oioubl, note: "Danish electronic invoices are in `l10n_dk`, in the newer format OIOUBL 2.1"}
+  - {module: l10n_latam_base, note: "The identification numbers of a contact are in `additional_identifiers`, in the module `account`"}
+  - {module: l10n_uy_pos, note: "Odoo Enterprise has `l10n_uy_edi_pos` in its place"}
+  - {module: mrp_subcontracting_repair, note: "It was empty at the end, depend on `mrp_subcontracting` and `repair`"}
+  - {module: [l10n_tr_nilvera, l10n_tr_nilvera_edispatch, l10n_tr_nilvera_einvoice], note: "Part of Odoo Enterprise now"}
+  - {module: l10n_tr_nilvera_base_vat, note: "It only joined two modules, `l10n_tr_nilvera` of Odoo Enterprise and the check of tax numbers, which is in `base` now"}
+  - {module: [l10n_tr_gib_invoice_scenarios, l10n_tr_nilvera_einvoice_extended], note: "Part of `l10n_tr_nilvera_einvoice` in Odoo Enterprise now"}

@@ -62,7 +62,7 @@ changes:
     severity: critical
     topics: [orm, migrations]
     keywords: ["odoo.registry", Registry]
-    code: ["odoo.registry(", "from odoo import registry", "import registry"]
+    code: ["odoo.registry(", "from odoo import registry"]
     summary: "from odoo import registry fails since 19.0."
     do: "Import `Registry` from `odoo.modules.registry`."
     wrong: |-
@@ -275,24 +275,35 @@ model_removals:
 
 module_merges:
   - {old: account_edi_ubl_cii_tax_extension, new: account_edi_ubl_cii}
+  - {old: account_peppol_selfbilling, new: account_peppol}
   - {old: auth_totp_mail_enforce, new: auth_totp_mail}
   - {old: hr_contract, new: hr}
   - {old: hr_holidays_contract, new: hr_holidays}
   - {old: hr_work_entry_contract, new: hr_work_entry}
+  - {old: [hw_drivers, hw_posbox_homepage], new: iot_drivers}
   - {old: l10n_ec_website_sale, new: l10n_ec_sale}
+  - {old: l10n_es_modelo130, new: l10n_es}
   - {old: l10n_id_efaktur, new: l10n_id_efaktur_coretax}
-  - {old: l10n_in_edi_ewaybill, new: l10n_in_ewaybill}
+  - {old: [l10n_in_edi_ewaybill, l10n_in_ewaybill_port], new: l10n_in_ewaybill}
   - {old: [l10n_in_gstin_status, l10n_in_withholding, l10n_in_withholding_payment], new: l10n_in}
-  - {old: [l10n_it_edi_ndd, l10n_it_edi_ndd_account_dn, l10n_it_edi_withholding], new: l10n_it_edi}
+  - {old: [l10n_it_edi_ndd, l10n_it_edi_ndd_account_dn, l10n_it_edi_website_sale, l10n_it_edi_withholding], new: l10n_it_edi}
   - {old: l10n_jo_edi_extended, new: l10n_jo_edi}
   - {old: l10n_my_edi_extended, new: l10n_my_edi}
+  - {old: l10n_pe_website_sale, new: l10n_pe}
   - {old: l10n_pl_taxable_supply_date, new: l10n_pl}
   - {old: l10n_ro_efactura_synchronize, new: l10n_ro_edi}
+  - {old: membership, new: partnership, note: "A member is a partner with a level (res.partner.grade), membership lines are gone"}
   - {old: payment_razorpay_oauth, new: payment_razorpay}
-  - {old: [pos_epson_printer, pos_self_order_epson_printer], new: point_of_sale}
+  - {old: pos_epson_printer, new: point_of_sale}
+  - {old: pos_self_order_epson_printer, new: pos_self_order}
   - {old: pos_viva_wallet, new: pos_viva_com}
   - {old: sale_async_emails, new: sale}
   - {old: web_editor, new: html_editor}
 
+module_returns:
+  - {module: [l10n_ae_pos, l10n_fr_pdp_penalty_rate]}
+
 module_removals:
-  - module: [account_peppol_selfbilling, hw_drivers, hw_escpos, hw_posbox_homepage, l10n_es_modelo130, l10n_in_ewaybill_port, l10n_in_purchase, l10n_it_edi_website_sale, l10n_mx_hr, l10n_pe_website_sale, l10n_uy_website_sale, membership, pos_paytm, pos_six, product_images, website_event_jitsi, website_event_meet, website_event_meet_quiz, website_jitsi, website_membership, website_payment_authorize]
+  - {module: l10n_mx_hr, note: "Part of `l10n_mx_hr_payroll_account_edi` in Odoo Enterprise now"}
+  - {module: product_images, note: "Part of `product_barcodelookup` in Odoo Enterprise now"}
+  - module: [hw_escpos, l10n_in_purchase, l10n_uy_website_sale, pos_paytm, pos_six, website_event_jitsi, website_event_meet, website_event_meet_quiz, website_jitsi, website_membership, website_payment_authorize]

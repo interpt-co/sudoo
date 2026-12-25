@@ -28,9 +28,11 @@ def _wrong(step) -> list[str]:
         *(("models", r.model, old, new) for r in step.model_removals),
         *(("modules", m.old, old, new) for m in step.module_merges),
         *(("modules", m.module, old, new) for m in step.module_removals),
+        *(("fields", f"{r.model}:{r.field}", new, old) for r in step.field_returns),
+        *(("modules", r.module, new, old) for r in step.module_returns),
     ]
     wrong = [f"{name} is not in {old}" for kind, name, old, _ in claims if not _exists(kind, name, old)]
-    wrong += [f"{name} is still in {new}" for kind, name, _, new in claims if _exists(kind, name, new)]
+    wrong += [f"{name} is also in {new}" for kind, name, _, new in claims if _exists(kind, name, new)]
     targets = [
         *(("fields", f"{r.model}:{r.new}") for r in step.field_renames),
         *(("models", r.new) for r in step.model_renames),
@@ -61,17 +63,20 @@ def test_list_names_every_module_that_is_gone(step):
 
 
 @pytest.mark.parametrize(("old", "new"), [p for p in itertools.combinations(VERSIONS, 2) if p not in STEPS])
-def test_a_longer_upgrade_leads_to_names_that_exist_at_the_end(old, new):
+def test_a_longer_upgrade_is_true_at_its_end(old, new):
     changes = KnowledgeLoader().load(old, new)
-    gone = {f"{r.model}:{r.field}" for r in changes.field_removals}
-    gone |= {r.model for r in changes.model_removals} | {m.module for m in changes.module_removals}
-    assert [line for line in _wrong_targets(changes, new) if line not in gone] == []
-
-
-def _wrong_targets(changes, version) -> list[str]:
-    targets = [
+    gone = [
+        *(("fields", f"{r.model}:{r.old}") for r in changes.field_renames),
+        *(("fields", f"{r.model}:{r.field}") for r in changes.field_removals),
+        *(("models", r.old) for r in changes.model_renames),
+        *(("models", r.model) for r in changes.model_removals),
+        *(("modules", m.old) for m in changes.module_merges),
+        *(("modules", m.module) for m in changes.module_removals),
+    ]
+    there = [
         *(("fields", f"{r.model}:{r.new}") for r in changes.field_renames),
         *(("models", r.new) for r in changes.model_renames),
         *(("modules", m.new) for m in changes.module_merges),
     ]
-    return [name for kind, name in targets if not _exists(kind, name, version)]
+    assert [name for kind, name in gone if _exists(kind, name, new)] == []
+    assert [name for kind, name in there if not _exists(kind, name, new)] == []

@@ -33,6 +33,8 @@ class GotchaRule:
     do: str = ""  # what to write in these versions, in one line
     before: str = ""  # what to write in the versions before min_version, in one line
     code: tuple[str, ...] = ()  # what stands in a file that still has the old form
+    maybe: tuple[str, ...] = ()  # what can be the old form, and right code as well
+    xpath: str = ""  # finds the old form in the XML of a view
 
     def applies_to(self, version: str) -> bool:
         vn = _ver_num(version)

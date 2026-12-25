@@ -86,6 +86,17 @@ changes:
     wrong: "self.user_has_groups('sales_team.group_sale_manager')"
     right: "self.env.user.has_group('sales_team.group_sale_manager')"
 
+  - id: orm_name_get_18
+    title: "name_get() was removed in 18.0: read display_name"
+    severity: critical
+    topics: [orm, migrations]
+    keywords: [name_get, display_name]
+    code: [".name_get("]
+    summary: "A call of name_get() raises an AttributeError since 18.0."
+    do: "Read the name of a record from `record.display_name`."
+    wrong: "name = partner.name_get()[0][1]"
+    right: "name = partner.display_name"
+
   - id: orm_aggregator_18
     title: "The field attribute group_operator is called aggregator since 18.0"
     severity: warning
@@ -127,7 +138,8 @@ changes:
     topics: [reports, migrations]
     models: [account.move, sale.order, purchase.order]
     keywords: [tax_totals, groups_by_subtotal]
-    code: [groups_by_subtotal, formatted_amount_total]
+    code: ["tax_totals['groups_by_subtotal']", "tax_totals[\"groups_by_subtotal\"]", "tax_totals['formatted_amount_total']", "tax_totals[\"formatted_amount_total\"]"]
+    maybe: [groups_by_subtotal, formatted_amount_total]
     summary: "The dictionary tax_totals of invoices and orders was rebuilt in 18.0. groups_by_subtotal, formatted_amount_total and formatted_amount are gone, so an invoice layout that reads them stops with a KeyError. The amounts are numbers now, and each subtotal holds its own tax_groups."
     do: "Read `tax_totals['subtotals']`, in each of them `subtotal['tax_groups']`, and `tax_totals['total_amount_currency']`. Format amounts with `t-options`."
     before: "Read `tax_totals['groups_by_subtotal'][subtotal['name']]` and the ready texts in `formatted_amount` and `formatted_amount_total`."
@@ -198,14 +210,20 @@ model_removals:
 module_merges:
   - {old: account_audit_trail, new: account}
   - {old: account_payment_term, new: account}
+  - {old: l10n_de_audit_trail, new: l10n_de}
+  - {old: l10n_dk_audit_trail, new: l10n_dk}
   - {old: account_debit_note_sequence, new: account_debit_note}
   - {old: im_livechat_mail_bot, new: mail_bot}
   - {old: l10n_br_pix, new: l10n_br}
   - {old: [l10n_es_edi_facturae_adm_centers, l10n_es_edi_facturae_invoice_period], new: l10n_es_edi_facturae}
   - {old: l10n_es_edi_tbai_multi_refund, new: l10n_es_edi_tbai}
-  - {old: l10n_fr_invoice_addr, new: l10n_fr_account}
+  - {old: l10n_es_pos_tbai, new: l10n_es_edi_tbai_pos}
+  - {old: [l10n_fr_fec, l10n_fr_invoice_addr], new: l10n_fr_account}
+  - {old: l10n_fr_pdp_penalty_rate, new: l10n_fr_pdp}
   - {old: l10n_ro_efactura, new: l10n_ro_edi}
   - {old: mrp_subonctracting_landed_costs, new: mrp_subcontracting_landed_costs}
+  - {old: payment_ogone, new: payment_worldline}
+  - {old: pos_sale_product_configurator, new: pos_sale}
   - {old: sale_product_configurator, new: sale}
   - {old: website_sale_product_configurator, new: website_sale}
   - {old: stock_landed_costs_company, new: stock_landed_costs}
@@ -213,5 +231,9 @@ module_merges:
   - {old: website_sale_picking, new: website_sale_collect}
 
 module_removals:
-  - module: [account_lock, l10n_de_audit_trail, l10n_dk_audit_trail, l10n_dk_bookkeeping, l10n_es_pos_tbai, l10n_fr_fec, l10n_fr_pdp_penalty_rate, payment_alipay, payment_ogone, payment_payulatam, payment_payumoney, payment_sips, pos_mercury, pos_sale_product_configurator, spreadsheet_dashboard_purchase, website_twitter]
+  - module: [payment_alipay, payment_payulatam, payment_payumoney, pos_mercury, website_twitter]
+  - {module: account_lock, note: "The company has `hard_lock_date` in the module `account` for a lock that cannot be undone"}
+  - {module: l10n_dk_bookkeeping, note: "Every invoice keeps its rate in `invoice_currency_rate`, in the module `account`"}
+  - {module: payment_sips, note: "Use `payment_worldline`"}
+  - {module: spreadsheet_dashboard_purchase, note: "Part of `spreadsheet_dashboard_purchase_stock` in Odoo Enterprise now"}
   - {module: spreadsheet_dashboard_purchase_stock, note: "Part of Odoo Enterprise now"}

@@ -6,7 +6,7 @@ read their version facts from here. CONTRIBUTING.md explains the format.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, fields, replace
 from functools import lru_cache
 from pathlib import Path
@@ -51,12 +51,14 @@ class ModelRename:
     old: str
     new: str
     note: str = ""
+    since: str = ""
 
 
 @dataclass
 class ModelRemoval:
     model: str
     note: str = ""
+    since: str = ""
 
 
 @dataclass
@@ -69,7 +71,6 @@ class ViewChange:
     note: str = ""
     severity: str = "warning"
     code: list[str] = field(default_factory=list)  # what stands in a file that still has the old form
-    xpath: str = ""  # finds the old form in a view
 
 
 @dataclass
@@ -97,6 +98,7 @@ class ModuleMerge:
     old: str  # module that was removed/merged
     new: str  # module it was merged into
     note: str = ""
+    since: str = ""
 
 
 @dataclass
@@ -105,6 +107,22 @@ class ModuleRemoval:
 
     module: str
     note: str = ""
+    since: str = ""
+
+
+@dataclass
+class FieldReturn:
+    """A field that an earlier step removed and this one has again."""
+
+    model: str
+    field: str
+
+
+@dataclass
+class ModuleReturn:
+    """A module that an earlier step removed and this one has again."""
+
+    module: str
 
 
 @dataclass
@@ -118,6 +136,8 @@ class Gotcha:
     models: list[str] = field(default_factory=list)
     since: str = ""  # version where this applies
     code: list[str] = field(default_factory=list)  # what stands in a file that still has the old form
+    maybe: list[str] = field(default_factory=list)  # what can be the old form, and right code as well
+    xpath: str = ""  # finds the old form in the XML of a view
 
 
 @dataclass
@@ -136,6 +156,8 @@ class VersionChanges:
     js_changes: list[JsChange] = field(default_factory=list)
     module_merges: list[ModuleMerge] = field(default_factory=list)
     module_removals: list[ModuleRemoval] = field(default_factory=list)
+    field_returns: list[FieldReturn] = field(default_factory=list)
+    module_returns: list[ModuleReturn] = field(default_factory=list)
     rules: list[GotchaRule] = field(default_factory=list)
     # Rules, models and modules again, each in plain words with what to do about it.
     gotchas: list[Gotcha] = field(default_factory=list)
@@ -180,13 +202,38 @@ class VersionChanges:
             console.print(f"\n[yellow]{self.gap_note}[/yellow]")
 
     def follow(self, later: VersionChanges) -> None:
-        """Lead every rename so far to the name that is right after a later step as well."""
-        fields_now = {(r.model, r.old): r for r in later.field_renames}
-        models_now = {r.old: r for r in later.model_renames}
-        modules_now = {m.old: m for m in later.module_merges}
-        self.field_renames = [_led_on(r, fields_now.get((r.model, r.new))) for r in self.field_renames]
-        self.model_renames = [_led_on(r, models_now.get(r.new)) for r in self.model_renames]
-        self.module_merges = [_led_on(m, modules_now.get(m.new)) for m in self.module_merges]
+        """Bring what is known so far up to a later step.
+
+        What got a new name can get another one, or go away after all, and what was gone can be there again.
+        """
+        self.field_renames, gone_fields = _led_on(
+            self.field_renames,
+            lambda r: (r.model, r.new),
+            {(r.model, r.old): r for r in later.field_renames},
+            {(r.model, r.field): r for r in later.field_removals},
+        )
+        self.field_removals += [FieldRemoval(r.model, r.old, last.note) for r, last in gone_fields]
+        self.model_renames, gone_models = _led_on(
+            self.model_renames,
+            lambda r: r.new,
+            {r.old: r for r in later.model_renames},
+            {r.model: r for r in later.model_removals},
+        )
+        self.model_removals += [ModelRemoval(r.old, last.note, last.since) for r, last in gone_models]
+        self.module_merges, gone_modules = _led_on(
+            self.module_merges,
+            lambda m: m.new,
+            {m.old: m for m in later.module_merges},
+            {m.module: m for m in later.module_removals},
+        )
+        self.module_removals += [ModuleRemoval(m.old, last.note, last.since) for m, last in gone_modules]
+
+        fields_back = {(r.model, r.field) for r in later.field_returns}
+        self.field_renames = [r for r in self.field_renames if (r.model, r.old) not in fields_back]
+        self.field_removals = [r for r in self.field_removals if (r.model, r.field) not in fields_back]
+        modules_back = {r.module for r in later.module_returns}
+        self.module_merges = [m for m in self.module_merges if m.old not in modules_back]
+        self.module_removals = [m for m in self.module_removals if m.module not in modules_back]
 
     def merge(self, other: VersionChanges) -> None:
         """Merge another VersionChanges into this one."""
@@ -208,14 +255,28 @@ _SECTIONS: dict[str, tuple[type, tuple[str, ...]]] = {
     "js_changes": (JsChange, ()),
     "module_merges": (ModuleMerge, ("old",)),
     "module_removals": (ModuleRemoval, ("module",)),
+    "field_returns": (FieldReturn, ("model", "field")),
+    "module_returns": (ModuleReturn, ("module",)),
     "gotchas": (Gotcha, ()),
 }
 _TEXT_VALUES = ("old_value", "new_value")  # YAML reads True as a boolean
 _LOOK = "Look with odoo_search what is there now."
 
 
-def _led_on(rename: Any, later: Any) -> Any:
-    return replace(rename, new=later.new, note=later.note or rename.note) if later else rename
+def _led_on(
+    renames: list[Any], new_name: Callable[[Any], Any], renamed: dict[Any, Any], removed: dict[Any, Any]
+) -> tuple[list[Any], list[tuple[Any, Any]]]:
+    """The renames with the name that is right after a later step, and those of which that step removed the new name."""
+    kept, gone = [], []
+    for rename in renames:
+        name = new_name(rename)
+        if name in removed:
+            gone.append((rename, removed[name]))
+        elif later := renamed.get(name):
+            kept.append(replace(rename, new=later.new, note=later.note or rename.note))
+        else:
+            kept.append(rename)
+    return kept, gone
 
 
 def _in_brackets(note: str) -> str:
@@ -235,12 +296,15 @@ def _as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else [value]
 
 
-def _build(cls: type, row: dict[str, Any]) -> Any:
-    return cls(**{key: str(value) if key in _TEXT_VALUES else value for key, value in row.items()})
+def _build(cls: type, row: dict[str, Any], since: str) -> Any:
+    values = {key: str(value) if key in _TEXT_VALUES else value for key, value in row.items()}
+    if any(f.name == "since" for f in fields(cls)):
+        values = {"since": since, **values}
+    return cls(**values)
 
 
 def _rule(entry: dict[str, Any], since: str) -> GotchaRule:
-    lists = {key: tuple(entry.get(key) or ()) for key in ("topics", "models", "keywords", "code")}
+    lists = {key: tuple(entry.get(key) or ()) for key in ("topics", "models", "keywords", "code", "maybe")}
     texts = {key: entry.get(key, "") for key in ("summary", "wrong", "right", "do", "before")}
     return GotchaRule(
         id=entry["id"],
@@ -248,6 +312,7 @@ def _rule(entry: dict[str, Any], since: str) -> GotchaRule:
         severity=entry["severity"],
         min_version=since,
         max_version=entry.get("until", "99.0"),
+        xpath=entry.get("view", {}).get("xpath", ""),
         **lists,
         **texts,
     )
@@ -261,38 +326,54 @@ def _parse_yaml(data: dict) -> VersionChanges:
     if unknown := set(data) - {"version", "changes", *_SECTIONS}:
         raise KnowledgeError(f"Unknown sections: {', '.join(sorted(unknown))}")
     for name, (cls, keys) in _SECTIONS.items():
-        getattr(changes, name).extend(_build(cls, row) for row in _each(data.get(name) or [], keys))
+        getattr(changes, name).extend(_build(cls, row, since) for row in _each(data.get(name) or [], keys))
 
     for entry in data.get("changes") or []:
         rule = _rule(entry, since)
         changes.rules.append(rule)
         if "view" in entry:
-            view = ViewChange(**entry["view"], note=rule.do, severity=rule.severity, code=list(rule.code))
-            changes.view_changes.append(view)
-    changes.gotchas.extend(_in_words(changes, since))
+            shown = {key: value for key, value in entry["view"].items() if key != "xpath"}
+            changes.view_changes.append(ViewChange(**shown, note=rule.do, severity=rule.severity, code=list(rule.code)))
     return changes
 
 
-def _in_words(changes: VersionChanges, since: str) -> Iterator[Gotcha]:
+def _in_words(changes: VersionChanges) -> Iterator[Gotcha]:
     for r in changes.rules:
-        severity = "info" if r.severity == "tip" else r.severity
-        yield Gotcha(severity, r.topics[0], f"{r.title}. {r.summary}", r.do, list(r.models), since, list(r.code))
+        yield Gotcha(
+            severity="info" if r.severity == "tip" else r.severity,
+            area=r.topics[0],
+            description=f"{r.title}. {r.summary}",
+            migration=r.do,
+            models=list(r.models),
+            since=r.min_version,
+            code=list(r.code),
+            maybe=list(r.maybe),
+            xpath=r.xpath,
+        )
     gone = [
         *(
-            (m.old, f"became {m.new} in", " ".join(filter(None, [f"Use `{m.new}`.", m.note])))
+            (m.old, f"became {m.new} in", m.since, f"Use `{m.new}`.{f' {m.note}.' if m.note else ''}")
             for m in changes.model_renames
         ),
-        *((m.model, "is gone since", m.note or _LOOK) for m in changes.model_removals),
+        *((m.model, "is gone since", m.since, m.note or _LOOK) for m in changes.model_removals),
     ]
-    for model, what, instead in gone:
-        yield Gotcha("critical", "models", f"The model {model} {what} {since}.", instead, [model], since, [model])
-    gone = [
-        *((m.old, f"is part of {m.new} since", f"Depend on `{m.new}` in the manifest.") for m in changes.module_merges),
-        *((m.module, "is gone since", m.note or _LOOK) for m in changes.module_removals),
-    ]
-    for module, what, instead in gone:
+    for model, what, since, instead in gone:
+        # In quotes, alone between two tags, or as the external id of the model.
+        written = [f"'{model}'", f'"{model}"', f">{model}<", f"model_{model.replace('.', '_')}"]
+        yield Gotcha("critical", "models", f"The model {model} {what} {since}.", instead, [model], since, written)
+    for module, what, since, instead in changed_modules(changes):
         in_a_manifest = [f"'{module}'", f'"{module}"']
         yield Gotcha("critical", "modules", f"The module {module} {what} {since}.", instead, [], since, in_a_manifest)
+
+
+def changed_modules(changes: VersionChanges) -> Iterator[tuple[str, str, str, str]]:
+    """Every module that is not there any more: what happened to it, since when, and what to do in `depends`."""
+    for m in changes.module_merges:
+        note = f" {m.note}." if m.note else ""
+        yield m.old, f"is part of {m.new} since", m.since, f"Depend on `{m.new}` in the manifest.{note}"
+    for m in changes.module_removals:
+        without = "Look for another module that does the same, and take this one out of `depends`."
+        yield m.module, "is gone since", m.since, f"{m.note}." if m.note else without
 
 
 @lru_cache(maxsize=32)
@@ -346,6 +427,8 @@ class KnowledgeLoader:
                 combined.merge(changes)
             if not found:
                 combined.missing_steps.append((old, new))
+        combined.rules = [rule for rule in combined.rules if rule.applies_to(f"{last}.0")]
+        combined.gotchas.extend(_in_words(combined))
         return combined
 
     def import_file(self, file_path: Path) -> tuple[str, str]:

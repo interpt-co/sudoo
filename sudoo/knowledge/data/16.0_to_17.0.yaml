@@ -10,7 +10,7 @@ changes:
     topics: [views, migrations]
     keywords: [attrs, states, invisible, readonly, required]
     code: ["attrs=", "states="]
-    view: {type: attribute_removal, old: "attrs / states", new: "invisible, readonly, required and column_invisible with a Python expression", xpath: "//*[@attrs or @states]"}
+    view: {type: attribute_removal, old: "attrs / states", new: "invisible, readonly, required and column_invisible with a Python expression", xpath: "//*[@attrs or @states] | //attribute[(@name='attrs' or @name='states') and (text() or @add)]"}
     summary: "Odoo 17.0 removed attrs='{...}' and states='...' from views and refuses a view that still has them. The condition is a Python expression on the attribute itself. A list column is hidden with column_invisible."
     do: "Write conditions as Python expressions on `invisible`, `readonly`, `required` and `column_invisible`, never with `attrs=` or `states=`."
     before: "Write conditions with `attrs=\"{'invisible': [('state', '!=', 'draft')]}\"`, and `states=\"draft\"` on buttons. An expression such as `invisible=\"state != 'draft'\"` only works from Odoo 17.0."
@@ -56,7 +56,7 @@ changes:
     severity: critical
     topics: [orm, migrations]
     keywords: [name_get, display_name]
-    code: ["name_get"]
+    code: ["def name_get("]
     summary: "Since 17.0 the name of a record comes from the computed field display_name. An override of name_get() is never called, so the records show their plain name. 18.0 removed the method."
     do: "Set the name of a record in `_compute_display_name()`, not in `name_get()`."
     before: "Override `name_get()` to change the name of a record. `_compute_display_name()` calls it."
@@ -179,8 +179,8 @@ changes:
 field_renames:
   - {model: stock.move, old: quantity_done, new: quantity, note: "Also the reserved quantity before the move is done, see picked"}
   - {model: stock.move.line, old: qty_done, new: quantity, note: "Also the reserved quantity before the move is done, see picked"}
-  - {model: [mrp.production, mrp.workorder], old: date_planned_start, new: date_start}
-  - {model: [mrp.production, mrp.workorder], old: date_planned_finished, new: date_finished}
+  - {model: [mrp.production, mrp.workorder], old: date_planned_start, new: date_start, note: "The planned date until the work starts, then the real one. In 16.0 date_start was only the real start, so look at code that uses both"}
+  - {model: [mrp.production, mrp.workorder], old: date_planned_finished, new: date_finished, note: "The planned date until the work is done, then the real one. In 16.0 date_finished was only the real end, so look at code that uses both"}
   - {model: project.task, old: planned_hours, new: allocated_hours}
   - {model: product.template, old: pos_categ_id, new: pos_categ_ids, note: "A product can have several point of sale categories"}
   - {model: mail.template, old: report_template, new: report_template_ids, note: "A template can attach several reports"}
@@ -218,17 +218,29 @@ model_removals:
   - {model: sms.api, note: "Use the class SmsApi from odoo.addons.sms.tools.sms_api"}
 
 module_merges:
-  - {old: [website_event_questions, website_event_crm_questions], new: website_event}
+  - {old: website_event_questions, new: website_event}
+  - {old: website_event_crm_questions, new: website_event_crm}
   - {old: website_sale_delivery, new: website_sale}
   - {old: loyalty_delivery, new: sale_loyalty_delivery}
   - {old: note, new: project_todo}
   - {old: pos_daily_sales_reports, new: point_of_sale}
   - {old: purchase_price_diff, new: purchase_stock}
   - {old: account_payment_invoice_online_payment_patch, new: account_payment}
+  - {old: [account_sequence, l10n_generic_coa, l10n_multilang], new: account}
   - {old: [l10n_de_skr03, l10n_de_skr04], new: l10n_de}
+  - {old: l10n_hr_euro, new: l10n_hr}
   - {old: [l10n_in_upi, l10n_in_tcs_tds], new: l10n_in}
   - {old: l10n_it_edi_pa, new: l10n_it_edi}
+  - {old: l10n_latam_account_sequence, new: l10n_latam_invoice_document}
+  - {old: l10n_lu_peppol_id, new: account_edi_ubl_cii}
   - {old: l10n_pl_jpk, new: l10n_pl}
+  - {old: pos_epson_printer_restaurant, new: pos_epson_printer}
+  - {old: web_kanban_gauge, new: web}
+  - {old: website_sale_delivery_mondialrelay, new: website_sale_mondialrelay}
+  - {old: website_sale_loyalty_delivery, new: website_sale_loyalty}
 
 module_removals:
-  - module: [account_sequence, association, l10n_ae_pos, l10n_generic_coa, l10n_hr_euro, l10n_latam_account_sequence, l10n_lu_peppol_id, l10n_multilang, l10n_pl_sale_stock, pos_cache, pos_epson_printer_restaurant, sale_quotation_builder, spreadsheet_dashboard_sale_expense, web_kanban_gauge, website_payment_paypal, website_sale_delivery_mondialrelay, website_sale_digital, website_sale_loyalty_delivery, website_sale_stock_product_configurator]
+  - module: [association, l10n_ae_pos, pos_cache, spreadsheet_dashboard_sale_expense, website_payment_paypal, website_sale_stock_product_configurator]
+  - {module: l10n_pl_sale_stock, note: "Not needed any more, every invoice has a delivery date"}
+  - {module: sale_quotation_builder, note: "Odoo has quotations with PDF pages in its place, `sale_pdf_quote_builder`"}
+  - {module: website_sale_digital, note: "Attach files for the customer to the product as product.document, in the module `sale`"}
