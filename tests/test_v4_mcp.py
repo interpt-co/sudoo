@@ -455,6 +455,7 @@ def test_http_bridge_v4_contract(tmp_path: Path):
             "to_version": "19.0",
             "task_kind": "upgrade",
             "prompt": "Upgrade sale_custom from 18.0 to 19.0",
+            "files": {"sale_custom/__manifest__.py": "{'name': 'Sale', 'depends': ['sale']}"},
         },
     )
     assert resp.status_code == 200

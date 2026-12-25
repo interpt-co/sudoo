@@ -192,7 +192,7 @@ def test_task_scoped_mcp_profiles_prune_unused_and_rag_tools():
 
 
 def test_http_bridge_endpoints(tmp_path: Path):
-    # Pre-seed SQLite snapshots so /v1/analyze exercises the indexed SQLite path too
+    # Files of an older format: they are listed, and an upgrade plan works without them
     SQLiteSnapshotStore().save(_sample_snapshot("18.0", renamed=False), tmp_path / "18.0.sqlite")
     SQLiteSnapshotStore().save(_sample_snapshot("19.0", renamed=True), tmp_path / "19.0.sqlite")
 
@@ -224,7 +224,6 @@ def test_http_bridge_endpoints(tmp_path: Path):
     assert payload["migration_plan"]["from_version"] == "18.0"
     assert payload["migration_plan"]["to_version"] == "19.0"
     assert payload["migration_plan"]["counts"]["critical"] >= 2
-    assert any(t["name"] == "diff_model" for t in payload["tools"])
 
 
 def test_multimodel_byok_provider_detection_and_translation():

@@ -19,8 +19,15 @@
 - The values of a selection field include those that other modules add with `selection_add`, in `odoo_model` and `odoo_diff`. Values that are set by code are named as not known instead of being left out.
 - Warnings are matched on whole words, also in the plural ("sql constraints", "domains") or in a dotted name (`product.template.detailed_type`, `Command.create`), and leave out rules about other models. Every guide topic in the README works, in the singular and in the plural.
 - `odoo_search_source` searches text with special characters as it is (`def action_confirm(`, `-> str`), says when an expression is not valid, the search failed or lines were left out, works when the source folder is a link, and names the real reason when there is no source folder. Other answers name it only where it can be used.
+- HTTP bridge: an upgrade plan names only what stands in the files it is sent, with the real file and line. Without files it is a list of the known changes, and says so. The changes of the playbooks (`_sql_constraints`, `groups_id`, `move_ids_without_package` and more) are part of both.
+- HTTP bridge: the facts for a new feature come from the snapshot for every model: field types, and the form of the module that defines the model. What is not known stays empty.
+- HTTP bridge: a refused tool call says which arguments are missing and which ones the tool takes.
+
+### Added
+- HTTP bridge: `POST /v1/check` runs the module check on the files in the request.
 
 ### Changed
+- HTTP bridge: `odoo_check_module` is no longer served by `POST /v1/tool`, because the files of a caller are not on the machine of the bridge. Send them to `POST /v1/check` instead. Over MCP the tool takes a folder as before.
 - New snapshot data (revision 2, release `snapshots-v4-r2`). An older file with Community data is replaced automatically on first use. Older files keep working, and data built with Enterprise is never replaced: build it again with `sudoo snapshot build-v4`.
 - `sudoo snapshot pull` says when it could only get older data. `--require-current` makes it fail then, and the Docker image is built that way.
 
