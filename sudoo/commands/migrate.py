@@ -9,6 +9,7 @@ import typer
 
 from sudoo.commands.knowledge import complete_changes
 from sudoo.exceptions import KnowledgeError
+from sudoo.knowledge.old_forms import find_old_forms, line_list, read_module
 from sudoo.utils.terminal import console, error, info
 
 
@@ -58,9 +59,14 @@ def analyze(
     if not major.isdigit() or int(major) >= int(db.version.partition(".")[0]):
         return
     try:
-        complete_changes(from_version, to_version)
+        changes = complete_changes(from_version, to_version)
     except KnowledgeError as exc:
         info(str(exc))
-    else:
-        info("All known changes:")
-        console.print(f"  sudoo migrate breaking-changes --from {from_version} --to {to_version}", soft_wrap=True)
+        return
+    for change, places in find_old_forms(read_module(module), changes.gotchas):
+        for place in places:
+            if not place.certain:
+                where = f"{place.path}, line {line_list(place.lines)}"
+                info(f"{where}: this can be old or right code, so look at it. {change.description} {change.migration}")
+    info("All known changes:")
+    console.print(f"  sudoo migrate breaking-changes --from {from_version} --to {to_version}", soft_wrap=True)

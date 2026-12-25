@@ -16,6 +16,7 @@ from typing import Any
 from lxml import etree
 
 DATA_ROOT_TAGS = ("odoo", "openerp", "data")
+CODE_FOLDERS = ("models", "controllers", "wizard", "wizards", "report", "reports")
 _NOT_MODEL_CODE = ("tests/", "migrations/", "upgrades/", "static/")
 _COMPILED = (".so", ".pyd", ".pyc", ".pye")
 # Stands for the model of a relational field when the code names one that only running it would tell.
@@ -145,6 +146,16 @@ class ModuleSource:
             for path in (start, *([*start, alias.name] for alias in node.names)):
                 imported.update("/".join(path[:end]) for end in range(1, len(path) + 1))
         return imported
+
+    def loads(self, rel: str) -> bool:
+        """Whether Odoo loads a Python file of the module. It counts in the usual folders even when no file imports it."""
+        return rel.removesuffix(".py") in self.imported or rel.rpartition("/")[0] in CODE_FOLDERS
+
+    def uses(self, rel: str) -> bool:
+        """Whether a file is code, data or a test of the module. Others may say anything, and do no harm."""
+        if rel.endswith(".py"):
+            return "tests/" in rel or self.loads(rel)
+        return rel in self.loaded_files or ("static/" in rel and "static/tests/" not in rel)
 
     @cached_property
     def unreadable(self) -> list[str]:

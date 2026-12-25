@@ -44,13 +44,13 @@ def check_renamed_fields(
     is_own = any(_GROUPS in cls.fields for source in scope.sources for cls in source.model_classes)
     uses = {use for use in _uses(src.tree, classes, scope) if use[1] in RENAMED_NAMES}
     for model, name, line in sorted(uses, key=lambda use: (use[2], use)):
-        if hint := scope.renamed(model or "res.users", name):
+        if gone := scope.renamed(model or "res.users", name):
             if model:
-                text = f"This uses the field `{name}` of `{model}`, which Odoo {scope.db.version} no longer has."
-                report.add("warning" if careful else "critical", "python", src.rel, line, text, hint)
+                text = f"This uses the field `{name}` of `{model}`: {gone.reason}."
+                report.add("warning" if careful else gone.severity, "python", src.rel, line, text, gone.fix)
             elif name == _GROUPS and not careful and not is_own:
                 text = f"This uses the name `{name}`, which users, menus, views and actions no longer have."
-                report.add("warning", "python", src.rel, line, text, f"If it is about one of those: {hint}")
+                report.add("warning", "python", src.rel, line, text, f"If it is about one of those: {gone.fix}")
 
 
 def _uses(tree: ast.Module, classes: dict[ast.ClassDef, ModelClass], scope: ModuleScope) -> Iterator[Use]:

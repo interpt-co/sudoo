@@ -103,7 +103,7 @@ class TestKnowledgeLoader:
         changes = loader.load("16.0", "18.0")
         assert changes.from_version == "16.0"
         assert changes.to_version == "18.0"
-        # Should have changes from both 16->17 and 17->18
+        assert {rule.min_version for rule in changes.rules} == {"17.0", "18.0"}
 
     def test_import_file(self, tmp_path):
         """Test importing a custom knowledge file."""
@@ -117,6 +117,16 @@ class TestKnowledgeLoader:
 
         loader = KnowledgeLoader()
         loader._user_data_dir = tmp_path / "kb"
-        loader.import_file(custom_file)
+        assert loader.import_file(custom_file) == ("15.0", "16.0")
 
-        assert (tmp_path / "kb" / "15.0_to_16.0.yaml").exists()
+        changes = loader.load("15.0", "16.0")
+        assert [(r.model, r.old, r.new) for r in changes.field_renames] == [("test.model", "old_f", "new_f")]
+        assert changes.missing_steps == []
+
+    def test_guessed_lists_of_older_versions_are_not_read(self, tmp_path):
+        """sudoo used to write lists it had guessed into the folder of the user, under this name."""
+        guess = {"version": {"from": "18.0", "to": "19.0"}, "field_removals": [{"model": "a", "field": "guessed"}]}
+        (tmp_path / "18.0_to_19.0.yaml").write_text(yaml.dump(guess))
+        loader = KnowledgeLoader()
+        loader._user_data_dir = tmp_path
+        assert "guessed" not in {r.field for r in loader.load("18.0", "19.0").field_removals}

@@ -67,9 +67,9 @@ class FieldUses:
 
     def look_up_default(self, model: str, name: str, category: str, line: int | None, where: str) -> None:
         """A default value for a field that is gone does nothing. Only a known old name says that it is about this model."""
-        if hint := self.scope.renamed(model, name) if model else "":
+        if model and (gone := self.scope.renamed(model, name)):
             text = f"{where} gives a value to the field `{name}` of `{model}`, which Odoo no longer has, so it is lost."
-            self.report.add("warning", category, self.rel, line, text, hint)
+            self.report.add("warning", category, self.rel, line, text, gone.fix)
 
     # ------------------------------------------------------------------
     # Python

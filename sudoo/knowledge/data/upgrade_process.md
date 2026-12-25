@@ -34,7 +34,7 @@ The standard Odoo upgrade follows a well-defined pipeline. Understanding this fl
 
 ## Version Progression Rules
 
-- Upgrades follow major version hops: 14.0 -> 15.0 -> 16.0 -> 17.0 -> 18.0 -> 19.0
+- Upgrades follow major version hops: 14.0 -> 15.0 -> 16.0 -> 17.0 -> 18.0 -> 19.0 -> 20.0
 - Each hop runs its own set of migration scripts
 - Multi-version jumps (e.g., 14.0 -> 18.0) run ALL intermediate scripts sequentially
 - Cannot skip versions
@@ -45,8 +45,8 @@ The standard Odoo upgrade follows a well-defined pipeline. Understanding this fl
 |---|---|---|
 | Field renames | `sale.order.line.tax_id` -> `tax_ids` (19.0) | Column rename + updates to domains, filters, exports and the `related` paths of Studio fields. Not to `<field name="tax_id"/>` in a view |
 | Field removals | Unused/deprecated fields | Column drop + cleanup of references |
-| Module renames | `pad` -> `note_pad` | Update `ir_module_module`, xmlid prefixes |
-| Module merges | `sale_stock_margin` into `sale_margin` | Data consolidation, xmlid migration |
+| Module renames | `note` -> `project_todo` (17.0) | Update `ir_module_module`, xmlid prefixes |
+| Module merges | `hr_contract` into `hr` (19.0) | Data consolidation, xmlid migration |
 | Module removals | Deprecated modules | Uninstall, cleanup data |
 | XMLID renames | Changed record identifiers | Update `ir_model_data` |
 | New stored fields | New computed stored fields | Add column + initial computation |
