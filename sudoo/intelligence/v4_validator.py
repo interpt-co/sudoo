@@ -10,7 +10,15 @@ from lxml import etree
 
 from sudoo.intelligence.check_report import ModuleCheckReport
 from sudoo.intelligence.data_file_checks import check_access, check_manifest
-from sudoo.intelligence.module_scope import ModelClass, ModuleScope, ModuleSource, SourceFile, read_model_classes
+from sudoo.intelligence.module_scope import ModuleScope
+from sudoo.intelligence.module_source import (
+    UNREADABLE,
+    ModelClass,
+    ModuleSource,
+    SourceFile,
+    class_values,
+    read_model_classes,
+)
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.intelligence.xml_checks import check_xml_files
 from sudoo.knowledge.playbooks import _ver_num
@@ -19,8 +27,8 @@ _RE_THREE_ARG_PATCH = re.compile(r"\bpatch\(\s*[^,]+,\s*['\"][^'\"]+['\"]\s*,")
 _RE_FIELD_REG_ADD = re.compile(
     r"registry\s*\.\s*category\(\s*['\"]fields['\"]\s*\)\s*\.\s*add\(\s*['\"]([^'\"]+)['\"]\s*,\s*([A-Z]\w+)\s*\)"
 )
-
-
+# Odoo runs only these files. Everything else in the folder is there for the scripts to use.
+_RE_MIGRATION_SCRIPT = re.compile(r"(migrations|upgrades)/[^/]+/(pre|post|end)-[^/]*\.py")
 _CODE_FOLDERS = ("models", "controllers", "wizard", "wizards", "report", "reports")
 
 
@@ -45,7 +53,7 @@ def check_custom_module(
     check_xml_files(module, scope, vnum, report)
     check_access(module, scope, vnum, report)
     _check_frontend_files(module.path, vnum, report)
-    _check_migration_scripts(module.path, report)
+    _check_migration_scripts(module, report)
     return report
 
 
@@ -314,8 +322,8 @@ def _check_sql_constraints(node: ast.ClassDef, rel: str, vnum: float, report: Mo
 
 
 def _check_model_names(cls: ModelClass, rel: str, scope: ModuleScope, report: ModuleCheckReport) -> None:
-    """Check the models a class builds on and the fields its decorators name."""
-    for parent in dict.fromkeys([*cls.inherit, *cls.inherits]):
+    """Check the models a class builds on or points to, and the fields its decorators name."""
+    for parent in dict.fromkeys([*cls.inherit, *cls.inherits]) if cls.complete else ():
         if scope.model(parent) is None:
             missing = scope.missing_model(parent)
             report.add(
@@ -327,7 +335,20 @@ def _check_model_names(cls: ModelClass, rel: str, scope: ModuleScope, report: Mo
                 missing.fix or f"Check the name with `odoo_search('{parent}', '{scope.db.version}', kind='model')`.",
             )
 
-    if cls.kind == "AbstractModel":
+    for name, _, line in class_values(cls.node):
+        comodel = cls.fields.get(name) or UNREADABLE
+        if comodel != UNREADABLE and scope.model(comodel) is None:
+            missing = scope.missing_model(comodel)
+            report.add(
+                missing.severity,
+                "python",
+                rel,
+                line,
+                f"The field `{name}` points to the model `{comodel}`: {missing.reason}.",
+                missing.fix or f"Check the name with `odoo_search('{comodel}', '{scope.db.version}', kind='model')`.",
+            )
+
+    if cls.kind == "AbstractModel" or not cls.named:
         return  # it can name fields that the models using it bring along
     for item in cls.node.body:
         # When a method has two decorators of the same kind, Odoo only sees the upper one.
@@ -411,23 +432,33 @@ def _check_frontend_files(module_path: Path, vnum: float, report: ModuleCheckRep
             report.add(severity, "owl_js", rel, exc.lineno or 1, f"Invalid static QWeb XML: {exc}")
 
 
-def _check_migration_scripts(module_path: Path, report: ModuleCheckReport) -> None:
-    mig_dir = module_path / "migrations"
-    if not mig_dir.is_dir():
-        return
-    for py_file in sorted(mig_dir.glob("**/*.py")):
-        rel = str(py_file.relative_to(module_path))
-        txt = py_file.read_text(encoding="utf-8", errors="replace")
-        if "def migrate(" not in txt:
-            report.add("critical", "migration", rel, 1, "Migration script missing `def migrate(cr, version):`.")
-        if "RENAME COLUMN" in txt.upper() and not any(
-            k in txt for k in ("information_schema", "column_exists", "pg_attribute")
+def _check_migration_scripts(module: ModuleSource, report: ModuleCheckReport) -> None:
+    for src in module.python_files:
+        if src.tree is None or not _RE_MIGRATION_SCRIPT.fullmatch(src.rel):
+            continue
+        if not _defines_migrate(src.tree):
+            text = "Migration script missing `def migrate(cr, version):`."
+            report.add("critical", "migration", src.rel, 1, text)
+        if "RENAME COLUMN" in src.text.upper() and not any(
+            k in src.text for k in ("information_schema", "column_exists", "pg_attribute")
         ):
             report.add(
                 "warning",
                 "migration",
-                rel,
+                src.rel,
                 1,
                 "Migration runs `RENAME COLUMN` without an existence guard (not idempotent!).",
                 "Check `information_schema.columns` or `util.column_exists(cr, table, col)` before renaming.",
             )
+
+
+def _defines_migrate(tree: ast.Module) -> bool:
+    """Whether a script has something called `migrate`, written there, assigned or imported."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "migrate":
+            return True
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id == "migrate":
+            return True
+        if isinstance(node, ast.alias) and (node.asname or node.name) in ("migrate", "*"):
+            return True
+    return False

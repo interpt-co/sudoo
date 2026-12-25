@@ -7,8 +7,10 @@ import re
 from lxml import etree
 
 from sudoo.intelligence.check_report import ModuleCheckReport
-from sudoo.intelligence.module_scope import ModuleScope, ModuleSource
+from sudoo.intelligence.module_scope import ModuleScope
+from sudoo.intelligence.module_source import ModuleSource
 from sudoo.intelligence.view_checks import ViewChecker
+from sudoo.intelligence.view_records import view_nodes
 from sudoo.knowledge.renamed_fields import renamed_field_hint
 
 _OWN_HELPER = re.compile(r"\bself\.(_\w+)\(")
@@ -20,12 +22,19 @@ def check_xml_files(module: ModuleSource, scope: ModuleScope, vnum: float, repor
         known = len(report.findings)
         if src.tree is None:
             report.add("critical", "view", src.rel, src.line, src.error)
-        for node in src.tree.iter("record", "template") if src.tree is not None else ():
-            model = node.get("model") or ""
-            if node.tag == "template" or model == "ir.ui.view":
-                views.check(src.rel, node)
-            if node.tag == "record":
-                _check_record(node, model, src.rel, scope, vnum, report)
+        else:
+            screens = set(view_nodes(src.tree))
+            unknown: dict[str, list[etree._Element]] = {}
+            for node in src.tree.iter("record", "template", "function", "delete"):
+                model = node.get("model") or ""
+                if node in screens:
+                    views.check(src.rel, node)
+                if model and scope.model(model) is None and not _is_replaced(model, vnum):
+                    unknown.setdefault(model, []).append(node)
+                elif model:
+                    _check_record(node, model, src.rel, scope, vnum, report)
+            for model, nodes in unknown.items():
+                _report_unknown_model(model, nodes, src.rel, scope, report)
         if src.rel not in module.loaded_files:
             # A file that the manifest does not list does no harm, whatever is in it.
             for finding in report.findings[known:]:
@@ -39,17 +48,38 @@ def _read_by_create(model: str, name: str, scope: ModuleScope) -> bool:
     return any(f"'{name}'" in source for source in [create, *(m["source"] for m in helpers)])
 
 
+def _is_replaced(model: str, vnum: float) -> bool:
+    """Odoo 20.0 has one model for access rights and record rules in the place of these two."""
+    return vnum >= 20.0 and model in ("ir.rule", "ir.model.access")
+
+
+def _report_unknown_model(
+    model: str, nodes: list[etree._Element], rel: str, scope: ModuleScope, report: ModuleCheckReport
+) -> None:
+    """Odoo stops at the first record of a model that is not there, so one finding for all of them is enough."""
+    missing = scope.missing_model(model)
+    more = f" (and {len(nodes) - 1} more in this file)" if len(nodes) > 1 else ""
+    report.add(
+        missing.severity,
+        "view",
+        rel,
+        nodes[0].sourceline,
+        f'`<{nodes[0].tag} model="{model}">`{more}: {missing.reason}.',
+        missing.fix or f"Check the name with `odoo_search('{model}', '{scope.db.version}', kind='model')`.",
+    )
+
+
 def _check_record(
     rec: etree._Element, model: str, rel: str, scope: ModuleScope, vnum: float, report: ModuleCheckReport
 ) -> None:
     rid = rec.get("id") or ""
-    if model == "ir.rule" and vnum >= 20.0:
+    if _is_replaced(model, vnum):
         report.add(
             "critical",
             "security",
             rel,
             rec.sourceline,
-            f"`ir.rule` model was REMOVED in Odoo 20.0 (record `{rid}` will crash with KeyError: 'ir.rule'!).",
+            f"`{model}` model was REMOVED in Odoo 20.0 (record `{rid}` will crash with KeyError: '{model}'!).",
             "Unified into `ir.access` (`security/ir.access.csv` with columns `id,name,model_id,group_id/id,operation,domain`). "
             "Empty `group_id/id` = global restriction (e.g. multi-company); non-empty `group_id/id` = group permission with "
             "optional `domain`.",
@@ -79,6 +109,17 @@ def _check_record(
                     f"Action `{rid}` uses `tree` in `view_mode` (`{fe.text}`).",
                     "Replace `tree` with `list` in `view_mode`.",
                 )
+        opened = (fe.text or "").strip() if (model, name) == ("ir.actions.act_window", "res_model") else ""
+        if opened and scope.model(opened) is None:
+            missing = scope.missing_model(opened)
+            report.add(
+                missing.severity,
+                "view",
+                rel,
+                fe.sourceline,
+                f"Action `{rid}` opens the model `{opened}`: {missing.reason}.",
+                missing.fix or f"Check the name with `odoo_search('{opened}', '{scope.db.version}', kind='model')`.",
+            )
         hint = renamed_field_hint(model, name, vnum)
         if hint:
             report.add(

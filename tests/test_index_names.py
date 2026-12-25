@@ -36,3 +36,14 @@ def test_field_with_a_type_annotation(odoo19):
 
 def test_field_that_delegates_counts_like_inherits(odoo19):
     assert odoo19.get_model("ir.cron")["inherits_map"] == {"ir.actions.server": "action_id"}
+
+
+def test_module_that_makes_a_model_use_a_mixin(odoo19):
+    assert odoo19.model_parents("sale.order") == [("mail.thread", "sale"), ("rating.mixin", "sale_rating")]
+
+
+def test_view_that_odoo_creates_for_a_web_page(odoo19):
+    view = odoo19.resolve_view("website.thanks_ir_ui_view")
+    assert (view["view_type"], "Thank you" in view["arch"]) == ("qweb", True)
+    # This page names a view that is written apart.
+    assert odoo19.get_view("website.home_page_ir_ui_view") is None

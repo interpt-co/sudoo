@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sudoo.intelligence.check_report import ModuleCheckReport
-from sudoo.intelligence.module_scope import DATA_ROOT_TAGS, ModuleScope, ModuleSource, model_of_ref, qualify
+from sudoo.intelligence.module_scope import ModuleScope
+from sudoo.intelligence.module_source import DATA_ROOT_TAGS, ModuleSource, model_of_ref, qualify
 
 _ACCESS_FILES = ("ir.model.access", "ir.access")
 
@@ -34,15 +35,20 @@ def check_manifest(module: ModuleSource, scope: ModuleScope, report: ModuleCheck
                 "same folder as this module). Otherwise correct the name.",
             )
 
+    templates = {src.rel for src in module.xml_files if src.tree is not None and src.tree.tag == "templates"}
     for rel in module.loaded_files:
+        model = _csv_model(Path(rel))
         if not (module.path / rel).is_file():
             add("critical", f"Manifest data file missing on disk: '{rel}'")
-        if rel.startswith("static/") and rel.endswith(".xml"):
+        elif rel in templates:
             add(
                 "critical",
-                f"Static OWL template '{rel}' listed in manifest 'data' instead of 'assets'.",
-                "Move static/src/**/*.xml to 'assets': {'web.assets_backend': [...]}.",
+                f"'{rel}' holds templates for the browser, but the manifest lists it in 'data', so Odoo refuses it.",
+                "List it in 'assets' instead: {'web.assets_backend': [...]}.",
             )
+        elif model and model not in _ACCESS_FILES and scope.model(model) is None:
+            missing = scope.missing_model(model)
+            add(missing.severity, f"'{rel}' holds records of the model `{model}`: {missing.reason}.", missing.fix)
 
     _check_unlisted_files(module, scope, report)
 

@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.intelligence.v4_validator import check_custom_module
-from tests.odoo_tree import make_snapshot, odoo_file, view, write_module
+from tests.odoo_tree import make_revision_1, make_snapshot, odoo_file, page, view, write_module
 
 HEADER = "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n"
 
@@ -143,6 +144,82 @@ def test_change_can_build_on_an_earlier_change_of_the_module(odoo19, tmp_path):
     assert "finds nothing" in message
 
 
+def test_change_to_a_view_that_is_switched_off(odoo19, tmp_path):
+    change = '<template id="t" inherit_id="website.option"><b id="{}" position="after"><i/></b></template>'
+    good = check(odoo19, tmp_path / "good", {"views/v.xml": odoo_file(change.format("extra"))}, depends=["website"])
+    assert (good.findings, good.anchors_verified) == ([], 1)
+    bad = check(odoo19, tmp_path / "bad", {"views/v.xml": odoo_file(change.format("gone"))}, depends=["website"])
+    assert "finds nothing in `website.home`" in found(bad)[0]
+
+
+def test_view_that_odoo_creates_for_a_web_page(odoo19, tmp_path):
+    change = '<template id="{0}_change" inherit_id="{0}_ir_ui_view"><xpath expr="//{1}" position="after"/></template>'
+    files = {
+        "views/v.xml": odoo_file(
+            change.format("website.thanks", "p"),
+            page("mine", "<t><h1>Mine</h1></t>"),
+            change.format("mine", "h1"),
+        )
+    }
+    report = check(odoo19, tmp_path / "good", files, depends=["website"])
+    assert (report.findings, report.anchors_verified) == ([], 2)
+    files["views/v.xml"] = odoo_file(change.format("website.thanks", "h1"), change.format("website.home_page", "p"))
+    messages = found(check(odoo19, tmp_path / "bad", files, depends=["website"]))
+    assert "finds nothing in `website.thanks_ir_ui_view`" in messages[0]
+    assert "`website.home_page_ir_ui_view`, but it does not exist" in messages[1]
+
+
+@pytest.mark.parametrize(
+    ("version", "change", "refused"),
+    [
+        ("19.0", '<page string="Other Info" position="inside"><field name="name"/></page>', "string"),
+        ("19.0", '<xpath expr="//page[@string=\'Other Info\']" position="inside"/>', "string"),
+        ("16.0", '<xpath expr="//page[@title=\'Other Info\']" position="inside"/>', "title"),
+        ("18.0", '<xpath expr="//page[@value=\'1\']" position="inside"/>', "value"),
+        ("19.0", '<xpath expr="//page[@value=\'1\']" position="inside"/>', ""),
+        ("19.0", '<page name="info" position="attributes"><attribute name="string">Info</attribute></page>', ""),
+    ],
+)
+def test_translated_text_cannot_say_where_a_change_goes(tmp_path, version, change, refused):
+    form = view("form", '<form><page name="info" string="Other Info" value="1"/></form>')
+    files = {"views/v.xml": odoo_file(form, view("change", change, inherit="form"))}
+    messages = found(check(make_snapshot(tmp_path, version), tmp_path, files))
+    assert [f"looks for the text of `{refused}`" in m for m in messages] == ([True] if refused else [])
+    if refused == "string":
+        assert "Use the name of the element: `//page[@name='info']`" in messages[0]
+
+
+def test_change_names_the_model_of_the_screen(odoo19, tmp_path):
+    change = '<field name="partner_id" position="after"><field name="nonsense"/></field>'
+    other = view("change", change, model="sale.order.line", inherit="sale.view_order_form")
+    report = check(odoo19, tmp_path / "other", {"views/v.xml": odoo_file(other)})
+    [message] = found(report)
+    assert "names the model `sale.order.line`, so Odoo leaves the change out" in message
+    assert '<field name="model">sale.order</field>' in message
+    assert report.anchors_verified == 0
+
+    without = other.replace('<field name="model">sale.order.line</field>', "")
+    [message] = found(check(odoo19, tmp_path / "without", {"views/v.xml": odoo_file(without)}))
+    assert "names no model, so Odoo refuses it" in message
+    # A separate copy of a screen can show another model.
+    fields = '<xpath expr="//field[@name=\'order_line\']" position="replace"/>'
+    copy = view(
+        "copy", fields, model="crm.lead", inherit="sale.view_order_form", extra='<field name="mode">primary</field>'
+    )
+    assert found(check(odoo19, tmp_path / "copy", {"views/v.xml": odoo_file(copy)}, depends=["sale_crm"])) == []
+
+    # Odoo shows it all the same when something opens it by its id.
+    opened = view("lead_form", fields, model="crm.lead", inherit="sale.view_order_form")
+    code = "class Order(models.Model):\n    _inherit = 'sale.order'\n    def go(self): return self.env.ref('my_module.lead_form')\n"
+    files = {"views/v.xml": odoo_file(opened), "models/a.py": f"from odoo import models\n{code}"}
+    report = check(odoo19, tmp_path / "opened", files, depends=["sale_crm"])
+    assert (report.findings, report.anchors_verified) == ([], 1)
+    files["views/v.xml"] = odoo_file(
+        opened.replace('position="replace"/>', "position=\"replace\"><field name='gone'/></xpath>")
+    )
+    assert "`gone` of `crm.lead`" in found(check(odoo19, tmp_path / "wrong", files, depends=["sale_crm"]))[0]
+
+
 def test_short_parent_id_means_a_view_of_the_module_itself(odoo19, tmp_path):
     own = view("view_order_form", '<form><field name="crew"/></form>', model="my.crew")
     change = view("change", '<field name="crew" position="after"/>', model="my.crew", inherit="view_order_form")
@@ -174,6 +251,20 @@ def test_place_and_field_from_a_module_that_is_not_a_dependency(odoo19, tmp_path
     assert len(messages) == 2
     assert all("Add 'sale_crm' to 'depends'" in m for m in messages)
     assert found(check(odoo19, tmp_path / "with", files, depends=["sale_crm"])) == []
+
+
+def test_place_that_another_module_takes_away_again(odoo19, tmp_path):
+    change = order_form('<button name="sign" position="after"><button name="x" type="object"/></button>')
+    [message] = found(check(odoo19, tmp_path, {"views/v.xml": odoo_file(change)}))
+    assert "Add 'sale_sign' to 'depends'" in message
+
+
+def test_field_of_a_mixin_comes_from_the_module_that_uses_the_mixin(odoo19, tmp_path):
+    files = {"models/a.py": computed('"rating_count"')}
+    for name, depends in (("none", ["sale"]), ("mixin", ["sale", "rating"])):
+        [message] = found(check(odoo19, tmp_path / name, files, depends=depends))
+        assert "Add 'sale_rating' to 'depends'" in message
+    assert found(check(odoo19, tmp_path / "right", files, depends=["sale_rating"])) == []
 
 
 def test_field_of_a_module_that_installs_itself_is_a_warning(odoo19, tmp_path):
@@ -215,6 +306,72 @@ def test_field_names_in_views_are_looked_up_in_the_right_model(odoo19, tmp_path)
     assert any("`partner_id` of `sale.order.line`" in m for m in messages)
     assert any("`colour` of `sale.order`" in m for m in messages)
     assert len(messages) == 2
+
+
+def test_field_that_the_module_points_to_another_model(odoo19, tmp_path):
+    code = """
+    from odoo import api, fields, models
+    class Item(models.Model):
+        _name = "my.item"
+        order_id = fields.Many2one("sale.order")
+        shade = fields.Char()
+    class Order(models.Model):
+        _inherit = "sale.order"
+        order_line = fields.One2many({}"order_id")
+        x = fields.Char(compute="_compute_x")
+        @api.depends("order_line.{}")
+        def _compute_x(self): pass
+    """
+    screen = '<form><field name="order_line"><list><field name="{}"/></list></field></form>'
+    access = {"security/ir.model.access.csv": HEADER + "a,a,model_my_item,,1,1,1,1\n"}
+
+    def messages(folder: str, comodel: str, name: str) -> list[str]:
+        files = {"models/a.py": code.format(comodel, name), "views/v.xml": odoo_file(view("v", screen.format(name)))}
+        return found(check(odoo19, tmp_path / folder, {**files, **access}))
+
+    assert messages("own", '"my.item", ', "shade") == []
+    assert ["`description` of `my.item`" in m for m in messages("gone", '"my.item", ', "description")] == [True, True]
+    # Nothing in the code tells which model it is.
+    assert messages("unknown", "get_model(), ", "shade") == []
+
+
+def test_field_that_only_changes_its_label_keeps_its_model(odoo19, tmp_path):
+    code = '_inherit = "sale.order"\norder_line = fields.One2many(string="Items")\n'
+    use = 'x = fields.Char(compute="_x")\n@api.depends("order_line.{}")\ndef _x(self): pass'
+    assert found(check(odoo19, tmp_path / "ok", {"models/a.py": model(code + use.format("description"))})) == []
+    [message] = found(check(odoo19, tmp_path / "bad", {"models/a.py": model(code + use.format("shade"))}))
+    assert "`shade` of `sale.order.line`" in message
+
+
+@pytest.mark.parametrize(
+    ("inherit", "name", "wrong"),
+    [
+        ('["mail.thread"] + ["rating.mixin"]', "rating_count", 0),
+        ("MIXINS", "rating_count", 0),
+        ("[*MIXINS]", "rating_count", 0),
+        ("('mail.thread', 'rating.mixin')", "rating_count", 0),
+        ("MIXINS", "colour", 1),
+        ("find_mixins()", "colour", 0),
+        ('["mail.thread"] if NEW else ["no.such.mixin"]', "colour", 0),
+    ],
+)
+def test_parents_that_are_not_written_as_a_plain_list(odoo19, tmp_path, inherit, name, wrong):
+    code = "LABELS = {('a', 'b'): [1]}\nMIXINS = ['mail.thread', 'rating.mixin']\n" + computed(
+        f'"{name}"', f'_name = "my.a"\n_inherit = {inherit}'
+    )
+    files = {"models/a.py": code, "security/ir.model.access.csv": HEADER + "a,a,model_my_a,,1,1,1,1\n"}
+    report = check(odoo19, tmp_path, files, depends=["mail", "rating"])
+    assert (len(found(report)), found(report, "warning")) == (wrong, [])
+
+
+def test_class_that_does_not_say_which_model_it_changes(odoo19, tmp_path):
+    files = {
+        "models/a.py": model("_inherit = find_model()\ncolour = fields.Char()"),
+        "models/b.py": computed('"colour"'),
+    }
+    report = check(odoo19, tmp_path, files)
+    assert found(report) == []
+    assert "cannot tell which model the class `Thing` changes" in found(report, "warning")[0]
 
 
 def test_renamed_field_gets_the_new_name(odoo19, tmp_path):
@@ -272,6 +429,32 @@ def test_model_that_does_not_exist(odoo19, tmp_path):
     assert "`sale.ordr`: it does not exist in Odoo 19.0" in found(report)[0]
 
 
+def test_model_that_is_not_installed(odoo19, tmp_path):
+    files = {
+        "models/a.py": model(
+            '_inherit = "sale.order"\nlead_id = fields.Many2one("crm.lead")\nx = fields.Many2one("a.b")'
+        ),
+        "data/a.xml": odoo_file(
+            '<record id="a" model="crm.lead"><field name="name">A</field><field name="gone">A</field></record>',
+            '<record id="b" model="foo.bar"><field name="name">A</field></record>',
+            '<function model="crm.lead" name="search"/>',
+            '<record id="c" model="ir.actions.act_window"><field name="res_model">crm.lead</field></record>',
+        ),
+        "data/crm.lead.csv": "id,name\na,A\n",
+    }
+    messages = "\n".join(sorted(found(check(odoo19, tmp_path / "without", files))))
+    assert messages.count("Add 'sale_crm' to 'depends'") == 4
+    assert messages.count("does not exist in Odoo 19.0") == 2
+    assert "The field `lead_id` points to the model `crm.lead`" in messages
+    assert '`<record model="crm.lead">` (and 1 more in this file): it comes from' in messages
+    assert '`<record model="foo.bar">`: it does not exist' in messages
+    assert "Action `c` opens the model `crm.lead`" in messages
+    assert "'data/crm.lead.csv' holds records of the model `crm.lead`" in messages
+    del files["models/a.py"]
+    [gone, unknown] = found(check(odoo19, tmp_path / "with", files, depends=["sale_crm"]))
+    assert "`gone` of `crm.lead`" in gone + unknown and "foo.bar" in gone + unknown
+
+
 # ---------------------------------------------------------------------------
 # What the check cannot see
 # ---------------------------------------------------------------------------
@@ -324,6 +507,41 @@ def test_other_custom_module_in_the_same_folder_is_read(odoo19, tmp_path):
     }
     report = check(odoo19, tmp_path, files, depends=["crew"])
     assert report.findings == []
+
+
+def test_custom_module_beside_this_one_that_depends_forgets(odoo19, tmp_path):
+    write_module(
+        tmp_path / "addons",
+        "crew",
+        {
+            "models/a.py": """
+            from odoo import fields, models
+            class Order(models.Model):
+                _inherit = "sale.order"
+                crew_id = fields.Many2one("crew.crew")
+            class Crew(models.Model):
+                _name = "crew.crew"
+                name = fields.Char()
+            """,
+            "views/v.xml": odoo_file(order_form('<header position="after"><page name="crew"/></header>')),
+            "security/g.xml": odoo_file('<record id="group_crew" model="res.groups"/>'),
+        },
+        depends=["sale"],
+        data=["views/v.xml", "security/g.xml"],
+    )
+    files = {
+        "models/a.py": computed('"crew_id.name"'),
+        "models/b.py": model('_inherit = "crew.crew"\ncolour = fields.Char()'),
+        "views/v.xml": odoo_file(
+            order_form('<page name="crew" position="inside"><field name="name"/></page>'),
+            view("more", '<page name="crew" position="after"/>', inherit="crew.form"),
+        ),
+        "security/ir.model.access.csv": HEADER + "a,a,sale.model_sale_order,crew.group_crew,1,1,1,1\n",
+    }
+    messages = found(check(odoo19, tmp_path, files))
+    assert len(messages) == 5
+    assert all("comes from the module `crew` in the same folder" in m for m in messages), messages
+    assert all("Add 'crew' to 'depends'" in m for m in messages)
 
 
 def test_custom_field_made_in_the_database_is_never_an_error(odoo19, tmp_path):
@@ -455,6 +673,30 @@ def test_files_that_the_manifest_forgets(odoo19, tmp_path):
     assert len(warnings) == 4
 
 
+def test_xml_file_in_the_static_folder(odoo19, tmp_path):
+    record = '<record id="p" model="res.partner"><field name="{}">A</field></record>'
+    files = {"static/shapes/a.xml": odoo_file(record.format("name"))}
+    assert check(odoo19, tmp_path / "data", files).findings == []
+    files = {"static/shapes/a.xml": odoo_file(record.format("nickname"))}
+    assert "`nickname` of `res.partner`" in found(check(odoo19, tmp_path / "checked", files))[0]
+    [message] = found(check(odoo19, tmp_path / "templates", {"static/src/a.xml": "<templates/>"}))
+    assert "List it in 'assets' instead" in message
+
+
+def test_only_files_that_odoo_runs_are_migration_scripts(odoo19, tmp_path):
+    files = {
+        "migrations/__init__.py": "",
+        "migrations/19.0.1.0/__init__.py": "",
+        "migrations/19.0.1.0/tools.py": "def rename(cr): pass\n",
+        "migrations/19.0.1.0/pre-names.py": "def migrate(cr, version): pass\n",
+        "migrations/19.0.1.0/end-clean.py": "from odoo.addons.my_module.tools import clean as migrate\n",
+    }
+    assert check(odoo19, tmp_path / "good", files).findings == []
+    files["upgrades/19.0.1.1/post-names.py"] = "def upgrade(cr, version): pass\n"
+    [message] = found(check(odoo19, tmp_path / "bad", files))
+    assert "upgrades/19.0.1.1/post-names.py:1: Migration script missing" in message
+
+
 def test_access_rows_of_wizards_and_names_with_an_underscore(odoo19, tmp_path):
     files = {
         "models/a.py": model('_name = "library_book.loan"'),
@@ -530,11 +772,16 @@ def test_wizard_path_ends_at_the_first_normal_model(odoo19, tmp_path):
 
 def test_older_data_never_makes_a_missing_name_an_error(tmp_path):
     db = make_snapshot(tmp_path)
-    db.data_revision = 1
+    db.close()
+    make_revision_1(db.path)
+    db = V4SnapshotDB(db.path)
     files = {
-        "models/a.py": computed('"colour", "order_line.tax_id"'),
-        "views/v.xml": odoo_file(order_form('<field name="colour" position="after"/>')),
+        "models/a.py": computed('"colour", "order_line.tax_id", "opportunity_id"'),
+        "views/v.xml": odoo_file(
+            order_form('<field name="colour" position="after"/>', '<field name="opportunity_id" position="after"/>'),
+            '<template id="t" inherit_id="website.thanks_ir_ui_view"><p position="after"/></template>',
+        ),
     }
-    report = check(db, tmp_path, files)
+    report = check(db, tmp_path, files, depends=["sale", "website"])
     assert ["tax_ids" in m for m in found(report)] == [True]  # known for certain, whatever the data says
-    assert ["older edition" in m for m in found(report, "warning")] == [True, True]
+    assert ["older edition" in m for m in found(report, "warning")] == [True] * 5

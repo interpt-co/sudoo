@@ -16,9 +16,17 @@ from typing import Any
 from lxml import etree
 
 from sudoo.intelligence.check_report import ModuleCheckReport
-from sudoo.intelligence.module_scope import Missing, ModuleScope, ModuleSource, qualify
-from sudoo.intelligence.view_inheritance import CombinedView, combine_views, describe_change
-from sudoo.intelligence.view_records import read_view
+from sudoo.intelligence.module_scope import Missing, ModuleScope
+from sudoo.intelligence.module_source import ModuleSource, qualify
+from sudoo.intelligence.view_inheritance import (
+    CombinedView,
+    ViewChangeError,
+    combine_views,
+    describe_change,
+    find_target,
+)
+from sudoo.intelligence.view_records import read_view, view_id, view_nodes
+from sudoo.intelligence.view_syntax import check_syntax, translated_attribute
 from sudoo.knowledge.renamed_fields import renamed_field_hint
 
 # Marks a field that the view under test puts on the screen, with its line in the file.
@@ -27,6 +35,9 @@ _LINE = "sudoo-line"
 _SUBVIEWS = frozenset({"form", "list", "tree", "kanban", "graph", "pivot", "calendar", "search", "activity", "gantt"})
 # The view types for which Odoo has an official format file.
 _RNG_TYPES = frozenset({"list", "tree", "search", "calendar", "pivot", "graph", "activity"})
+
+# With these attributes an element says its own id, or which view it changes.
+_ID_ATTRIBUTES = ("id", "inherit_id", "t-name")
 
 View = dict[str, Any]
 
@@ -61,7 +72,7 @@ class ViewChecker:
                 for _, node in _view_nodes(source):
                     self._load(node, source.name)
         # In which file each view of the module is written, to tell a wrong name from a wrong order.
-        written = {qualify(node.get("id") or "", module.name): rel for rel, node in _view_nodes(module)}
+        written = {qualify(view_id(node), module.name): rel for rel, node in _view_nodes(module)}
         self._file_of = {xml_id: rel for xml_id, rel in written.items() if xml_id.startswith(f"{module.name}.")}
 
     # ------------------------------------------------------------------
@@ -70,7 +81,7 @@ class ViewChecker:
 
     def _load(self, node: etree._Element, module: str) -> View | None:
         """Add a view, or change the one that has this external id already, as Odoo does."""
-        xml_id = qualify(node.get("id") or "", module)
+        xml_id = qualify(view_id(node), module)
         if not xml_id:
             return None
         values = read_view(node, module)
@@ -91,6 +102,16 @@ class ViewChecker:
         row = self.db.get_view(xml_id)
         return row if row and row["source_module"] in (installed or self.scope.installed) else None
 
+    def _lineage(self, view: View, installed: frozenset[str] | None = None) -> list[View]:
+        """A view with all the views it builds on, the original one first. Empty when one of them is not there."""
+        lineage = [view]
+        while lineage[0]["inherit_id"]:
+            parent = self._view(lineage[0]["inherit_id"], installed)
+            if parent is None or any(parent["xml_id"] == v["xml_id"] for v in lineage):
+                return []
+            lineage.insert(0, parent)
+        return lineage
+
     def _screen(
         self,
         view: View,
@@ -99,12 +120,11 @@ class ViewChecker:
     ) -> CombinedView | None:
         """The screen a view belongs to with everything loaded so far, or None when its base cannot be read."""
         installed = installed or self.scope.installed
-        lineage = [view]
-        while lineage[0]["inherit_id"]:
-            parent = self._view(lineage[0]["inherit_id"], installed)
-            if parent is None or any(parent["xml_id"] == v["xml_id"] for v in lineage):
-                return None
-            lineage.insert(0, parent)
+        lineage = self._lineage(view, installed)
+        if not lineage:
+            return None
+        # A view can change one that is switched off, such as an option of the web shop. It counts as switched on here.
+        needed = {v["xml_id"] for v in lineage}
 
         def changes_of(parent: View) -> list[View]:
             rows = [
@@ -113,6 +133,7 @@ class ViewChecker:
                 if row["source_module"] in installed and row["xml_id"] not in self._own
             ]
             rows += [v for v in self._own.values() if v["inherit_id"] == parent["xml_id"] and v["xml_id"] != without]
+            rows = [{**row, "active": 1} if row["xml_id"] in needed else row for row in rows]
             return sorted(rows, key=lambda row: row["priority"])
 
         lineage = [v for v in lineage if v["mode"] == "primary"]
@@ -131,9 +152,11 @@ class ViewChecker:
         if view is None or arch is None or not view["active"]:
             return
         if not _is_page(view):
-            self._check_syntax(rel, node, arch)
+            check_syntax(rel, node, arch, self.db.version, self.report)
         if view["inherit_id"] and self._view(view["inherit_id"]) is None:
             self._report_missing_parent(rel, node, view)
+            return
+        if not self._check_model(rel, node, view):
             return
 
         anchors = _changes(arch) if view["inherit_id"] else []
@@ -144,6 +167,8 @@ class ViewChecker:
             text = "the screen it belongs to cannot be read, so it was not checked"
             self._report("warning", "xpath", rel, node, view, text, self.db.outdated_note)
             return
+        if not any(applied["xml_id"] == view["xml_id"] for applied in screen.applied):
+            return  # a view it builds on does not belong to the screen, and that one is reported
         if view["inherit_id"]:
             self.report.anchors_verified += len(anchors)
             self._check_changes(rel, arch, view, screen)
@@ -155,63 +180,6 @@ class ViewChecker:
         self, severity: str, category: str, rel: str, node: etree._Element, view: View, text: str, fix: str = ""
     ) -> None:
         self.report.add(severity, category, rel, node.sourceline, f"View `{view['xml_id']}`: {text}.", fix)
-
-    def _check_syntax(self, rel: str, node: etree._Element, arch: etree._Element) -> None:
-        """Tags and attributes that this Odoo version does not know, or not any more."""
-        found: dict[str, list[int]] = {}
-        for element in arch.iterdescendants(etree.Element):
-            changed = (
-                element.get("name") if element.tag == "attribute" and (element.text or element.get("add")) else None
-            )
-            if element.tag in ("tree", "list"):
-                found.setdefault(element.tag, []).append(element.sourceline)
-            if element.get("attrs") or element.get("states") or changed in ("attrs", "states"):
-                found.setdefault("attrs", []).append(element.sourceline)
-            if element.get("t-name") == "kanban-box":
-                found.setdefault("kanban-box", []).append(element.sourceline)
-
-        def report(kind: str, severity: str, text: str, fix: str) -> None:
-            if kind in found:
-                lines = ", ".join(str(line) for line in dict.fromkeys(found[kind]))
-                message = f"View `{node.get('id') or ''}` {text} (line {lines})."
-                self.report.add(severity, "view", rel, found[kind][0], message, fix)
-
-        version = self.db.version
-        if self.vnum >= 18.0:
-            report(
-                "tree",
-                "critical",
-                f"uses the old `<tree>` tag, which Odoo {version} rejects",
-                "Replace `<tree>` with `<list>` (including inside xpaths!).",
-            )
-        else:
-            report(
-                "list",
-                "critical",
-                f"uses the `<list>` tag, which exists only from Odoo 18.0 and not in {version}",
-                "Replace `<list>` with `<tree>`.",
-            )
-        if self.vnum >= 17.0:
-            report(
-                "attrs",
-                "critical",
-                "uses `attrs` or `states`, which Odoo 17.0 removed",
-                'Replace with inline Python expressions: `invisible="..."`, `readonly="..."`, `required="..."`.',
-            )
-        if self.vnum >= 19.0:
-            report(
-                "kanban-box",
-                "critical",
-                'uses `t-name="kanban-box"`, which Odoo 19.0 removed: the screen does not open',
-                'Use `<t t-name="card">`.',
-            )
-        elif self.vnum >= 18.0:
-            report(
-                "kanban-box",
-                "warning",
-                'uses `t-name="kanban-box"`, which still works in Odoo 18.0 but not in 19.0',
-                'Nothing has to change now. New screens use `<t t-name="card">`.',
-            )
 
     # ------------------------------------------------------------------
     # The places a change points at
@@ -237,14 +205,64 @@ class ViewChecker:
             self._report("critical", "xpath", rel, node, view, text + "this module has no such view", fix)
         else:
             row = self.db.get_view(parent)
-            missing = self.scope.missing(parent, [row["source_module"]] if row else [])
+            missing = self.scope.missing(
+                parent,
+                [row["source_module"]] if row else [],
+                lambda source: any(qualify(view_id(n), source.name) == parent for _, n in _view_nodes(source)),
+            )
             if row is None and rel not in self.module.data_files:
                 missing = Missing("warning", "it is not in this snapshot, which leaves out Odoo's demo data", "")
             self._report(missing.severity, "xpath", rel, node, view, text + missing.reason, missing.fix)
 
+    def _check_model(self, rel: str, node: etree._Element, view: View) -> bool:
+        """Whether the model of a view fits, so that it can be tested on its screen."""
+        lineage = self._lineage(view)
+        if not lineage:
+            return True
+        is_page = _is_page(lineage[0])  # a web page or a document has no model
+        parent = lineage[-2] if len(lineage) > 1 else view
+        right, given = parent["model"], view["model"]
+        write = f'Write `<field name="model">{right}</field>`.'
+        if not given and not is_page:
+            fix = write if right else "Name the model of the screen."
+            self._report("critical", "view", rel, node, view, "it names no model, so Odoo refuses it", fix)
+            return False
+        # When another screen has no model here, this check does not know it.
+        if given == right or view["mode"] == "primary" or not (right or is_page):
+            return True
+        # Odoo leaves it out of the screen it changes. It shows only where something opens it by its id.
+        view["mode"] = "primary"
+        if self._is_opened(view["xml_id"]):
+            return True
+        text = (
+            f"it changes `{parent['xml_id']}`, which belongs to {f'the model `{right}`' if right else 'no model'}, but "
+            f"it names {f'the model `{given}`' if given else 'none'}, so Odoo leaves the change out without a word"
+        )
+        separate = 'If it is meant as a screen of its own, add `<field name="mode">primary</field>`.'
+        fix = f"{write if right else 'Leave the model out.'} {separate}"
+        self._report("critical", "view", rel, node, view, text, fix)
+        return False
+
+    def _is_opened(self, xml_id: str) -> bool:
+        """Whether the module names a view anywhere else than in the view itself and in the changes to it."""
+        name = re.compile(rf"\b{re.escape(xml_id.partition('.')[2])}\b")
+        if any(name.search(src.text) for src in self.module.python_files):
+            return True
+        return any(
+            name.search(value or "")
+            for src in self.module.xml_files
+            if src.tree is not None
+            for element in src.tree.iter(etree.Element)
+            if not (element.tag == "field" and element.get("name") in ("inherit_id", "name"))
+            for value in (element.text, *(value for key, value in element.attrib.items() if key not in _ID_ATTRIBUTES))
+        )
+
     def _check_changes(self, rel: str, arch: etree._Element, view: View, screen: CombinedView) -> None:
         base = screen.applied[0]["xml_id"]
+        reported = self._check_selectors(rel, arch, view, screen)
         for refusal in _refusals(screen, view, arch):
+            if refusal.change in reported:
+                continue
             change = refusal.reason.partition("element to move for ")[2] or refusal.change
             name = f"View `{view['xml_id']}`: `{change}`"
             if not refusal.nothing_found:
@@ -252,7 +270,11 @@ class ViewChecker:
                 continue
             fields = re.findall(r"(?:@name=|^<field name=)['\"](\w+)", change)
             custom = next((field for field in fields if field.startswith("x_")), "")
-            missing = self.scope.missing(custom, self._modules_that_place(view, arch, refusal.change))
+            missing = self.scope.missing(
+                custom,
+                self._modules_that_place(view, arch, refusal.change),
+                lambda source, change=refusal.change: self._is_placed_by(source, view, arch, change),
+            )
             self.report.add(
                 missing.severity,
                 "xpath",
@@ -275,16 +297,53 @@ class ViewChecker:
         return ""
 
     def _modules_that_place(self, view: View, arch: etree._Element, change: str) -> list[str]:
-        """The first Odoo module outside `depends` that puts the element on the screen, if there is one."""
-        everywhere = self._screen(view, frozenset(self.db.module_depends()))
-        if everywhere is None or _refusals(everywhere, view, arch, change):
-            return []
-        for module in dict.fromkeys(v["source_module"] for v in everywhere.applied if v["xml_id"] not in self._own):
-            if module not in self.scope.installed:
-                screen = self._screen(view, self.scope.installed_with(module))
-                if screen and not _refusals(screen, view, arch, change):
-                    return [module]
+        """The Odoo module outside `depends` that puts the element on the screen, if there is one."""
+        everywhere = None if self.db.outdated_note else self._screen(view, frozenset(self.db.module_depends()))
+        changing = (
+            [v["source_module"] for v in everywhere.applied if v["xml_id"] not in self._own] if everywhere else []
+        )
+        for module in self.scope.nearest(name for name in changing if name not in self.scope.installed):
+            screen = self._screen(view, self.scope.installed_with(module))
+            if screen and not _refusals(screen, view, arch, change):
+                return [module]
         return []
+
+    def _is_placed_by(self, source: ModuleSource, view: View, arch: etree._Element, change: str) -> bool:
+        """Whether the views of another custom module put the element on the screen."""
+        own = self._own
+        self._own = {}
+        for _, node in _view_nodes(source):
+            self._load(node, source.name)
+        self._own |= own
+        screen = self._screen(view)
+        self._own = own
+        return screen is not None and not _refusals(screen, view, arch, change)
+
+    def _check_selectors(self, rel: str, arch: etree._Element, view: View, screen: CombinedView) -> set[str]:
+        """Report the changes that look for a translated text, and return them."""
+        reported = set()
+        for change in arch.iterdescendants(etree.Element):
+            attribute = translated_attribute(change, self.db.version) if change.get("position") else ""
+            if not attribute:
+                continue
+            reported.add(describe_change(change))
+            try:
+                target = find_target(screen.root, change)
+            except ViewChangeError:
+                target = None
+            name = target.get("name") if target is not None else ""
+            self.report.add(
+                "critical",
+                "xpath",
+                rel,
+                change.sourceline,
+                f"View `{view['xml_id']}`: `{describe_change(change)}` looks for the text of `{attribute}`. Odoo "
+                "translates that text, so it refuses to find a place with it.",
+                f"Use the name of the element: `//{target.tag}[@name='{name}']`."
+                if name
+                else "Use the name of the element, or its place, such as `//notebook/page[2]`.",
+            )
+        return reported
 
     # ------------------------------------------------------------------
     # Field names and the official format
@@ -382,13 +441,7 @@ def _refusals(screen: CombinedView | None, view: View, arch: etree._Element, cha
 
 def _view_nodes(module: ModuleSource) -> list[tuple[str, etree._Element]]:
     """Every view of a module with its file, in the order Odoo loads them."""
-    return [
-        (src.rel, node)
-        for src in module.xml_files
-        if src.tree is not None
-        for node in src.tree.iter("template", "record")
-        if node.tag == "template" or node.get("model") == "ir.ui.view"
-    ]
+    return [(src.rel, node) for src in module.xml_files if src.tree is not None for node in view_nodes(src.tree)]
 
 
 def _arch_node(node: etree._Element) -> etree._Element | None:

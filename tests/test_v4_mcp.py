@@ -62,6 +62,23 @@ def _make_mini_odoo_tree(root: Path, version: str = "19.0") -> Path:
     (base / "__manifest__.py").write_text(
         '{"name": "Base", "version": "19.0.1.0", "depends": [], "data": ["security/base_groups.xml"]}', encoding="utf-8"
     )
+    (base / "models").mkdir()
+    (base / "models" / "ir.py").write_text(
+        """from odoo import fields, models
+
+class View(models.Model):
+    _name = "ir.ui.view"
+    name = fields.Char()
+    model = fields.Char()
+    arch = fields.Text()
+    inherit_id = fields.Many2one("ir.ui.view")
+
+class Groups(models.Model):
+    _name = "res.groups"
+    name = fields.Char()
+""",
+        encoding="utf-8",
+    )
     (base / "security").mkdir(parents=True, exist_ok=True)
     (base / "security" / "base_groups.xml").write_text(
         """<odoo>
@@ -229,7 +246,7 @@ def test_v4_build_query_provenance_and_xpath(tmp_path: Path):
     db_path = tmp_path / "19.0.sqlite"
     stats = build_v4_snapshot(vroot, "19.0", db_path)
     assert stats["modules"] == 3
-    assert stats["models"] == 2
+    assert stats["models"] == 4
     assert stats["js_components"] == 1
     assert stats["security_access"] == 1
     assert stats["security_privileges"] == 1

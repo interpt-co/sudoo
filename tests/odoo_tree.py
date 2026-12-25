@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 from textwrap import dedent
 
@@ -60,6 +61,13 @@ def view(xml_id: str, arch: str, *, model: str = "sale.order", inherit: str = ""
     return (
         f'<record id="{xml_id}" model="ir.ui.view"><field name="name">{xml_id}</field>'
         f'<field name="model">{model}</field>{parent}{extra}<field name="arch" type="xml">{arch}</field></record>'
+    )
+
+
+def page(xml_id: str, content: str) -> str:
+    return (
+        f'<record id="{xml_id}" model="website.page"><field name="url">/{xml_id}</field>'
+        f'<field name="type">qweb</field><field name="arch" type="xml">{content}</field></record>'
     )
 
 
@@ -176,6 +184,87 @@ def make_snapshot(
         depends=["sale"],
         data=["views/sale.xml"],
     )
+    # Comes with sale_crm and changes the same screen before it, so it is easy to mistake for the source of the field.
+    write_module(
+        addons,
+        "sale_fleet",
+        {
+            "views/sale.xml": odoo_file(
+                view(
+                    "order_form_fleet",
+                    '<field name="name" position="attributes"><attribute name="class">big</attribute></field>',
+                    inherit="sale.view_order_form",
+                    extra='<field name="priority">5</field>',
+                )
+            )
+        },
+        depends=["sale_crm"],
+        data=["views/sale.xml"],
+    )
+    # Puts a button in the header that sale_crm removes, so no database with every module has the button.
+    write_module(
+        addons,
+        "sale_sign",
+        {
+            "views/sale.xml": odoo_file(
+                view(
+                    "order_form_sign",
+                    '<header position="inside"><button name="sign" type="object"/></header>',
+                    inherit="sale.view_order_form",
+                )
+            )
+        },
+        depends=["sale"],
+        data=["views/sale.xml"],
+    )
+    write_module(
+        addons,
+        "rating",
+        {
+            "models/rating.py": """
+            from odoo import fields, models
+            class RatingMixin(models.AbstractModel):
+                _name = "rating.mixin"
+                rating_count = fields.Integer()
+            """
+        },
+    )
+    write_module(
+        addons,
+        "sale_rating",
+        {
+            "models/sale.py": """
+            from odoo import models
+            class SaleOrder(models.Model):
+                _name = "sale.order"
+                _inherit = ["sale.order", "rating.mixin"]
+            """
+        },
+        depends=["sale", "rating"],
+    )
+    write_module(
+        addons,
+        "website",
+        {
+            "models/page.py": """
+            from odoo import fields, models
+            class Page(models.Model):
+                _name = "website.page"
+                _inherits = {"ir.ui.view": "view_id"}
+                url = fields.Char()
+                view_id = fields.Many2one("ir.ui.view")
+            """,
+            "views/pages.xml": odoo_file(
+                page("thanks", '<t t-name="website.thanks"><div id="wrap"><p>Thank you</p></div></t>'),
+                '<template id="home"><div id="wrap"/></template>',
+                '<record id="home_page" model="website.page"><field name="url">/</field>'
+                '<field name="view_id" ref="home"/></record>',
+                '<template id="option" inherit_id="home" active="False">'
+                '<div id="wrap" position="inside"><b id="extra"/></div></template>',
+            ),
+        },
+        data=["views/pages.xml"],
+    )
     write_module(
         addons,
         "sale_reminder",
@@ -230,8 +319,23 @@ def make_snapshot(
     return V4SnapshotDB(path)
 
 
+def make_revision_1(path: Path) -> None:
+    """Turn a snapshot into one as the first release published it."""
+    old = "xml_id, bare_id, model, view_type, inherit_id, priority, source_module, load_rank, file_path, line_no, arch, field_refs_json"
+    with sqlite3.connect(path) as conn:
+        conn.executescript(
+            f"""CREATE TABLE old_views AS SELECT {old} FROM views ORDER BY seq; DROP TABLE views;
+            ALTER TABLE old_views RENAME TO views; DELETE FROM views WHERE xml_id LIKE '%_ir_ui_view'; ALTER TABLE modules DROP COLUMN installs_with_json;
+            DROP TABLE model_parents; DELETE FROM meta WHERE key = 'data_revision';"""
+        )
+    conn.close()
+
+
 def _write_base(root: Path) -> None:
-    group_field = "group_ids" if float(root.name) >= 19 else "groups_id"
+    version = float(root.name)
+    group_field = "group_ids" if version >= 19 else "groups_id"
+    # A model that later versions do not have.
+    old_model = 'class Old(models.Model):\n                _name = "ir.old"' if version < 19 else ""
     write_module(
         root / "odoo" / "odoo" / "addons",
         "base",
@@ -256,6 +360,30 @@ def _write_base(root: Path) -> None:
                 _name = "ir.ui.menu"
                 name = fields.Char()
                 {group_field} = fields.Many2many("res.groups")
+            class View(models.Model):
+                _name = "ir.ui.view"
+                name = fields.Char()
+                model = fields.Char()
+                type = fields.Selection([])
+                mode = fields.Selection([])
+                active = fields.Boolean()
+                priority = fields.Integer()
+                arch = fields.Text()
+                inherit_id = fields.Many2one("ir.ui.view")
+                {group_field} = fields.Many2many("res.groups")
+            class Groups(models.Model):
+                _name = "res.groups"
+                name = fields.Char()
+            class WindowAction(models.Model):
+                _name = "ir.actions.act_window"
+                name = fields.Char()
+                res_model = fields.Char()
+                {group_field} = fields.Many2many("res.groups")
+            class ReportAction(models.Model):
+                _name = "ir.actions.report"
+                name = fields.Char()
+                {group_field} = fields.Many2many("res.groups")
+            {old_model}
             """,
             "security/groups.xml": odoo_file(
                 '<record id="group_user" model="res.groups"><field name="name">User</field></record>'

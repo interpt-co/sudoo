@@ -820,6 +820,7 @@ def build_v4_snapshot(
 
     # Aggregated model registry
     models_agg: dict[str, dict[str, Any]] = {}
+    model_parents: list[tuple[str, str, str]] = []
     all_fields: list[tuple] = []
     all_methods: list[tuple] = []
     all_constraints: list[tuple] = []
@@ -881,6 +882,8 @@ def build_v4_snapshot(
                 if inh not in agg["inherit"]:
                     agg["inherit"].append(inh)
             agg["inherits"].update(md["inherits"])
+            parents = [parent for parent in [*md["inherit"], *md["inherits"]] if parent != mname]
+            model_parents += [(mname, parent, mod_name) for parent in parents]
             if mod_name not in agg["source_modules"]:
                 agg["source_modules"].append(mod_name)
 
@@ -940,6 +943,7 @@ def build_v4_snapshot(
                 for m, d in models_agg.items()
             ],
         )
+        cur.executemany("INSERT OR IGNORE INTO model_parents VALUES (?,?,?)", model_parents)
         cur.executemany(
             "INSERT OR REPLACE INTO model_fields VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", all_fields
         )

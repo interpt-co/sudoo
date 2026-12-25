@@ -27,7 +27,8 @@ V4_SCHEMA_VERSION = 4
 # older revision still work and are replaced as soon as the new ones are published.
 # 2: views know their mode, whether they are active, their name and their creation order, and are not cut.
 #    Access rights, rules and actions carry the real name of their model, and annotated fields are there.
-#    Modules know which others make Odoo install them.
+#    Modules know which others make Odoo install them, and models which module makes them build on another one.
+#    The view that Odoo creates for a web page is there.
 V4_DATA_REVISION = 2
 
 V4_DDL = """
@@ -63,6 +64,13 @@ CREATE TABLE IF NOT EXISTS models (
     inherit_chain_json TEXT NOT NULL DEFAULT '[]',
     inherits_map_json TEXT NOT NULL DEFAULT '{}',
     source_modules_json TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE TABLE IF NOT EXISTS model_parents (
+    model_name TEXT NOT NULL,
+    parent_name TEXT NOT NULL,
+    source_module TEXT NOT NULL,
+    PRIMARY KEY (model_name, parent_name, source_module)
 );
 
 CREATE TABLE IF NOT EXISTS model_fields (
@@ -312,9 +320,13 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fts_index USING fts5(
 """
 
 
-# Gives the views of a revision 1 file the columns of revision 2. A <template> carries its mode and its
+# Gives a revision 1 file the tables and columns of revision 2. A <template> carries its mode and its
 # state in its own opening tag. For other views the file does not say it, so they count as normal changes.
-_REVISION_1_VIEWS = """
+_REVISION_1_TABLES = """
+CREATE TEMP VIEW modules AS SELECT *, '[]' AS installs_with_json FROM main.modules;
+CREATE TEMP VIEW model_parents AS
+SELECT name AS model_name, value AS parent_name, '' AS source_module FROM main.models, json_each(inherit_chain_json)
+UNION ALL SELECT name, key, '' FROM main.models, json_each(inherits_map_json);
 CREATE TEMP VIEW views AS
 SELECT v.*, '' AS name, rowid AS seq,
     CASE WHEN inherit_id = '' OR (view_type = 'qweb' AND substr(arch, 1, instr(arch, '>')) LIKE '% primary="True"%')
@@ -351,7 +363,7 @@ class V4SnapshotDB:
         self.data_revision = int(meta.get("data_revision", "1"))
         if self.data_revision < 2:
             self._conn.execute("PRAGMA temp_store = MEMORY")  # the container has a read-only disk
-            self._conn.execute(_REVISION_1_VIEWS)
+            self._conn.executescript(_REVISION_1_TABLES)
         self.built_at: str = meta.get("built_at", "")
         # The snapshots that download by themselves hold Odoo Community only.
         self.is_community: bool = "community" in (meta.get("edition"), self.source_root)
@@ -417,27 +429,21 @@ class V4SnapshotDB:
         row = self._conn.execute("SELECT installs_with_json FROM modules WHERE name = ?", (module_name,)).fetchone()
         return json.loads(row["installs_with_json"]) if row else []
 
-    def _model_row(self, model_name: str) -> sqlite3.Row | None:
-        return self._conn.execute(
-            "SELECT inherit_chain_json, inherits_map_json, source_modules_json FROM models WHERE name = ?",
-            (model_name,),
-        ).fetchone()
-
     def model_modules(self, model_name: str) -> list[str]:
         """The Odoo modules that define or extend a model, the one that defines it first."""
-        row = self._model_row(model_name)
+        row = self._conn.execute("SELECT source_modules_json FROM models WHERE name = ?", (model_name,)).fetchone()
         return json.loads(row["source_modules_json"]) if row else []
 
-    def model_parents(self, model_name: str) -> list[str]:
-        """The models a model takes fields from, through `_inherit` or `_inherits`."""
-        row = self._model_row(model_name)
-        if row is None:
-            return []
-        return [
-            m
-            for m in [*json.loads(row["inherit_chain_json"]), *json.loads(row["inherits_map_json"])]
-            if m != model_name
-        ]
+    def model_parents(self, model_name: str) -> list[tuple[str, str]]:
+        """The models a model takes fields from, through `_inherit` or `_inherits`, each with the module that says so.
+
+        Data of an older revision does not know the module: it is "" there.
+        """
+        rows = self._conn.execute(
+            "SELECT parent_name, source_module FROM model_parents WHERE model_name = ? AND parent_name != model_name",
+            (model_name,),
+        )
+        return [(r["parent_name"], r["source_module"]) for r in rows]
 
     def model_field_rows(self, model_name: str) -> list[dict[str, Any]]:
         rows = self._conn.execute(
