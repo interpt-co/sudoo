@@ -16,6 +16,7 @@ from sudoo.intelligence.v4_indexer import build_v4_snapshot
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.mcp.v2_tools import V4Registry, register_v2_tools
 from sudoo.mcp.version_diff import compare_versions
+from tests.test_snapshot_revisions import _make_revision_1
 from tests.test_v4_mcp import _make_mini_odoo_tree
 
 ACCESS_COLUMNS = "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n"
@@ -53,6 +54,18 @@ def _uom(vroot: Path, fields: str, *, category: bool) -> None:
         models += "\nclass Category(models.Model):\n    _name = 'uom.category'\n    name = fields.Char()\n"
     views = {"views/category.xml": _view("category_form", "uom.uom", '<form><field name="name"/></form>')}
     _addon(vroot, "uom", {"models/uom.py": models, **(views if category else {})})
+
+
+def _valuation(vroot: Path, product: str, added: str) -> None:
+    """A model with values of its own and a module that adds some, as in Odoo's `product` and `stock_account`."""
+    start = "from odoo import fields, models\n\n"
+    models = f"{start}class Thread(models.AbstractModel):\n    _name = 'talk.thread'\n"
+    models += "    mood = fields.Selection([('good', 'G')], compute='_compute_mood')\n"
+    models += "    def message_post(self): ...\n\n"
+    models += f"class Item(models.Model):\n    _name = 'item'\n    _inherit = ['talk.thread']\n{product}"
+    _addon(vroot, "item", {"models/item.py": models})
+    override = f"{start}class Item(models.Model):\n    _inherit = 'item'\n{added}"
+    _addon(vroot, "item_stock", {"models/item.py": override}, ("item",))
 
 
 @pytest.fixture(scope="module")
@@ -124,6 +137,34 @@ def odoo(tmp_path_factory) -> Path:
     _addon(vroot, "uom_label", {"models/uom.py": f"from odoo import fields, models\n\n{override}"}, ("uom",))
 
     old = root / "18.0"
+    _valuation(
+        old,
+        "    method = fields.Selection([('standard', 'S'), ('fifo', 'F'), ('average', 'A')])\n"
+        "    kind = fields.Selection([('goods', 'G'), ('service', 'S')])\n"
+        "    level = fields.Selection([('low', 'L')])\n"
+        "    only_added = fields.Selection([('a', 'A')])\n"
+        "    shown = fields.Selection([('a', 'A')])\n"
+        "    line_ids = fields.One2many('item', 'parent_id', domain=\"[('a','=',1)]\")\n"
+        "    total = fields.Float(compute='_compute_total')\n"
+        "    mood = fields.Selection(selection_add=[('bad', 'B')], compute='_compute_mood')\n"
+        "    display_name = fields.Char(compute='_compute_display_name')\n"
+        "    def message_post(self):\n        return super().message_post()\n",
+        "    kind = fields.Selection(selection_add=[('product', 'P')], ondelete={'product': 'cascade'})\n",
+    )
+    _valuation(
+        vroot,
+        "    method = fields.Selection([('standard', 'S'), ('average', 'A')])\n"
+        "    kind = fields.Selection([('service', 'S'), ('goods', 'G')])\n"
+        "    level = fields.Selection([('low', 'L'), *LEVELS])\n"
+        "    only_added = fields.Selection(selection_add=[('b', 'B')])\n"
+        "    shown = fields.Selection(related='parent_id.kind')\n"
+        "    line_ids = fields.One2many(comodel_name='item', inverse_name='parent_id', domain=[('a', '=', 1)])\n"
+        "    total = fields.Float(compute=lambda self: self._compute_total())\n"
+        "    mood = fields.Selection(selection_add=[('bad', 'B'), ('calm', 'C')])\n"
+        "    display_name = fields.Char(string='Item')\n",
+        "    method = fields.Selection(selection_add=[('fifo', 'F'), ('average',)], ondelete={'fifo': 'set default'})\n"
+        "    kind = fields.Selection(selection_add=[('combo', 'C')])\n",
+    )
     _uom(
         old,
         "    factor = fields.Float()\n    relative_id = fields.Many2one('uom.category', required=True)\n"
@@ -353,15 +394,69 @@ def test_the_comparison_shows_what_changed_about_a_field(diff):
     answer = diff("uom.uom")
     assert "- `relative_id`: linked model `uom.category` -> `uom.uom`\n" in answer
     assert "- `factor`: compute `none` -> `_compute_factor`; readonly `no` -> `yes`\n" in answer
-    assert "- `kind`: values `a, b` -> `a, c`" in answer
-    assert "- `state`: values `x` -> `not known`" in answer
+    assert "- `kind`: values removed `b`; values added `c`\n" in answer
+    assert "`state`: " not in answer and "does not have the values of**: `state`\n" in answer
     assert "`label`" not in answer
     assert "`convert`" not in answer  # only type hints are new
     assert "Not compared" in answer
 
 
+def test_the_comparison_counts_the_values_that_other_modules_add(diff, ask):
+    answer = diff("item")
+    assert "- `kind`: values removed `product`; values added `combo`\n" in answer
+    assert "`method`" not in answer  # one module less has `fifo` and another one adds it
+    fields = ask("odoo_model", model="item", detail="fields")
+    assert "selection=['standard', 'average', 'fifo']" in fields
+    assert "`shown`: **Selection** (related=parent_id.kind)" in fields
+
+
+def test_code_in_a_field_is_compared_as_code(diff):
+    answer = diff("item")
+    assert "`line_ids`" not in answer  # the same domain and inverse field, written in another way
+    assert "- `total`: compute `_compute_total` -> `lambda self: self._compute_total()`\n" in answer
+
+
+def test_a_field_goes_on_from_what_the_parent_model_says(diff):
+    answer = diff("item")
+    assert "- `mood`: values added `calm`\n" in answer
+    assert "`display_name`" not in answer
+
+
+def test_values_that_the_data_does_not_have_are_no_change(diff, ask):
+    answer = diff("item")
+    assert "does not have the values of**: `level`, `only_added`" in answer
+    assert "`level`: " not in answer and "`only_added`: " not in answer
+    # The values of a field that shows another field are those of the other one.
+    assert "- `shown`: related `none` -> `parent_id.kind`" in answer
+    assert "selection=set by `[('low', 'L'), *LEVELS]`" in ask("odoo_model", model="item", filter_text="level")
+
+
+def test_older_data_does_not_know_the_values_of_a_field_with_a_later_definition(diff, tmp_path):
+    for version in ("18.0", "19.0"):
+        with sqlite3.connect(tmp_path / "cache" / f"{version}.sqlite") as db:
+            db.execute("UPDATE model_fields SET attrs_json = json_remove(attrs_json, '$.selection', '$.selection_add')")
+            db.execute("UPDATE model_fields SET domain = '' WHERE domain LIKE '[(''a'', %'")
+        _make_revision_1(tmp_path / "cache" / f"{version}.sqlite")
+    answer = diff("item")
+    assert "does not have the values of**: `kind`, `level`, `method`, `mood`, `only_added`" in answer
+    assert "`kind`: " not in answer and "`method`: " not in answer and "`line_ids`" not in answer
+    assert "sudoo snapshot pull 18.0" in answer and "sudoo snapshot pull 19.0" in answer
+    assert "- `kind`: values removed `b`; values added `c`\n" in diff("uom.uom")
+
+
+def test_what_is_still_inherited_is_not_removed(diff):
+    answer = diff("item")
+    assert "## Methods (0 removed, 0 added, 0 changed)" in answer
+    assert "**Still there, but only through `talk.thread` now**: `message_post`" in answer
+    back = diff("item", from_version="19.0", to_version="18.0")
+    assert "**There before through `talk.thread`, now also defined here**: `message_post`" in back
+
+
 def test_the_comparison_leaves_nothing_out(diff):
-    assert set(re.findall(r"old_\d+", diff("uom.uom"))) == {f"old_{n:03}" for n in range(70)}
+    answer = diff("uom.uom")
+    assert set(re.findall(r"old_\d+", answer)) == {f"old_{n:03}" for n in range(70)}
+    # In lines that a long answer can be split between.
+    assert answer.count("- **Removed fields**: ") == 2 and max(map(len, answer.splitlines())) < 1500
     filtered = diff("uom.uom", filter_text="old_06")
     assert len(set(re.findall(r"old_\d+", filtered))) == 10 and "relative_id" not in filtered
 

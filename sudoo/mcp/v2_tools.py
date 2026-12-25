@@ -20,7 +20,7 @@ from mcp.server.fastmcp import FastMCP
 
 from sudoo.intelligence.snapshot_downloader import download_v4_snapshot, is_auto_download_enabled
 from sudoo.intelligence.symbol_search import SEARCH_KINDS
-from sudoo.intelligence.v4_store import V4SnapshotDB
+from sudoo.intelligence.v4_store import V4SnapshotDB, selection_values
 from sudoo.intelligence.v4_validator import check_custom_module
 from sudoo.knowledge.playbooks import format_inline_gotchas, get_matching_gotchas, render_guide
 from sudoo.mcp.answer_parts import first_few, in_parts, listing
@@ -379,9 +379,11 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
                     extra.append("required")
                 if f["store"]:
                     extra.append("store")
-                sel = json.loads(f["selection_json"] or "[]")
-                if sel:
-                    extra.append(f"selection={sel}")
+                definitions = info["field_stacks"][fname]
+                if f["field_type"] == "Selection" and not any(definition["related"] for definition in definitions):
+                    values = selection_values(definitions)
+                    set_by = f"set by `{values}`" if values else "not known"
+                    extra.append(f"selection={values if isinstance(values, list) else set_by}")
                 ex_str = f" ({', '.join(extra)})" if extra else ""
                 lines.append(f"- `{fname}`: **{f['field_type']}**{ex_str} [{f['source_module']}]")
             if len(fields_map) > limit_f:

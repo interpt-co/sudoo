@@ -27,7 +27,8 @@ V4_SCHEMA_VERSION = 4
 # How complete the content is. Raise it when snapshots must be built and published again. Files of an
 # older revision still work and are replaced as soon as the new ones are published.
 # 2: views know their mode, whether they are active, their name and their creation order, and are not cut.
-#    Methods have their whole text, also beyond 8,000 characters.
+#    Methods have their whole text, also beyond 8,000 characters. Fields know their inverse field and what is given as
+#    code (compute, domain), and `attrs_json` of a selection has the values that a module adds.
 V4_DATA_REVISION = 2
 
 V4_DDL = """
@@ -403,16 +404,12 @@ class V4SnapshotDB:
         if row is None:
             return None
 
-        # Effective fields (winner per field_name after optional installed filter)
-        field_rows = self._conn.execute(
-            "SELECT * FROM model_fields WHERE model_name = ? ORDER BY field_name, load_rank ASC",
-            (model_name,),
-        ).fetchall()
-        fields_eff: dict[str, dict[str, Any]] = {}
-        for fr in field_rows:
-            if installed is not None and fr["source_module"] not in installed:
-                continue
-            fields_eff[fr["field_name"]] = dict(fr)
+        # Every definition of a field in the order in which Odoo loads them. The last one wins.
+        field_stacks = self._field_definitions(model_name, installed)
+        for ancestor in self._ancestors(model_name) if field_stacks else ():
+            for name, definitions in self._field_definitions(ancestor, installed).items():
+                if name in field_stacks:  # a model that defines a field again goes on from what its parent says
+                    field_stacks[name] = definitions + field_stacks[name]
 
         method_rows = self._conn.execute(
             "SELECT model_name, method_name, source_module, load_rank, signature, decorators_json, "
@@ -446,7 +443,8 @@ class V4SnapshotDB:
             "source_modules": [
                 m for m in json.loads(row["source_modules_json"]) if installed is None or m in installed
             ],
-            "fields": fields_eff,
+            "fields": {name: stack[-1] for name, stack in field_stacks.items()},
+            "field_stacks": field_stacks,
             "methods": methods_eff,
             "method_stacks": method_stacks,
             "constraints": constraints,
@@ -459,10 +457,41 @@ class V4SnapshotDB:
         similar = difflib.get_close_matches(wanted, names, n=limit, cutoff=0.7)
         return list(dict.fromkeys([name for name in names if wanted in name] + similar))[:limit]
 
-    def field_definitions(self, model_name: str) -> list[dict[str, Any]]:
-        """Every definition of every field of a model, in the order in which Odoo loads them."""
-        rows = self._conn.execute("SELECT * FROM model_fields WHERE model_name = ? ORDER BY load_rank", (model_name,))
-        return [dict(r) for r in rows]
+    def _field_definitions(self, model_name: str, installed: frozenset[str] | None) -> dict[str, list[dict[str, Any]]]:
+        rows = self._conn.execute(
+            "SELECT * FROM model_fields WHERE model_name = ? ORDER BY field_name, load_rank", (model_name,)
+        )
+        definitions: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            if installed is None or row["source_module"] in installed:
+                definitions.setdefault(row["field_name"], []).append(dict(row))
+        return definitions
+
+    def _ancestors(self, model_name: str, *, linked: bool = False) -> list[str]:
+        """The models that a model builds on by `_inherit`, the nearest first. `linked` adds those of `_inherits`."""
+        models = [model_name]
+        for name in models:  # grows while it is read
+            row = self._conn.execute(
+                "SELECT inherit_chain_json, inherits_map_json FROM models WHERE name = ?", (name,)
+            ).fetchone()
+            parents = [*json.loads(row[0]), *(json.loads(row[1]) if linked else [])] if row else []
+            models.extend(parent for parent in dict.fromkeys(parents) if parent not in models)
+        return models[1:]
+
+    def inherited_names(self, model_name: str) -> dict[str, dict[str, str]]:
+        """The fields and methods that a model has from other models, each with the model that defines it."""
+        sources = {
+            # Of the records it is linked to by `_inherits` a model has the fields, not the methods.
+            "field": self._ancestors(model_name, linked=True),
+            "method": [*self._ancestors(model_name), "base"],  # every model builds on `base`
+        }
+        found: dict[str, dict[str, str]] = {"field": {}, "method": {}}
+        for kind, models in sources.items():
+            for model in models:
+                query = f"SELECT DISTINCT {kind}_name FROM model_{kind}s WHERE model_name = ?"
+                for (name,) in self._conn.execute(query, (model,)):
+                    found[kind].setdefault(name, model)
+        return found
 
     def get_method_stack(
         self,
@@ -897,6 +926,27 @@ class V4SnapshotDB:
             "upgrade_util",
         )
         return {t: int(self._conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]) for t in tables}
+
+
+def selection_values(definitions: list[dict[str, Any]]) -> list[str] | str:
+    """All values of a selection field, from its definitions in load order.
+
+    When they cannot be told it is the code that sets them, or "" when the data does not even have that.
+    """
+    values: list[str] | str = ""
+    for row in definitions:
+        attrs = json.loads(row["attrs_json"] or "{}")
+        given = json.loads(row["selection_json"] or "[]") or attrs.get("selection")
+        if given is not None:
+            values = given
+        elif "selection_add" not in attrs:
+            values = ""  # older data does not say whether this definition adds values
+        added = attrs.get("selection_add", [])
+        if isinstance(added, str):
+            values = added
+        elif isinstance(values, list):
+            values = values + [value for value in added if value not in values]
+    return values
 
 
 def _view_reference(view: dict[str, Any]) -> dict[str, Any]:

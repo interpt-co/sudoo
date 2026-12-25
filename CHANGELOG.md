@@ -14,10 +14,11 @@
 - The command that MCP clients take from the MCP Registry starts the server. `sudoo mcp` is new and does the same as `sudoo-mcp`.
 - `odoo_search` finds a name by any part of it, with or without the module (`view_picking_form`, `picking`, `sale.order.action_confirm`), and puts the closest name first. It says when there are more hits, and an unknown `kind` is an error instead of "no matches".
 - `odoo_model` and `odoo_security` keep the access rights of a model apart from those of models with a similar name, and list all of them.
-- Nothing is cut without a way to read on. Long methods, screens, field and method lists come in parts (`part=2`), and `odoo_view` with an `xpath` shows the matching elements with everything in them. Snapshots hold the complete text of every method.
-- `odoo_diff` says first when a model or view is gone, new or unknown, shows what changed about a field (type, linked model, compute, stored, required, readonly, domain, values), and says what it does not compare. `filter_text` limits it to some names.
-- Warnings are matched on whole words and leave out rules about other models. Every guide topic in the README works.
-- `odoo_search_source` searches text with special characters as it is (`def action_confirm(`, `-> str`), says when the search failed or lines were left out, works when the source folder is a link, and names the real reason when there is no source folder. Other answers name it only where it can be used.
+- Nothing is cut without a word. Long methods, screens, field and method lists come in parts (`part=2`), and `odoo_view` with an `xpath` shows the matching elements with everything in them. `odoo_search`, `odoo_frontend` and `odoo_artifacts` say when there are more hits. Snapshots hold the complete text of every method.
+- `odoo_diff` says first when a model or view is gone, new or unknown, shows what changed about a field (type, linked model, compute, stored, required, readonly, domain, values), and says what it does not compare. A field or method that the model still has from another model (`mail.thread`, `hr.version`) is not called removed. `filter_text` limits it to some names.
+- The values of a selection field include those that other modules add with `selection_add`, in `odoo_model` and `odoo_diff`. Values that are set by code are named as not known instead of being left out.
+- Warnings are matched on whole words, also in a dotted name (`product.template.detailed_type`, `Command.create`), and leave out rules about other models. Every guide topic in the README works.
+- `odoo_search_source` searches text with special characters as it is (`def action_confirm(`, `-> str`), says when an expression is not valid, the search failed or lines were left out, works when the source folder is a link, and names the real reason when there is no source folder. Other answers name it only where it can be used.
 
 ### Changed
 - New snapshot data (revision 2, release `snapshots-v4-r2`). An older file with Community data is replaced automatically on first use. Older files keep working, and data built with Enterprise is never replaced: build it again with `sudoo snapshot build-v4`.
