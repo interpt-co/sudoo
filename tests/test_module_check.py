@@ -717,6 +717,12 @@ def test_old_forms_are_reported_from_the_version_and_with_the_words_of_the_guide
         assert len(told) == (changed_by(fact, float(version)) is not None), fact
 
 
+def test_a_renamed_module_in_depends(odoo19, tmp_path):
+    report = check(odoo19, tmp_path, {}, depends=["membership", "website_jitsi"])
+    assert "membership' in 'depends' is part of partnership since 19.0" in "".join(found(report))
+    assert "website_jitsi' in 'depends' is gone since 19.0" in "".join(found(report, "warning"))
+
+
 def test_a_method_of_the_module_and_a_comment_are_no_old_form(tmp_path):
     code = """_inherit = "sale.order"
 def toggle_active(self):

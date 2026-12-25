@@ -9,7 +9,7 @@ from lxml import etree
 
 from sudoo.intelligence.module_parser import ModelDef, ModuleInfo, parse_module
 from sudoo.knowledge.loader import KnowledgeLoader, VersionChanges, changed_modules
-from sudoo.knowledge.old_forms import find_old_forms, read_module
+from sudoo.knowledge.old_forms import find_old_forms, line_list, read_module
 
 _LEVEL = {"critical": "high", "warning": "medium", "info": "low"}
 _FIELD_IN_XPATH = re.compile(r"""field\[@name=['"](\w+)['"]\]""")
@@ -143,7 +143,7 @@ class MigrationAnalyzer:
                 for model in change.models:
                     told.setdefault(model, set()).update((place.path, line) for line in lines)
                 doubt = "" if place.certain else "This can be the old form or right code, so look at it. "
-                more = f" Also on line {', '.join(str(line) for line in lines[1:])}." if lines[1:] else ""
+                more = f" Also on line {line_list(lines[1:])}." if lines[1:] else ""
                 report.impacts.append(
                     MigrationImpact(
                         category="known_change",

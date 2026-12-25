@@ -50,6 +50,7 @@
 - `sudoo migrate generate` no longer writes SQL that renames columns of Odoo itself or replaces text in stored views. Both could stop an upgrade.
 - An upgrade from 16.0 to 17.0 is no longer told to use `<list>`.
 - `odoo_check_module` refuses components written for OWL 2 in a module for 20.0: `useState`, `useRef`, `static props`, `t-slot`, and `state.` or `props.` without `this.` in a template. Its advice comes from the same change lists as the guide, so both say the same.
+- `odoo_check_module` says what became of a module in `depends` that Odoo renamed or dropped.
 - `odoo_check_module` reports code that a version removed also where a module would not even load: `@api.returns`, `odoo.registry()`, `SavepointCase`, `toggle_active()`, `registry.clear_cache()`, `useService("rpc")` and the others from the change lists. For 16.0 and 17.0 it advises the calls that these versions have.
 
 ### Added

@@ -47,6 +47,11 @@ class Found(NamedTuple):
     certain: bool
 
 
+def line_list(lines: list[int], limit: int = 10) -> str:
+    more = f" and {len(lines) - limit} more" if len(lines) > limit else ""
+    return ", ".join(str(line) for line in lines[:limit]) + more
+
+
 def read_module(folder: Path) -> dict[str, str]:
     """The files of a module that can hold an old form, by their path in the module."""
     paths = ((path.relative_to(folder).as_posix(), path) for path in sorted(folder.rglob("*")))
