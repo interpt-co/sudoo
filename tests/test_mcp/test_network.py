@@ -108,4 +108,4 @@ def test_the_bridge_says_which_packages_are_missing(served, monkeypatch, capsys)
     monkeypatch.setitem(sys.modules, "fastapi", None)
     with pytest.raises(SystemExit):
         sudoo_server.main(["--transport", "http-bridge"])
-    assert 'uvx --from "sudoo[http]" sudoo-mcp --transport http-bridge' in capsys.readouterr().err
+    assert 'uvx --from "sudoo[http] @ https://' in capsys.readouterr().err

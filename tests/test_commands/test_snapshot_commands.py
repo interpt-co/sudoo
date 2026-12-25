@@ -32,7 +32,7 @@ def computer(monkeypatch, tmp_path):
 
 def test_the_server_reads_what_the_command_builds(computer, monkeypatch):
     """This is the command that the server names when it has no data for a version."""
-    with pytest.raises(FileNotFoundError, match="`sudoo snapshot build-v4 19.0`"):
+    with pytest.raises(FileNotFoundError, match="`sudoo snapshot build-v4 19.0 --output .*/snapshots_v4`"):
         V4Registry().get_db("19.0")
     monkeypatch.setenv("ODOO_SOURCE_PATH", str(computer / "src"))
     code, _text = run("build-v4", "19.0")

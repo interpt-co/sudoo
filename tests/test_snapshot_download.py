@@ -39,7 +39,8 @@ def test_without_internet_the_answer_says_what_to_do(ask, monkeypatch, tmp_path)
     assert "could not be downloaded, so there is no answer" in answer
     assert "http://127.0.0.1:9/data/19.0.sqlite.gz" in answer
     assert str(tmp_path / "home") in answer
-    for help_ in ("internet connection", "HTTPS_PROXY", "`sudoo snapshot pull 19.0`", "SUDOO_SNAPSHOT_BASE_URL"):
+    pull = f"`sudoo snapshot pull 19.0 --output {tmp_path / 'home'}`"  # a terminal does not know the server's folder
+    for help_ in ("internet connection", "HTTPS_PROXY", pull, "SUDOO_SNAPSHOT_BASE_URL"):
         assert help_ in answer
 
 

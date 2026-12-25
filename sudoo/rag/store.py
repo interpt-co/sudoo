@@ -39,7 +39,7 @@ class OdooRAGStore:
 
     def __init__(self, base_path: Path = DEFAULT_BASE_PATH) -> None:
         if lancedb is None:
-            raise ImportError("lancedb is required. Install with: pip install 'sudoo[rag]'")
+            raise ImportError("lancedb is required. `sudoo rag status` says how to install it.")
         self._base_path = Path(base_path)
         self._base_path.mkdir(parents=True, exist_ok=True)
         self._connections: dict[str, lancedb.DBConnection] = {}

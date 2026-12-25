@@ -17,6 +17,7 @@ from sudoo.mcp.rag_tools import RAG_TOOL_NAMES, register_rag_tools
 from sudoo.mcp.v2_tools import _V4_REG, V2_TOOL_NAMES, register_v2_tools
 from sudoo.mcp.workspace_tools import register_workspace_tools
 from sudoo.rag import is_installed as rag_is_installed
+from sudoo.utils.local_data import package_with
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +149,8 @@ def main(argv: list[str] | None = None) -> None:
         help="Address to listen on (default: 127.0.0.1, this computer only; 0.0.0.0 is everywhere).",
     )
     parser.add_argument("--port", type=int, default=int(os.environ.get("SUDOO_MCP_PORT") or "8765"))
+    # An option of earlier versions. An app that still has it in its settings would not get a server otherwise.
+    parser.add_argument("--include-rag", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     password = os.environ.get(PASSWORD_VARIABLE, "").strip()
 
@@ -184,7 +187,7 @@ def _bridge(parser: argparse.ArgumentParser):
             raise
         parser.error(
             "http-bridge needs more packages. Start it with: "
-            'uvx --from "sudoo[http]" sudoo-mcp --transport http-bridge (or: pip install "sudoo[http]").'
+            f"uvx --from {package_with('http')} sudoo-mcp --transport http-bridge"
         )
     return create_http_bridge_app()
 

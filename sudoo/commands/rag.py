@@ -10,14 +10,15 @@ from rich.table import Table
 
 from sudoo.exceptions import SudooError
 from sudoo.rag import is_installed
+from sudoo.utils.local_data import package_with
 from sudoo.utils.terminal import console, info, success
 
 
 def _need_packages() -> None:
     if not is_installed():
         raise SudooError(
-            'The search index needs more packages. Install them with: uv tool install --force "sudoo[rag]" '
-            '(or: pip install "sudoo[rag]").'
+            f"The search index needs more packages. Install them with: uv tool install --force {package_with('rag')} "
+            f"(or: pip install {package_with('rag')})."
         )
 
 
