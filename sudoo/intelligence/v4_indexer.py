@@ -316,9 +316,6 @@ def _parse_addon_models(
                 self_refs = _extract_self_field_refs(item)
                 mcalls = _extract_method_calls(item)
                 msrc = _get_method_source(item, src_lines)
-                # Cap individual method source stored in SQLite to 8 KB to keep DB compact
-                if len(msrc) > 8000:
-                    msrc = msrc[:8000] + "\n# ... (truncated; use odoo_read_source for full method)"
                 bhash = hashlib.sha256(msrc.encode("utf-8", errors="replace")).hexdigest()[:16] if msrc else ""
                 method_rows.append(
                     (

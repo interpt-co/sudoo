@@ -11,6 +11,7 @@ and `odoo_check_module`.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 
@@ -91,7 +92,7 @@ GOTCHA_RULES: tuple[GotchaRule, ...] = (
         severity="critical",
         topics=("orm", "migrations"),
         min_version="19.0",
-        keywords=("_sql_constraints", "Constraint", "UniqueIndex", "unique", "check"),
+        keywords=("_sql_constraints", "sql_constraints", "Constraint", "UniqueIndex", "unique", "check"),
         summary="Odoo 19.0+ ignores _sql_constraints. It only writes a line in the log, the constraint is not created in the database and duplicate or invalid records are accepted. Declare models.Constraint / models.UniqueIndex / models.Index attributes instead.",
         wrong="_sql_constraints = [('code_uniq', 'unique(code)', 'Code must be unique!')]",
         right="_code_uniq = models.Constraint('unique (code)', 'Code must be unique!')",
@@ -102,7 +103,7 @@ GOTCHA_RULES: tuple[GotchaRule, ...] = (
         severity="critical",
         topics=("orm", "migrations", "security"),
         min_version="19.0",
-        keywords=("osv", "expression", "Domain", "AND", "OR", "domain"),
+        keywords=("osv", "expression", "expression.AND", "expression.OR", "domain", "Domain"),
         summary="odoo.fields.Domain replaces odoo.osv.expression in 19.0, and the entire odoo.osv package is REMOVED in Odoo 20.0 (importing it raises ModuleNotFoundError!).",
         wrong="from odoo.osv import expression\ndom = expression.AND([d1, expression.OR([d2, d3])])",
         right="from odoo.fields import Domain\ndom = Domain.AND([d1, Domain.OR([d2, d3]), ~Domain('partner_id', 'in', excluded_ids)])",
@@ -217,7 +218,7 @@ GOTCHA_RULES: tuple[GotchaRule, ...] = (
         severity="critical",
         topics=("security", "migrations", "tests"),
         min_version="19.0",
-        models=("res.groups", "res.groups.privilege", "res.users"),
+        models=("res.groups", "res.groups.privilege", "res.users", "ir.actions.report"),
         keywords=("category_id", "privilege_id", "res.groups", "users", "user_ids", "groups_id", "group_ids"),
         summary="In Odoo 19.0+: (1) res.groups.category_id was REMOVED -> create a res.groups.privilege record (with category_id) and reference it via privilege_id on res.groups; (2) res.groups.users was renamed to user_ids; (3) res.users.groups_id was renamed to group_ids; (4) groups_id was also renamed to group_ids on menus (ir.ui.menu), views (ir.ui.view), window actions, server actions, scheduled actions and reports.",
         wrong="<record id='grp_x' model='res.groups'>\n  <field name='category_id' ref='base.module_category_services'/>\n  <field name='users' eval='[(4, ref(\"base.user_admin\"))]'/>\n</record>\n# Python: env['res.users'].create({'groups_id': [(6, 0, [grp.id])]})",
@@ -383,7 +384,7 @@ GOTCHA_RULES: tuple[GotchaRule, ...] = (
         severity="warning",
         topics=("tests",),
         min_version="16.0",
-        keywords=("TransactionCase", "Form", "tagged", "assertQueryCount", "hoot"),
+        keywords=("TransactionCase", "tests.Form", "odoo.tests.Form", "tagged", "assertQueryCount", "hoot"),
         summary="Always import test files in tests/__init__.py. Use @tagged('post_install', '-at_install') so tests run after full registry load. In 18.0+, JS unit tests use Hoot (@odoo/hoot) instead of QUnit.",
         wrong="class TestMyMod(TransactionCase):\n    def test_onchange(self):\n        rec = self.env['my.model'].create({...})  # does NOT trigger @api.onchange!",
         right="from odoo.tests import Form, TransactionCase, tagged\n\n@tagged('post_install', '-at_install')\nclass TestMyMod(TransactionCase):\n    def test_onchange(self):\n        with Form(self.env['my.model']) as f:\n            f.plan_type = 'enterprise'\n            self.assertEqual(f.monthly_price, 299.0)\n            rec = f.save()",
@@ -600,12 +601,78 @@ TOPIC_ALIASES: dict[str, str] = {
     "deploy": "deployment",
     "config": "deployment",
     "odoo.conf": "deployment",
+    "owl_js": "owl",
+    "reports_mail_cron": "reports",
 }
 
 
 def resolve_topic(topic: str) -> str:
+    """The topic of a word, also when it is in the plural (`domains`) or in the singular (`controller`)."""
     key = topic.strip().lower()
-    return TOPIC_ALIASES.get(key, key)
+    for word in (key, key.removesuffix("s"), f"{key}s"):
+        if word in TOPIC_PLAYBOOKS or word in TOPIC_ALIASES:
+            return TOPIC_ALIASES.get(word, word)
+    return key
+
+
+# These keywords are also words in the names of models (`loyalty.card`, `ir.model.fields`), functions or fields that
+# have nothing to do with the rule. They count only where they stand alone.
+_COMMON_WORDS = frozenset(
+    {
+        "aggregate",
+        "assets",
+        "card",
+        "check",
+        "controller",
+        "data",
+        "domain",
+        "expression",
+        "fields",
+        "filter",
+        "group",
+        "group_id",
+        "list",
+        "manifest",
+        "orm",
+        "patch",
+        "product",
+        "readonly",
+        "registry",
+        "required",
+        "search",
+        "security",
+        "services",
+        "states",
+        "tree",
+        "unique",
+        "users",
+        "widget",
+    }
+)
+# The model in `res.partner.category_id`. A path in code, such as `self.env` or `line.order_id`, is none.
+_MODEL_NAME = re.compile(r"(?!self\.)[a-z0-9]+(\.[a-z0-9]+)+")
+
+
+def _stands_alone(text: str, term: str) -> bool:
+    """`sale.order.line` is one word: it has no "order", and neither "line" nor "sale.order" stands alone in it."""
+    return re.search(rf"(?<!\w)(?<!\w\.){re.escape(term)}(?!\w)(?!\.\w)", text, re.IGNORECASE) is not None
+
+
+def _has_keyword(text: str, keyword: str, models: tuple[str, ...]) -> bool:
+    """Whether the text has the keyword, alone or in a dotted name such as `product.template.detailed_type`.
+
+    There the spelling counts: `fields.Domain` is the class, `mail.alias.domain` a model. And when the rule is about
+    some models, the field of another model (`res.partner.category_id`) is not meant.
+    """
+    # People write "sql constraints" and "patches". But "groups" are user groups, and the rules are about grouping.
+    words = [keyword, f"{keyword}s", f"{keyword}es"] if keyword.isalpha() and keyword != "group" else [keyword]
+    if any(_stands_alone(text, word) for word in words):
+        return True
+    if "." in keyword or keyword in _COMMON_WORDS:
+        return False
+    end = r"(?!\w|\.\w)" if keyword == "create" else r"(?!\w)"  # `helpdesk.create.fsm.task` is a model
+    fronts = [m[1].rstrip(".") for m in re.finditer(rf"(?<!\w)((?:\w+\.)*){re.escape(keyword)}{end}", text)]
+    return any(not models or front in models or not _MODEL_NAME.fullmatch(front) for front in fronts)
 
 
 def get_matching_gotchas(
@@ -619,7 +686,6 @@ def get_matching_gotchas(
     """Return high-signal version-applicable gotchas matching models, topics, or query text."""
     model_set = {m.strip().lower() for m in (models or []) if m}
     topic_set = {resolve_topic(t) for t in (topics or []) if t}
-    q_low = (query or "").lower()
 
     scored: list[tuple[int, GotchaRule]] = []
     for rule in GOTCHA_RULES:
@@ -628,12 +694,13 @@ def get_matching_gotchas(
         score = 0
         if model_set and any(m.lower() in model_set for m in rule.models):
             score += 10
-        if topic_set and any(t in topic_set for t in rule.topics):
+        # A rule about other models than the ones in question needs more than the same topic.
+        if any(t in topic_set for t in rule.topics) and (score or not (model_set and rule.models)):
             score += 5
-        if q_low:
-            if any(k.lower() in q_low for k in rule.keywords):
+        if query:
+            if any(_has_keyword(query, k, rule.models) for k in rule.keywords):
                 score += 6
-            if any(m.lower() in q_low for m in rule.models):
+            if any(_stands_alone(query, m) for m in rule.models):
                 score += 8
         if score > 0:
             sev_bonus = 2 if rule.severity == "critical" else (1 if rule.severity == "warning" else 0)

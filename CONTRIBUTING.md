@@ -39,6 +39,10 @@ gh release create snapshots-v4-r2 *.sqlite.gz SHA256SUMS.txt --latest=false \
 
 Publish the data first, and only then push to `main` or tag a release: the Docker image takes the snapshots in while it is built, and that build fails as long as the data of the current revision is not there. A server that runs an older image keeps the data of that image until it gets the new one.
 
+## Releasing
+
+Raise the version in `pyproject.toml` and at both places in `server.json`, then tag it as `v<version>`. The MCP Registry sends people to exactly the version in `server.json`, and an entry that is published keeps its command, so a change of that command reaches nobody without a new version.
+
 ## Pull Requests
 
 1. Keep PRs focused and include unit tests for new rules, validator checks, or MCP tools.

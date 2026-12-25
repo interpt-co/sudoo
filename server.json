@@ -17,15 +17,7 @@
       "packageArguments": [
         {
           "type": "positional",
-          "value": "--from"
-        },
-        {
-          "type": "positional",
-          "value": "sudoo"
-        },
-        {
-          "type": "positional",
-          "value": "sudoo-mcp"
+          "value": "mcp"
         }
       ],
       "transport": {
@@ -52,7 +44,7 @@
         },
         {
           "name": "SUDOO_CLOUD_TOKEN",
-          "description": "Optional Sudoo Cloud agent token (from https://sudoo.io/integrations) for the sudoo_cloud_* tools. Not needed for the odoo_* tools.",
+          "description": "Optional Sudoo Cloud agent token (from https://sudoo.io/agents) for the sudoo_cloud_* tools. Not needed for the odoo_* tools.",
           "isRequired": false,
           "isSecret": true
         },

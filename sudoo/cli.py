@@ -112,6 +112,19 @@ app.command("test", help="Run Odoo tests")(odoo_commands.test)
 app.command("pull", help="Pull/clone Odoo repositories")(odoo_commands.pull)
 app.command("clone", help="Clone a customer repository")(odoo_commands.clone)
 
+
+@app.command(
+    "mcp",
+    help="Start the MCP server for AI assistants (the same as sudoo-mcp, with the same options)",
+    # Everything after "mcp" goes to the server, also --help.
+    context_settings={"allow_extra_args": True, "ignore_unknown_options": True, "help_option_names": []},
+)
+def mcp(ctx: typer.Context) -> None:
+    from sudoo.mcp.server import main as serve
+
+    serve(ctx.args)
+
+
 # Register SH commands
 sh_app.command("dump", help="Download database dump from Odoo.sh [unstable]")(sh_commands.dump)
 sh_app.command("rebuild", help="Rebuild a branch on Odoo.sh [unstable]")(sh_commands.rebuild)

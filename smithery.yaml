@@ -19,7 +19,7 @@ startCommand:
       sudooCloudToken:
         type: string
         title: Sudoo Cloud Token (optional)
-        description: Optional agent token from https://sudoo.io/integrations for the sudoo_cloud_* tools. Leave empty for standalone use.
+        description: Optional agent token from https://sudoo.io/agents for the sudoo_cloud_* tools. Leave empty for standalone use.
       sudooCloudUrl:
         type: string
         title: Sudoo Cloud URL (optional)

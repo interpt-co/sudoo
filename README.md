@@ -10,7 +10,7 @@
 
 `sudoo` gives Claude Code, Cursor, Windsurf, Gemini CLI, and other MCP clients instant, verified knowledge of **Odoo 16.0, 17.0, 18.0, 19.0, and 20.0** without grepping gigabytes of Odoo source files:
 
-- **12 focused MCP tools** backed by direct-query **SQLite v4 + FTS5** snapshots (<25 MB RAM, ~1-5 ms per query)
+- **12 focused MCP tools** backed by direct-query **SQLite v4 + FTS5** snapshots (<25 MB RAM, most answers take a few milliseconds)
 - **Full-stack coverage**: Python models/fields/methods/constraints, XML view inheritance resolution, live **XPath testing**, official Odoo **RelaxNG (`*.rng`) validation**, **OWL 2 / JS** components/registries/services/patches/assets, security (**`ir.model.access`/`ir.rule`** in 16-19 and unified **`ir.access.csv`** in 20.0), HTTP/JSON-RPC routes, crons, mail templates, and version-to-version diffs
 - **Zero-config Community snapshots**: pre-built LGPL-3 Odoo Community snapshots (`16.0`-`20.0`) download automatically on first use from GitHub Releases (or pre-fetch with `sudoo snapshot pull`)
 - **BYO Enterprise support**: build local Enterprise-aware snapshots directly from your own licensed Odoo checkout with `sudoo snapshot build-v4`
@@ -45,6 +45,8 @@ Evaluated across **178 real-Odoo runs** (12 Community + 6 Enterprise tasks acros
 ```bash
 uvx --from sudoo sudoo-mcp
 ```
+
+`sudoo mcp` starts the same server.
 
 Or install globally with `pip` / `uv`:
 
@@ -112,18 +114,20 @@ claude mcp add sudoo -- uvx --from sudoo sudoo-mcp
 
 | Tool | Purpose |
 | :--- | :--- |
-| `odoo_guide` | Version-specific playbooks & gotchas (`orm`, `views`, `owl_js`, `security`, `routes`, `migrations`, `reports_mail_cron`, `tests`, `performance`, `deployment`) |
-| `odoo_search` | Sub-5ms FTS5 full-text search across models, fields, methods, views, OWL components, registries, security, HTTP routes (`kind=route`), and artifacts |
-| `odoo_method` | One method's signature, `super()` override chain across modules, and source location |
+| `odoo_guide` | Version-specific playbooks & gotchas (`orm`, `views`, `owl`, `assets`, `security`, `controllers`, `reports`, `cron`, `migrations`, `upgrade_util`, `tests`, `performance`, `deployment`) |
+| `odoo_search` | Find models, fields, methods, views, OWL components, registries, security, HTTP routes (`kind=route`), and artifacts by any part of their name, with or without the module, the closest name first |
+| `odoo_method` | One method's signature, `super()` override chain across modules, complete source code and source location |
 | `odoo_model` | Full model schema with per-module provenance, field types/relations/compute deps, method override stack (`super()`), constraints, and inline gotchas |
 | `odoo_view` | Resolve full inherited XML view architecture (`inherit_id` chain) and live-test XPath expressions + RelaxNG validity |
 | `odoo_frontend` | Inspect OWL 2 components, `registry.category(...)` entries, JS services, `patch()` targets, static QWeb templates, and manifest `assets` bundles |
 | `odoo_security` | Inspect `ir.model.access`, `ir.rule`, `res.groups`, `res.groups.privilege` (19.0+), and unified `ir.access.csv` (20.0+) |
 | `odoo_artifacts` | Search `ir.actions.*`, `ir.ui.menu`, `ir.cron`, `mail.template`, `ir.sequence`, and XMLIDs |
-| `odoo_diff` | Compare models, fields, methods, views, and curated breaking changes between any two Odoo versions (e.g. `18.0 -> 19.0`, `19.0 -> 20.0`) |
+| `odoo_diff` | Compare a model or a view between any two Odoo versions (e.g. `18.0 -> 19.0`, `19.0 -> 20.0`): what was removed or is new, what changed about each field, method signatures, and curated breaking changes |
 | `odoo_check_module` | Deep static + snapshot validation on a custom module folder: `__init__.py` imports, manifest, AST/ORM pitfalls, RelaxNG, live XPath, security, OWL/JS, and migrations |
 | `odoo_read_source` | Bounded source-file reader (line range) when you need exact reference implementation from a local `ODOO_SOURCE_PATH` checkout |
 | `odoo_search_source` | Bounded ripgrep search across a local `ODOO_SOURCE_PATH` checkout |
+
+Long answers (a method with many overrides, a big form, all fields of a model) come in parts: the answer says how many there are, and the same call with `part=2` gives the next one.
 
 ### Sudoo Cloud (optional, 8 tools)
 
@@ -163,7 +167,7 @@ Each plan is one flat monthly price (ex-VAT). Odoo.sh bills workers, storage and
 
 ### Connect your agent
 
-1. Create an agent token at [sudoo.io/integrations](https://sudoo.io/integrations).
+1. Create an agent token at [sudoo.io/agents](https://sudoo.io/agents).
 2. Pass it to the local server:
 
    ```bash

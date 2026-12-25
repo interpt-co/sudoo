@@ -24,6 +24,7 @@ QUESTIONS = [
     ("odoo_artifacts", {"kind": "route", "query": "helpdesk"}),
     ("odoo_model", {"model": "sale.order", "filter_text": "is_subscription"}),
     ("odoo_model", {"model": "sale.order", "filter_text": "is_subscription", "detail": "fields"}),
+    ("odoo_search", {"query": "sale", "kind": "view", "module": "helpdesk"}),
     ("odoo_view", {"target": "sale.order", "view_type": "gantt"}),
     ("odoo_diff", {"target": "helpdesk.stage", "from_version": "18.0", "to_version": "19.0"}),
     ("odoo_diff", {"target": "ir.old", "from_version": "18.0", "to_version": "19.0"}),
@@ -83,8 +84,14 @@ def test_answers_that_found_something_have_no_note(snapshots):
 
 
 def test_comparison_of_something_that_only_one_version_has(snapshots):
-    answer = ask(snapshots[False], "odoo_diff", target="ir.old", from_version="18.0", to_version="19.0")
-    assert "`ir.old` is in Odoo 18.0, but not in Odoo 19.0" in answer
+    def compare(edition: bool, old: str, new: str) -> str:
+        return ask(snapshots[edition], "odoo_diff", target="ir.old", from_version=old, to_version=new)
+
+    gone = "The model `ir.old` was removed or renamed"
+    assert f"{gone}**: it exists in Odoo 18.0 and not in Odoo 19.0." in compare(False, "18.0", "19.0")
+    assert f"{gone}, or moved to Enterprise**: it exists in Odoo 18.0 Community" in compare(True, "18.0", "19.0")
+    assert "The model `ir.old` is new**" in compare(False, "19.0", "18.0")
+    assert "The model `ir.old` is new, or was in Enterprise before**" in compare(True, "19.0", "18.0")
 
 
 def test_check_report_says_what_was_compared_and_what_was_not(snapshots, tmp_path):
