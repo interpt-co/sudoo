@@ -112,7 +112,7 @@ claude mcp add sudoo -- uvx --from sudoo sudoo-mcp
 
 | Tool | Purpose |
 | :--- | :--- |
-| `odoo_guide` | Version-specific playbooks & gotchas (`orm`, `views`, `owl_js`, `security`, `routes`, `migrations`, `reports_mail_cron`, `tests`, `performance`, `deployment`) |
+| `odoo_guide` | Version-specific playbooks & gotchas (`orm`, `views`, `owl`, `assets`, `security`, `controllers`, `reports`, `cron`, `migrations`, `upgrade_util`, `tests`, `performance`, `deployment`) |
 | `odoo_search` | Sub-5ms FTS5 full-text search across models, fields, methods, views, OWL components, registries, security, HTTP routes (`kind=route`), and artifacts |
 | `odoo_method` | One method's signature, `super()` override chain across modules, and source location |
 | `odoo_model` | Full model schema with per-module provenance, field types/relations/compute deps, method override stack (`super()`), constraints, and inline gotchas |

@@ -11,6 +11,7 @@ and `odoo_check_module`.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 
@@ -102,7 +103,7 @@ GOTCHA_RULES: tuple[GotchaRule, ...] = (
         severity="critical",
         topics=("orm", "migrations", "security"),
         min_version="19.0",
-        keywords=("osv", "expression", "Domain", "AND", "OR", "domain"),
+        keywords=("osv", "odoo.osv", "odoo.osv.expression", "expression", "domain", "odoo.fields.Domain"),
         summary="odoo.fields.Domain replaces odoo.osv.expression in 19.0, and the entire odoo.osv package is REMOVED in Odoo 20.0 (importing it raises ModuleNotFoundError!).",
         wrong="from odoo.osv import expression\ndom = expression.AND([d1, expression.OR([d2, d3])])",
         right="from odoo.fields import Domain\ndom = Domain.AND([d1, Domain.OR([d2, d3]), ~Domain('partner_id', 'in', excluded_ids)])",
@@ -137,7 +138,7 @@ GOTCHA_RULES: tuple[GotchaRule, ...] = (
         topics=("orm", "views", "migrations"),
         min_version="19.0",
         models=("stock.picking", "stock.move"),
-        keywords=("move_ids_without_package", "move_ids", "view_picking_form"),
+        keywords=("move_ids_without_package", "move_ids", "view_picking_form", "stock.view_picking_form"),
         summary="In Odoo 19.0+, move_ids_without_package was removed from stock.picking and stock.view_picking_form. Always target move_ids in both Python and XML xpaths.",
         wrong='<xpath expr="//field[@name=\'move_ids_without_package\']/list/..." position="after">',
         right='<xpath expr="//field[@name=\'move_ids\']/list/..." position="after">',
@@ -348,7 +349,7 @@ GOTCHA_RULES: tuple[GotchaRule, ...] = (
         topics=("reports",),
         min_version="16.0",
         models=("ir.actions.report",),
-        keywords=("ir.actions.report", "qweb-pdf", "external_layout", "report_name"),
+        keywords=("ir.actions.report", "qweb-pdf", "external_layout", "web.external_layout", "report_name"),
         summary="ir.actions.report.report_name must match the module-prefixed QWeb template id. Note: in 19.0+, ir.actions.report.groups_id was renamed to group_ids.",
         wrong="<template id='my_pdf'><div><t t-esc='doc.name'/></div></template>",
         right="<template id='report_my_doc'>\n  <t t-call='web.html_container'>\n    <t t-foreach='docs' t-as='doc'>\n      <t t-call='web.external_layout'>\n        <div class='page'><h2 t-field='doc.name'/></div>\n      </t>\n    </t>\n  </t>\n</template>",
@@ -372,7 +373,7 @@ GOTCHA_RULES: tuple[GotchaRule, ...] = (
         severity="warning",
         topics=("tests",),
         min_version="16.0",
-        keywords=("TransactionCase", "Form", "tagged", "assertQueryCount", "hoot"),
+        keywords=("TransactionCase", "tests.Form", "odoo.tests.Form", "tagged", "assertQueryCount", "hoot"),
         summary="Always import test files in tests/__init__.py. Use @tagged('post_install', '-at_install') so tests run after full registry load. In 18.0+, JS unit tests use Hoot (@odoo/hoot) instead of QUnit.",
         wrong="class TestMyMod(TransactionCase):\n    def test_onchange(self):\n        rec = self.env['my.model'].create({...})  # does NOT trigger @api.onchange!",
         right="from odoo.tests import Form, TransactionCase, tagged\n\n@tagged('post_install', '-at_install')\nclass TestMyMod(TransactionCase):\n    def test_onchange(self):\n        with Form(self.env['my.model']) as f:\n            f.plan_type = 'enterprise'\n            self.assertEqual(f.monthly_price, 299.0)\n            rec = f.save()",
@@ -589,12 +590,19 @@ TOPIC_ALIASES: dict[str, str] = {
     "deploy": "deployment",
     "config": "deployment",
     "odoo.conf": "deployment",
+    "owl_js": "owl",
+    "reports_mail_cron": "reports",
 }
 
 
 def resolve_topic(topic: str) -> str:
     key = topic.strip().lower()
     return TOPIC_ALIASES.get(key, key)
+
+
+def _mentions(text: str, term: str) -> bool:
+    """Whether the text has the term as a whole word. `sale.order` is one word: it has no "order" and no "or"."""
+    return re.search(rf"(?<!\w)(?<!\w\.){re.escape(term.lower())}(?!\w)(?!\.\w)", text) is not None
 
 
 def get_matching_gotchas(
@@ -617,12 +625,13 @@ def get_matching_gotchas(
         score = 0
         if model_set and any(m.lower() in model_set for m in rule.models):
             score += 10
-        if topic_set and any(t in topic_set for t in rule.topics):
+        # A rule about other models than the ones in question needs more than the same topic.
+        if any(t in topic_set for t in rule.topics) and (score or not (model_set and rule.models)):
             score += 5
         if q_low:
-            if any(k.lower() in q_low for k in rule.keywords):
+            if any(_mentions(q_low, k) for k in rule.keywords):
                 score += 6
-            if any(m.lower() in q_low for m in rule.models):
+            if any(_mentions(q_low, m) for m in rule.models):
                 score += 8
         if score > 0:
             sev_bonus = 2 if rule.severity == "critical" else (1 if rule.severity == "warning" else 0)
