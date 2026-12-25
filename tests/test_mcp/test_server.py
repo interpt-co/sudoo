@@ -12,7 +12,6 @@ from sudoo.mcp import server as sudoo_server
 from sudoo.mcp.cloud_tools import register_cloud_tools
 from sudoo.mcp.server import SUDOO_MCP_INSTRUCTIONS, TOOL_PROFILES, apply_tool_profile
 from sudoo.mcp.v2_tools import register_v2_tools
-from sudoo.mcp.workspace_tools import register_workspace_tools
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 
@@ -20,7 +19,6 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 @pytest.fixture
 def server() -> FastMCP:
     server = FastMCP("test")
-    register_workspace_tools(server)
     register_v2_tools(server)
     register_cloud_tools(server)
     return server
@@ -53,18 +51,18 @@ def test_a_profile_leaves_only_its_own_tools(server):
     assert apply_tool_profile(server, "cloud") == sorted(TOOL_PROFILES["cloud"])
 
 
-@pytest.mark.parametrize(("old", "new"), [("upgrade", "v2"), ("intelligence", "v2"), ("dev", "v2_dev")])
-def test_a_client_that_asks_for_a_removed_profile_still_gets_its_tools(started, old, new):
-    assert started("--profile", old) == TOOL_PROFILES[new]
+@pytest.mark.parametrize("old", ["upgrade", "v2_dev"])
+def test_a_client_that_asks_for_a_removed_profile_gets_the_default_tools(started, old):
+    assert started("--profile", old) == TOOL_PROFILES["v2"]
 
 
 def test_the_profile_of_the_settings_is_checked_too(started, monkeypatch, capsys):
     monkeypatch.setenv("SUDOO_MCP_PROFILE", "dev")
-    assert started() == TOOL_PROFILES["v2_dev"]
+    assert started() == TOOL_PROFILES["v2"]
     monkeypatch.setenv("SUDOO_MCP_PROFILE", "nonsense")
     with pytest.raises(SystemExit):
         started()
-    assert "unknown profile 'nonsense'. Use one of: all, cloud, v2, v2_dev, workspace." in capsys.readouterr().err
+    assert "unknown profile 'nonsense'. Use one of: all, cloud, v2." in capsys.readouterr().err
 
 
 def test_the_readme_names_the_profiles_that_exist():

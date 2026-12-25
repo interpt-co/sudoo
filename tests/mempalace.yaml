@@ -4,8 +4,6 @@ rooms:
   description: Files from test_commands/
 - name: test_knowledge
   description: Files from test_knowledge/
-- name: test_workspace
-  description: Files from test_workspace/
 - name: test_intelligence
   description: Files from test_intelligence/
 - name: test_rag

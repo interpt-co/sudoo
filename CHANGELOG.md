@@ -37,13 +37,15 @@
 - New snapshot data (revision 2, release `snapshots-v4-r2`). An older file with Community data is replaced automatically on first use. Older files keep working, and data built with Enterprise is never replaced: build it again with `sudoo snapshot build-v4`.
 - `sudoo snapshot pull` says when it could only get older data. `--require-current` makes it fail then, and the Docker image is built that way.
 - The README starts with the address that needs no installation, says how to install `uv`, and what to do when an app cannot find `uvx`.
-- `anthropic` is only installed with the `mcp` extra.
+- Installing sudoo no longer brings `anthropic`, `paramiko`, `jinja2` and `libcst`, which nothing uses any more. The `mcp` extra is gone: MCP was always part of a normal installation.
 - The Sudoo Cloud plans and the Odoo.sh comparison are read from one file, `sudoo/mcp/plan_catalog.json`. The comparison is now worked out from the public Odoo.sh list prices for the same workers, storage and staging branches: 139, 282 and 580 EUR a month.
 - Every Sudoo Cloud price says that VAT is excluded.
 
 ### Removed
-- The first generation of MCP tools, which needed data files in a format that is no longer published. The profiles `intelligence` and `upgrade` now give `v2`, and `dev` gives `v2_dev`. `--include-rag` is gone: the profile `all` has the rag tools when `sudoo[rag]` is installed.
-- `sudoo snapshot build` and `build-all`, which wrote the old format, `sudoo kb update --git`, which never worked, and the `sudoo-agent` command.
+- The first generation of MCP tools, which needed data files in a format that is no longer published. `--include-rag` is gone: the profile `all` has the rag tools when `sudoo[rag]` is installed.
+- `sudoo snapshot build` and `build-all`, which wrote the old format, `sudoo kb update --git`, which never worked.
+- The Docker workspace with its own AI agent: `sudoo workspace`, `sudoo migrate generate --summon` and the `sudoo-agent` command. It could not be built outside our own company, and it needed an Anthropic API key. Your own assistant does the work. If you ever tried `--summon`, delete the folder `.sudoo-workspace` in your project: it holds a copy of your Claude login and of the settings of your MCP servers, also when the start failed.
+- The tools that worked only inside that workspace (`install_module`, `update_module`, `restart_odoo`, `run_odoo_tests`, `validate_module`, `db_*`, `prompt_user`, `signal_*`). Your assistant can use `sudoo test`, `sudoo run` and `sudoo db` instead, and `odoo_check_module` checks a module. The profiles `v2_dev`, `workspace`, `dev`, `intelligence` and `upgrade` are gone with them, and a client that still asks for one gets `v2`.
 - `sudoo scaffold create`, `modify`, `add-model` and `add-report`, which needed an Anthropic API key. Your assistant writes the module itself, with the `odoo_*` tools to check it.
 
 ## 1.1.1 - 2026-12-22

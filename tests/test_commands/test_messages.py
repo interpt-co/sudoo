@@ -87,8 +87,3 @@ def test_an_own_change_list_is_added(tmp_path, mock_config):
     assert code == 0
     assert (mock_config.kb_path / changes.name).is_file()
     assert run("kb", "update", "--git", "https://github.com/odoo/odoo")[0] == 2
-
-
-@pytest.mark.parametrize("group", [("workspace", "prompt", "x"), ("scaffold", "add-model", ".", "x")])
-def test_commands_that_never_worked_are_gone(group):
-    assert run(*group)[0] == 2

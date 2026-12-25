@@ -246,7 +246,7 @@ Then optionally pass `ODOO_SOURCE_PATH=~/work/src/odoo` in your MCP env if you a
 | `SUDOO_AUTO_DOWNLOAD` | `1` | Set to `0` to disable automatic snapshot downloads from GitHub Releases |
 | `SUDOO_SNAPSHOT_BASE_URL` | `https://github.com/interpt-co/sudoo/releases/download/snapshots-v4-r2` | Custom mirror URL for `<version>.sqlite.gz` + `SHA256SUMS.txt` |
 | `ODOO_SOURCE_PATH` | *(unset)* | Optional local Odoo source root for `odoo_read_source`, `odoo_search_source`, and `build-v4` |
-| `SUDOO_MCP_PROFILE` | `v2` | Which tools the assistant sees: `v2` (default, 12 intelligence tools plus the 8 cloud tools), `cloud` (only those 8), `v2_dev` (also tools that install and test modules in a local Odoo), `workspace` (only the tools for a local Odoo) or `all` |
+| `SUDOO_MCP_PROFILE` | `v2` | Which tools the assistant sees: `v2` (default, 12 intelligence tools plus the 8 cloud tools), `cloud` (only those 8) or `all` (`v2` and, when `sudoo[rag]` is installed, the search by meaning) |
 | `SUDOO_MCP_TRANSPORT` | `stdio` | Transport: `stdio`, `streamable-http`, `sse`, or `http-bridge` |
 | `SUDOO_MCP_PASSWORD` | *(unset)* | Password for `streamable-http` and `sse`, which do not start without one. When it is set, `http-bridge` asks for it too |
 | `SUDOO_MCP_HOST` | `127.0.0.1` | Address to listen on. `127.0.0.1` is this computer only, `0.0.0.0` is every network it is in (the Docker image sets that, inside its container) |

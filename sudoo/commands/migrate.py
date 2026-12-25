@@ -67,11 +67,6 @@ def generate(
     from_version: Annotated[str, typer.Option("--from", help="Source Odoo version")] = "",
     to_version: Annotated[str, typer.Option("--to", help="Target Odoo version")] = "",
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Show what would be generated without writing")] = False,
-    summon: Annotated[bool, typer.Option("--summon", help="Summon autonomous Docker workspace")] = False,
-    dump: Annotated[str | None, typer.Option("--dump", help="Path to DB dump to restore in workspace")] = None,
-    saas: Annotated[
-        bool, typer.Option("--saas", help="Target is Odoo SaaS/Online (XML-only modules, no Python)")
-    ] = False,
 ) -> None:
     """Generate migration automatically (creates migration scripts + updates code)."""
     module = Path(module_path).resolve()
@@ -80,39 +75,6 @@ def generate(
         raise typer.Exit(1)
 
     from_version, to_version = _resolve_versions(module, from_version, to_version)
-
-    if summon:
-        from sudoo.workspace.context import WorkspaceContext
-        from sudoo.workspace.manager import WorkspaceManager
-
-        ctx = WorkspaceContext(
-            task_type="migrate",
-            task_description=f"Migrate module {module.name}",
-            odoo_version=to_version,
-            from_version=from_version,
-            to_version=to_version,
-            module_path=module,
-            dump_path=Path(dump) if dump else None,
-            saas=saas,
-            use_named_volumes=saas,
-        )
-
-        errors = ctx.validate()
-        if errors:
-            for e in errors:
-                error(e)
-            raise typer.Exit(1)
-
-        info("Starting autonomous workspace...")
-        manager = WorkspaceManager(ctx.workspace_dir)
-
-        urls = manager.summon(ctx)
-        success("Workspace ready")
-        console.print()
-        for label, url in urls.items():
-            console.print(f"  [bold]{label}:[/bold] {url}")
-        console.print()
-        return
 
     info(f"Generating migration for {module.name}: {from_version} -> {to_version}")
 
