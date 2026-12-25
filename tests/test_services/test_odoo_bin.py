@@ -1,8 +1,11 @@
 """Tests for odoo_bin service."""
 
+import sys
+from unittest.mock import patch
+
 import pytest
 
-from sudoo.exceptions import OdooBinNotFound
+from sudoo.exceptions import OdooBinNotFound, OdooError
 
 
 class TestGetOdooBin:
@@ -47,7 +50,6 @@ class TestBuildCommand:
         cmd = build_command(
             version="16.0",
             database="test_db",
-            include_cwd=False,
         )
 
         assert str(venv_python) in cmd
@@ -73,7 +75,24 @@ class TestBuildCommand:
             version="16.0",
             database="test_db",
             subcommand="shell",
-            include_cwd=False,
         )
 
         assert "shell" in cmd
+
+
+def test_a_test_run_without_tests_is_not_a_success(mock_config):
+    """Since 19.0, -i alone runs no test of an installed module, and Odoo still ends with 0."""
+    from sudoo.services.odoo_bin import run_tests
+
+    def odoo_ran(count):
+        said = f"0 failed, 0 error(s) of {count} tests when loading database 'demo'"
+        return [sys.executable, "-c", f"import sys; sys.stderr.write({said!r})"]
+
+    with patch("sudoo.services.odoo_bin.prepare_odoo"), patch("sudoo.services.odoo_bin.build_command") as build:
+        build.return_value = odoo_ran(3)
+        assert run_tests("19.0", "demo", ["my_module"]).returncode == 0
+        arguments = build.call_args.kwargs["extra_args"]
+        assert arguments[arguments.index("-i") + 1] == arguments[arguments.index("-u") + 1] == "my_module"
+        build.return_value = odoo_ran(0)
+        with pytest.raises(OdooError, match="No test ran for my_module"):
+            run_tests("19.0", "demo", ["my_module"])

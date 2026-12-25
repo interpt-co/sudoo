@@ -1,12 +1,14 @@
 """Virtual environment management service."""
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
 from sudoo.config import get_config
 from sudoo.exceptions import PyenvNotFound, VenvError
-from sudoo.utils.terminal import info, warning
+from sudoo.utils.paths import get_version_path
+from sudoo.utils.terminal import info, last_lines
 from sudoo.utils.version import parse_version
 
 
@@ -57,94 +59,66 @@ def venv_exists(version: str, use_pyenv: bool | None = None) -> bool:
     return python_bin.is_file()
 
 
-def create_venv(version: str, use_pyenv: bool | None = None, force: bool = False) -> Path:
-    """
-    Create a virtual environment for an Odoo version.
-
-    Returns the path to the created virtual environment.
-    """
-    config = get_config()
+def create_venv(version: str, use_pyenv: bool | None = None) -> None:
+    """Create the virtual environment for an Odoo version, with the Python that this version needs."""
     if use_pyenv is None:
-        use_pyenv = config.use_pyenv
+        use_pyenv = get_config().use_pyenv
 
     parsed = parse_version(version)
-    python_version = parsed.python_version
-    branch = parsed.branch
-
-    venv_path = get_venv_path(version, use_pyenv)
-
-    if venv_path.exists() and not force:
-        return venv_path
-
-    info(f"Creating virtual environment: Python {python_version} (odoo_{branch})")
+    python = f"python{parsed.python_version}"
+    path = get_venv_path(version, use_pyenv)
+    info(f"Creating virtual environment: Python {parsed.python_version} (odoo_{parsed.branch})")
 
     if use_pyenv:
-        # Create using pyenv virtualenv
-        result = subprocess.run(
-            ["pyenv", "virtualenv", python_version, f"odoo_{branch}"],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode != 0:
-            if "already exists" in result.stderr:
-                return venv_path
-            raise VenvError(f"Failed to create pyenv virtualenv: {result.stderr}")
+        ways = [["pyenv", "virtualenv", "--force", parsed.python_version, f"odoo_{parsed.branch}"]]
+        remedy = f"Run 'pyenv install {parsed.python_version}' first."
     else:
-        # Create using standard virtualenv
-        venv_parent = venv_path.parent
-        venv_parent.mkdir(parents=True, exist_ok=True)
+        ways = [
+            ["uv", "venv", "--seed", "--python", parsed.python_version, str(path)],  # also downloads the Python
+            [python, "-m", "venv", str(path)],
+        ]
+        remedy = "Install uv, which brings the right one: https://docs.astral.sh/uv/getting-started/installation/"
+        shutil.rmtree(path, ignore_errors=True)  # what is left of one whose Python is gone
+        path.parent.mkdir(parents=True, exist_ok=True)
 
-        result = subprocess.run(
-            ["virtualenv", f"--python={python_version}", str(venv_path)],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode != 0:
-            if "not found" in result.stderr:
-                raise VenvError("virtualenv not found. Install it with: sudo apt install python3-virtualenv")
-            if "not in PATH" in result.stderr or "No such file" in result.stderr:
-                raise VenvError(
-                    f"Python {python_version} not found. Install it with:\n"
-                    f"  sudo add-apt-repository ppa:deadsnakes/ppa\n"
-                    f"  sudo apt update\n"
-                    f"  sudo apt install -y python{python_version} python{python_version}-dev python{python_version}-distutils"
-                )
-            raise VenvError(f"Failed to create virtualenv: {result.stderr}")
-
-    return venv_path
+    reason = ""
+    for way in ways:
+        if not shutil.which(way[0]):
+            continue
+        result = subprocess.run(way, capture_output=True, text=True)
+        if result.returncode == 0:
+            return
+        reason = f" {way[0]} says: {last_lines(result.stderr or result.stdout)}"
+        if not use_pyenv:
+            shutil.rmtree(path, ignore_errors=True)  # half an environment would count as a finished one next time
+    raise VenvError(f"Odoo {version} needs Python {parsed.python_version}, which could not be set up. {remedy}{reason}")
 
 
-def install_requirements(version: str, requirements_paths: list[Path] | None = None) -> None:
-    """Install requirements in the virtual environment."""
-    python_bin = get_python_bin(version)
-    if not python_bin.is_file():
-        raise VenvError(f"Virtual environment not found for {version}")
-
-    # Always install base packages
-    base_packages = ["pip", "wheel", "setuptools", "pudb", "ipdb", "websocket-client", "phonenumbers"]
-    result = subprocess.run(
-        [str(python_bin), "-m", "pip", "install", "--upgrade", *base_packages],
-        capture_output=True,
-        text=True,
-    )
+def install_requirements(version: str) -> None:
+    """Install the packages that Odoo needs in its virtual environment."""
+    odoo = get_version_path(version) / "odoo"
+    info("Installing the Python packages that Odoo needs. This takes a few minutes, once per Odoo version.")
+    # setuptools 82 no longer has pkg_resources, which Odoo 16.0 and 17.0 use. The rest is for tests and debugging.
+    extra = ["wheel", "setuptools<82", "pudb", "ipdb", "websocket-client", "phonenumbers"]
+    command = [str(get_python_bin(version)), "-m", "pip", "install", *extra, "-r", str(odoo / "requirements.txt")]
+    result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
-        warning(f"Failed to install base packages: {result.stderr}")
-
-    # Install from requirements files
-    if requirements_paths:
-        for req_path in requirements_paths:
-            if req_path.is_file():
-                result = subprocess.run(
-                    [str(python_bin), "-m", "pip", "install", "-r", str(req_path)],
-                    capture_output=True,
-                    text=True,
-                )
-                if result.returncode != 0:
-                    warning(f"Failed to install {req_path}: {result.stderr}")
+        raise VenvError(
+            f"The Python packages of Odoo {version} could not be installed. Odoo also needs some system packages: on "
+            f"Debian and Ubuntu, 'sudo {odoo}/setup/debinstall.sh' installs them. Then run the command again. "
+            f"pip says: {last_lines(result.stderr or result.stdout)}"
+        )
 
 
-def ensure_venv(version: str, use_pyenv: bool | None = None) -> Path:
-    """Ensure a virtual environment exists, creating it if necessary."""
-    if not venv_exists(version, use_pyenv):
-        return create_venv(version, use_pyenv)
-    return get_venv_path(version, use_pyenv)
+def _has_odoo_packages(version: str) -> bool:
+    """Whether the main packages of Odoo are there. pip installs all of them or none."""
+    command = [str(get_python_bin(version)), "-c", "import babel, lxml, psycopg2, werkzeug"]
+    return subprocess.run(command, capture_output=True).returncode == 0
+
+
+def ensure_venv(version: str) -> None:
+    """Make sure that the virtual environment of an Odoo version is there, with everything Odoo needs."""
+    if not venv_exists(version):
+        create_venv(version)
+    if not _has_odoo_packages(version):
+        install_requirements(version)

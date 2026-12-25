@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from sudoo.config import get_config
+from sudoo.utils.version import parse_version
 
 # Odoo manifest file names
 ODOO_MANIFEST_NAMES = ("__manifest__.py", "__openerp__.py")
@@ -23,7 +24,7 @@ def get_repos_path() -> Path:
 
 def get_version_path(version: str) -> Path:
     """Get the path to a specific Odoo version directory."""
-    return get_repos_path() / version
+    return get_repos_path() / parse_version(version).branch
 
 
 def get_odoo_bin_path(version: str) -> Path:
@@ -82,9 +83,9 @@ def find_addon_paths_recursive(base_path: Path) -> list[Path]:
     if is_addon_path(base_path):
         addon_paths.append(base_path)
 
-    # Check subdirectories
+    # Check subdirectories. The Odoo sources of other versions can be below the home folder, and must not mix with this one.
     for item in base_path.iterdir():
-        if item.is_dir() and not item.name.startswith("."):
+        if item.is_dir() and not item.name.startswith(".") and item != get_repos_path():
             addon_paths.extend(find_addon_paths_recursive(item))
 
     return addon_paths
