@@ -118,6 +118,44 @@ def _not_found(db: V4SnapshotDB, text: str) -> str:
     return f"{text}\n\n{db.coverage_note}" if db.coverage_note else text
 
 
+def _view_diff(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+    """Which fields a screen lost and got between two versions."""
+    before, after = (set(re.findall(r'<field[^>]+name=["\']([^"\']+)["\']', view["arch"])) for view in (old, new))
+    return [
+        f"- **Removed fields in view**: {sorted(before - after) or 'none'}",
+        f"- **Added fields in view**: {sorted(after - before) or 'none'}",
+        f"- **Inheritance count**: {len(old['chain'])} -> {len(new['chain'])}",
+    ]
+
+
+def _model_diff(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+    """Which fields and methods a model lost, got and changed between two versions."""
+
+    def compare(part: str, detail: str) -> tuple[list[str], list[str], list[tuple[str, str, str]]]:
+        before, after = old[part], new[part]
+        both = ((name, before[name][detail], after[name][detail]) for name in sorted(before.keys() & after.keys()))
+        return (
+            sorted(before.keys() - after.keys()),
+            sorted(after.keys() - before.keys()),
+            [x for x in both if x[1] != x[2]],
+        )
+
+    def listed(title: str, names: list[str], limit: int) -> list[str]:
+        return [f"- **{title}**: {', '.join(f'`{name}`' for name in names[:limit])}"] if names else []
+
+    removed, added, changed = compare("fields", "field_type")
+    lines = [f"## Fields ({len(removed)} removed, {len(added)} added, {len(changed)} type-changed)"]
+    lines += [*listed("Removed", removed, 40), *listed("Added", added, 40)]
+    if changed:
+        lines.append(f"- **Type changed**: {', '.join(f'{name}: {a} -> {b}' for name, a, b in changed[:20])}")
+
+    removed, added, changed = compare("methods", "signature")
+    lines += ["", f"## Methods ({len(removed)} removed, {len(added)} added, {len(changed)} signature-changed)"]
+    lines += [*listed("Removed", removed, 30), *listed("Added", added, 30)]
+    lines += [f"- Signature changed: `{name}`: `{a}` -> `{b}`" for name, a, b in changed[:15]]
+    return lines
+
+
 def _view_not_found(db: V4SnapshotDB, target: str, view_type: str | None, installed: frozenset[str] | None) -> str:
     """Say which views the model does have, when the one that was asked for does not exist."""
     by_type: dict[str, list[str]] = {}
@@ -129,9 +167,9 @@ def _view_not_found(db: V4SnapshotDB, target: str, view_type: str | None, instal
     if not by_type:
         hint = f"Try `odoo_search('{target}', '{db.version}', kind='view')`."
         return _not_found(db, f"View `{target}` not found in {db.label}. {hint}")
-    lines = [f"`{target}` has no {view_type or 'form'} view in Odoo {db.version}. It has these:"]
+    lines = [f"`{target}` has no {view_type or 'form'} view in {db.label}. It has these:"]
     lines.extend(f"- **{kind}**: {', '.join(ids[:8])}" for kind, ids in by_type.items())
-    return "\n".join(lines)
+    return _not_found(db, "\n".join(lines))
 
 
 def _view_notes(db: V4SnapshotDB, resolved: dict[str, Any]) -> list[str]:
@@ -214,7 +252,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
         except Exception as exc:
             return f"Error: {exc}"
 
-        lines = [f"# Search `{query}` in Odoo {db.version} (kind={kind}, {len(rows)} hits)", ""]
+        lines = [f"# Search `{query}` in {db.label} (kind={kind}, {len(rows)} hits)", ""]
         if not rows:
             lines.append(_not_found(db, "No matches found. Try broader tokens or `odoo_search_source`."))
         else:
@@ -268,7 +306,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
             methods_map = {k: v for k, v in methods_map.items() if flt in k.lower()}
 
         lines = [
-            f"# Model `{info['name']}` (Odoo {db.version}, {info['model_type']})",
+            f"# Model `{info['name']}` ({db.label}, {info['model_type']})",
             f"- **Description**: {info['description'] or 'n/a'}",
             f"- **Modules ({len(info['source_modules'])})**: {', '.join(info['source_modules'][:15])}",
         ]
@@ -323,6 +361,11 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
             if len(methods_map) > limit_m:
                 lines.append(f"- ... ({len(methods_map) - limit_m} more; pass `detail='methods'` or `filter_text=...`)")
 
+        # With detail='methods' nobody asked for fields, and the other way round.
+        looked_at = {"fields": [fields_map], "methods": [methods_map]}.get(detail, [fields_map, methods_map])
+        if flt and not any(looked_at):
+            lines.extend(["", _not_found(db, f"Nothing on `{model}` matches `{flt}` in {db.label}.")])
+
         if detail in ("security", "full"):
             lines.extend(["", f"## Security ({len(sec['acls'])} ACLs, {len(sec['rules'])} rules)"])
             for a in sec["acls"][:15]:
@@ -373,7 +416,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
         if not stack:
             return _not_found(db, f"Method `{model}.{method}` not found in {db.label}.")
 
-        lines = [f"# Method Stack: `{model}.{method}` (Odoo {db.version}, {len(stack)} definition(s))", ""]
+        lines = [f"# Method Stack: `{model}.{method}` ({db.label}, {len(stack)} definition(s))", ""]
         for idx, entry in enumerate(stack, 1):
             mixin_tag = f" (via mixin `{entry['from_mixin']}`)" if entry.get("from_mixin") else ""
             decs = json.loads(entry.get("decorators_json") or "[]")
@@ -421,7 +464,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
             return _view_not_found(db, target, view_type, inst)
 
         lines = [
-            f"# Resolved View `{resolved['xml_id']}` (Odoo {db.version})",
+            f"# Resolved View `{resolved['xml_id']}` ({db.label})",
             f"- **Model**: `{resolved['model']}` | **Type**: `{resolved['view_type']}` | **Source**: `{resolved['file_path']}:{resolved['line_no']}`",
             f"- **Inheritance chain ({len(resolved['chain'])})**: "
             + ", ".join(f"`{c['xml_id']}` [{c['source_module']}]" for c in resolved["chain"][:12]),
@@ -477,7 +520,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
         except Exception as exc:
             return f"Error: {exc}"
 
-        lines = [f"# Frontend Query `{query}` (Odoo {db.version}, kind={kind})", ""]
+        lines = [f"# Frontend Query `{query}` ({db.label}, kind={kind})", ""]
         total = 0
 
         if res.get("components"):
@@ -555,7 +598,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
         except Exception as exc:
             return f"Error: {exc}"
 
-        lines = [f"# Security Index for `{target}` (Odoo {db.version})", ""]
+        lines = [f"# Security Index for `{target}` ({db.label})", ""]
         if sec["privileges"]:
             lines.append(f"## Group Privileges (`res.groups.privilege`, {len(sec['privileges'])})")
             for p in sec["privileges"][:15]:
@@ -637,7 +680,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
         try:
             db = reg.get_db(version)
             cap = min(max(limit, 1), 40)
-            lines = [f"# Odoo {db.version} Artifacts (kind={kind})", ""]
+            lines = [f"# {db.label} Artifacts (kind={kind})", ""]
 
             if kind == "module" and (module or query):
                 m = db.get_module(module or query)
@@ -655,6 +698,8 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
             elif kind == "route":
                 routes = db.query_routes(query=query, module=module, limit=cap)
                 lines.append(f"## HTTP Routes ({len(routes)})")
+                if not routes:
+                    lines.append(_not_found(db, "No routes matched."))
                 for r in routes:
                     lines.append(
                         f"- `{r['route_pattern']}` -> `{r['controller_class']}.{r['method_name']}{r['signature']}` "
@@ -730,65 +775,20 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
         except Exception as exc:
             return f"Error: {exc}"
 
-        lines = [f"# Diff `{target}`: Odoo {db_from.version} -> {db_to.version}", ""]
+        lines = [f"# Diff `{target}`: {db_from.label} -> {db_to.label}", ""]
 
         is_view = kind == "view" or (
             kind == "auto" and db_from.get_model(target) is None and db_to.get_model(target) is None
         )
-        if is_view:
-            v1 = db_from.resolve_view(target)
-            v2 = db_to.resolve_view(target)
-            if not v1 and not v2:
-                return _not_found(
-                    db_to, f"Neither model nor view `{target}` found in {db_from.label} or {db_to.label}."
-                )
-            f1 = set(re.findall(r'<field[^>]+name=["\']([^"\']+)["\']', v1["arch"])) if v1 else set()
-            f2 = set(re.findall(r'<field[^>]+name=["\']([^"\']+)["\']', v2["arch"])) if v2 else set()
-            lines.append(f"- **Removed fields in view**: {sorted(f1 - f2) or 'none'}")
-            lines.append(f"- **Added fields in view**: {sorted(f2 - f1) or 'none'}")
-            lines.append(f"- **Inheritance count**: {len(v1['chain']) if v1 else 0} -> {len(v2['chain']) if v2 else 0}")
+        old, new = (db.resolve_view(target) if is_view else db.get_model(target) for db in (db_from, db_to))
+        if not old and not new:
+            return _not_found(db_to, f"Neither model nor view `{target}` found in {db_from.label} or {db_to.label}.")
+        if old and new:
+            lines.extend(_view_diff(old, new) if is_view else _model_diff(old, new))
         else:
-            m1 = db_from.get_model(target)
-            m2 = db_to.get_model(target)
-            f1 = set(m1["fields"]) if m1 else set()
-            f2 = set(m2["fields"]) if m2 else set()
-            me1 = set(m1["methods"]) if m1 else set()
-            me2 = set(m2["methods"]) if m2 else set()
-
-            removed_f = sorted(f1 - f2)
-            added_f = sorted(f2 - f1)
-            changed_f = [
-                f"{fn}: {m1['fields'][fn]['field_type']} -> {m2['fields'][fn]['field_type']}"
-                for fn in sorted(f1 & f2)
-                if m1 and m2 and m1["fields"][fn]["field_type"] != m2["fields"][fn]["field_type"]
-            ]
-            lines.append(f"## Fields ({len(removed_f)} removed, {len(added_f)} added, {len(changed_f)} type-changed)")
-            if removed_f:
-                lines.append(f"- **Removed**: {', '.join(f'`{x}`' for x in removed_f[:40])}")
-            if added_f:
-                lines.append(f"- **Added**: {', '.join(f'`{x}`' for x in added_f[:40])}")
-            if changed_f:
-                lines.append(f"- **Type changed**: {', '.join(changed_f[:20])}")
-
-            removed_m = sorted(me1 - me2)
-            added_m = sorted(me2 - me1)
-            sig_changed = [
-                f"`{mn}`: `{m1['methods'][mn]['signature']}` -> `{m2['methods'][mn]['signature']}`"
-                for mn in sorted(me1 & me2)
-                if m1 and m2 and m1["methods"][mn]["signature"] != m2["methods"][mn]["signature"]
-            ]
-            lines.extend(
-                [
-                    "",
-                    f"## Methods ({len(removed_m)} removed, {len(added_m)} added, {len(sig_changed)} signature-changed)",
-                ]
-            )
-            if removed_m:
-                lines.append(f"- **Removed**: {', '.join(f'`{x}`' for x in removed_m[:30])}")
-            if added_m:
-                lines.append(f"- **Added**: {', '.join(f'`{x}`' for x in added_m[:30])}")
-            for sc in sig_changed[:15]:
-                lines.append(f"- Signature changed: {sc}")
+            there, missing = (db_from, db_to) if old else (db_to, db_from)
+            text = f"`{target}` is in {there.label}, but not in {missing.label}, so there is nothing to compare."
+            lines.append(_not_found(missing, text))
 
         gotchas = get_matching_gotchas(db_to.version, models=[target], topics=["migrations"], query=target, limit=4)
         if gotchas:

@@ -21,7 +21,12 @@ QUESTIONS = [
     ("odoo_frontend", {"query": "helpdesk"}),
     ("odoo_artifacts", {"kind": "module", "module": "helpdesk_sale"}),
     ("odoo_artifacts", {"model": "helpdesk.ticket"}),
-    ("odoo_diff", {"target": "helpdesk.stage", "from_version": "19.0", "to_version": "19.0"}),
+    ("odoo_artifacts", {"kind": "route", "query": "helpdesk"}),
+    ("odoo_model", {"model": "sale.order", "filter_text": "is_subscription"}),
+    ("odoo_model", {"model": "sale.order", "filter_text": "is_subscription", "detail": "fields"}),
+    ("odoo_view", {"target": "sale.order", "view_type": "gantt"}),
+    ("odoo_diff", {"target": "helpdesk.stage", "from_version": "18.0", "to_version": "19.0"}),
+    ("odoo_diff", {"target": "ir.old", "from_version": "18.0", "to_version": "19.0"}),
 ]
 
 
@@ -40,7 +45,8 @@ def snapshots(tmp_path_factory) -> dict[bool, Path]:
     folders = {}
     for community_only in (True, False):
         root = tmp_path_factory.mktemp("odoo")
-        make_snapshot(root, community_only=community_only).close()
+        for version in ("18.0", "19.0"):
+            make_snapshot(root, version, community_only=community_only).close()
         folders[community_only] = root / "snapshots"
     return folders
 
@@ -61,6 +67,24 @@ def test_a_snapshot_with_enterprise_answers_without_the_note(snapshots):
     assert "helpdesk.ticket" in ask(snapshots[False], "odoo_model", model="helpdesk.ticket")
     for tool, arguments in QUESTIONS:
         assert "Community" not in ask(snapshots[False], tool, **arguments)
+
+
+def test_answers_that_found_something_have_no_note(snapshots):
+    found = [
+        ("odoo_model", {"model": "sale.order", "filter_text": "partner"}),
+        ("odoo_model", {"model": "sale.order", "detail": "methods"}),
+        ("odoo_view", {"target": "sale.order"}),
+        ("odoo_diff", {"target": "sale.order", "from_version": "18.0", "to_version": "19.0"}),
+    ]
+    for tool, arguments in found:
+        answer = ask(snapshots[True], tool, **arguments)
+        assert "Odoo 19.0 Community" in answer
+        assert "covers Odoo Community only" not in answer
+
+
+def test_comparison_of_something_that_only_one_version_has(snapshots):
+    answer = ask(snapshots[False], "odoo_diff", target="ir.old", from_version="18.0", to_version="19.0")
+    assert "`ir.old` is in Odoo 18.0, but not in Odoo 19.0" in answer
 
 
 def test_check_report_says_what_was_compared_and_what_was_not(snapshots, tmp_path):
