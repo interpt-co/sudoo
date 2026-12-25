@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- The setup texts lead to the page where a Sudoo Cloud token is made, https://sudoo.io/agents. The old address did not open.
+
 ## 1.1.1 - 2026-12-22
 
 ### Fixed
