@@ -190,6 +190,19 @@ def test_translated_text_cannot_say_where_a_change_goes(tmp_path, version, chang
         assert "Use the name of the element: `//page[@name='info']`" in messages[0]
 
 
+def test_record_that_sets_values_of_a_view_of_another_module(odoo19, tmp_path):
+    record = (
+        '<record id="{}" model="ir.ui.view"><field name="arch" type="xml">'
+        '<form><field name="partner_id"/></form></field></record>'
+    )
+    good = {"views/v.xml": odoo_file(record.format("sale.view_order_form"))}
+    assert check(odoo19, tmp_path / "good", good).findings == []
+    missing = {"views/v.xml": odoo_file(record.format("sale_crm.order_form_crm"), record.format("sale.no_such_form"))}
+    [other, unknown] = found(check(odoo19, tmp_path / "missing", missing))
+    assert "`sale_crm.order_form_crm`: it is changed here, but it comes from the Odoo module `sale_crm`" in other
+    assert "`sale.no_such_form`: it is changed here, but it does not exist in Odoo 19.0" in unknown
+
+
 def test_change_names_the_model_of_the_screen(odoo19, tmp_path):
     change = '<field name="partner_id" position="after"><field name="nonsense"/></field>'
     other = view("change", change, model="sale.order.line", inherit="sale.view_order_form")
@@ -488,6 +501,7 @@ UNSURE = {
         order_form('<field name="is_subscription" position="after"><field name="recurring"/></field>'),
         view("t", '<field name="name" position="after"/>', model="helpdesk.ticket", inherit="helpdesk.ticket_form"),
         '<record id="helpdesk.ticket_form" model="ir.ui.view"><field name="priority">20</field></record>',
+        '<record id="helpdesk.ticket_list" model="ir.ui.view"><field name="arch" type="xml"><list/></field></record>',
     ),
 }
 
@@ -500,7 +514,7 @@ def test_enterprise_dependency_makes_missing_things_a_warning(tmp_path):
     messages = found(report, "warning")
     assert "not part of Odoo 19.0 Community" in messages[0]
     assert all("cannot see `helpdesk`" in m for m in messages[1:]), messages
-    assert len(messages) == 5
+    assert len(messages) == 7
 
 
 def test_community_snapshot_names_enterprise_when_no_dependency_explains_it(tmp_path):

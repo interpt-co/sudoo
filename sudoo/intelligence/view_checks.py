@@ -151,7 +151,10 @@ class ViewChecker:
     def check(self, rel: str, node: etree._Element) -> None:
         """Load the next view of the module and report what is wrong with it."""
         self.report.views_checked += 1
+        is_new = self._view(qualify(view_id(node), self.module.name)) is None
         view = self._load(node, self.module.name)
+        if view is not None and is_new and self._is_not_there(rel, node, view):
+            return
         arch = _arch_node(node)
         if view is None or arch is None or not view["active"]:
             return
@@ -211,15 +214,32 @@ class ViewChecker:
             fix = f"Write the complete id of the view, such as `sale.{parent.split('.', 1)[1]}`."
             self._report("critical", "xpath", rel, node, view, text + "this module has no such view", fix)
         else:
-            row = self.db.get_view(parent)
-            missing = self.scope.missing(
-                parent,
-                [row["source_module"]] if row else [],
-                lambda source: any(qualify(view_id(n), source.name) == parent for _, n in _view_nodes(source)),
-            )
-            if row is None and rel not in self.module.data_files:
-                missing = Missing("warning", "it is not in this snapshot, which leaves out Odoo's demo data", "")
+            missing = self._missing_view(rel, parent)
             self._report(missing.severity, "xpath", rel, node, view, text + missing.reason, missing.fix)
+
+    def _missing_view(self, rel: str, xml_id: str) -> Missing:
+        """What to say about a view that is not there, for a file that needs it."""
+        row = self.db.get_view(xml_id)
+        if row is None and rel not in self.module.data_files:
+            return Missing("warning", "it is not in this snapshot, which leaves out Odoo's demo data", "")
+        return self.scope.missing(
+            xml_id,
+            [row["source_module"]] if row else [],
+            lambda source: any(qualify(view_id(node), source.name) == xml_id for _, node in _view_nodes(source)),
+        )
+
+    def _is_not_there(self, rel: str, node: etree._Element, view: View) -> bool:
+        """Report a record that sets some values of a view of another module, when that view cannot be found."""
+        owner = view["xml_id"].partition(".")[0]
+        is_there = owner in self.scope.installed or any(owner == source.name for source in self.scope.sources)
+        # A complete view under the name of an installed module is a new one: Odoo only warns about the name.
+        if is_there and (owner == self.module.name or view["model"] or _is_page(view)):
+            return False
+        missing = self._missing_view(rel, view["xml_id"])
+        self._report(
+            missing.severity, "xpath", rel, node, view, f"it is changed here, but {missing.reason}", missing.fix
+        )
+        return True
 
     def _check_model(self, rel: str, node: etree._Element, view: View) -> bool:
         """Whether the model of a view fits, so that it can be tested on its screen."""
