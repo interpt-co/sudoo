@@ -27,6 +27,9 @@ V4_SCHEMA_VERSION = 4
 # How complete the content is. Raise it when snapshots must be built and published again. Files of an
 # older revision still work and are replaced as soon as the new ones are published.
 # 2: views know their mode, whether they are active, their name and their creation order, and are not cut.
+#    Access rights, rules and actions carry the real name of their model, and annotated fields are there.
+#    Modules know which others make Odoo install them, and models which module makes them build on another one.
+#    The view that Odoo creates for a web page is there.
 #    Methods have their whole text, also beyond 8,000 characters. Fields know their inverse field and what is given as
 #    code (compute, domain), and `attrs_json` of a selection has the values that a module adds.
 V4_DATA_REVISION = 2
@@ -53,7 +56,8 @@ CREATE TABLE IF NOT EXISTS modules (
     depends_json TEXT NOT NULL DEFAULT '[]',
     data_json TEXT NOT NULL DEFAULT '[]',
     assets_json TEXT NOT NULL DEFAULT '{}',
-    auto_install INTEGER NOT NULL DEFAULT 0
+    auto_install INTEGER NOT NULL DEFAULT 0,
+    installs_with_json TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS models (
@@ -63,6 +67,13 @@ CREATE TABLE IF NOT EXISTS models (
     inherit_chain_json TEXT NOT NULL DEFAULT '[]',
     inherits_map_json TEXT NOT NULL DEFAULT '{}',
     source_modules_json TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE TABLE IF NOT EXISTS model_parents (
+    model_name TEXT NOT NULL,
+    parent_name TEXT NOT NULL,
+    source_module TEXT NOT NULL,
+    PRIMARY KEY (model_name, parent_name, source_module)
 );
 
 CREATE TABLE IF NOT EXISTS model_fields (
@@ -312,9 +323,13 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fts_index USING fts5(
 """
 
 
-# Gives the views of a revision 1 file the columns of revision 2. A <template> carries its mode and its
+# Gives a revision 1 file the tables and columns of revision 2. A <template> carries its mode and its
 # state in its own opening tag. For other views the file does not say it, so they count as normal changes.
-_REVISION_1_VIEWS = """
+_REVISION_1_TABLES = """
+CREATE TEMP VIEW modules AS SELECT *, '[]' AS installs_with_json FROM main.modules;
+CREATE TEMP VIEW model_parents AS
+SELECT name AS model_name, value AS parent_name, '' AS source_module FROM main.models, json_each(inherit_chain_json)
+UNION ALL SELECT name, key, '' FROM main.models, json_each(inherits_map_json);
 CREATE TEMP VIEW views AS
 SELECT v.*, '' AS name, rowid AS seq,
     CASE WHEN inherit_id = '' OR (view_type = 'qweb' AND substr(arch, 1, instr(arch, '>')) LIKE '% primary="True"%')
@@ -342,12 +357,12 @@ class V4SnapshotDB:
         self.data_revision = int(meta.get("data_revision", "1"))
         if self.data_revision < 2:
             self._conn.execute("PRAGMA temp_store = MEMORY")  # the container has a read-only disk
-            self._conn.execute(_REVISION_1_VIEWS)
+            self._conn.executescript(_REVISION_1_TABLES)
         self.built_at: str = meta.get("built_at", "")
         # The snapshots that download by themselves hold Odoo Community only.
         self.is_community: bool = "community" in (meta.get("edition"), self.source_root)
         self._depends_cache: dict[str, list[str]] | None = None
-        self._rng_cache: dict[str, etree.RelaxNG] = {}
+        self._rng_cache: dict[str, etree.RelaxNG | None] = {}
 
     def close(self) -> None:
         self._conn.close()
@@ -375,6 +390,70 @@ class V4SnapshotDB:
                 if dep not in closed:
                     stack.append(dep)
         return frozenset(closed)
+
+    # ------------------------------------------------------------------
+    # What this snapshot covers
+    # ------------------------------------------------------------------
+
+    @property
+    def label(self) -> str:
+        return f"Odoo {self.version} Community" if self.is_community else f"Odoo {self.version}"
+
+    @property
+    def coverage_note(self) -> str:
+        """What to add to a "not found" answer, or "" when the snapshot holds every edition."""
+        if not self.is_community:
+            return ""
+        return (
+            "This index covers Odoo Community only. If this belongs to Odoo Enterprise or to a custom module, it can "
+            "exist and is only not visible here, so do not conclude that it was removed. With an Enterprise source "
+            f"checkout, `sudoo snapshot build-v4 {self.version}` builds an index that includes it."
+        )
+
+    # ------------------------------------------------------------------
+    # Which module brings what (used by the module check)
+    # ------------------------------------------------------------------
+
+    def module_depends(self) -> dict[str, list[str]]:
+        rows = self._conn.execute("SELECT name, depends_json FROM modules")
+        return {r["name"]: json.loads(r["depends_json"]) for r in rows}
+
+    def installs_with(self, module_name: str) -> list[str]:
+        """The modules that together make Odoo install this one by itself. Empty when it never does that."""
+        row = self._conn.execute("SELECT installs_with_json FROM modules WHERE name = ?", (module_name,)).fetchone()
+        return json.loads(row["installs_with_json"]) if row else []
+
+    def model_modules(self, model_name: str) -> list[str]:
+        """The Odoo modules that define or extend a model, the one that defines it first."""
+        row = self._conn.execute("SELECT source_modules_json FROM models WHERE name = ?", (model_name,)).fetchone()
+        return json.loads(row["source_modules_json"]) if row else []
+
+    def model_parents(self, model_name: str) -> list[tuple[str, str]]:
+        """The models a model takes fields from, through `_inherit` or `_inherits`, each with the module that says so.
+
+        Data of an older revision does not know the module: it is "" there.
+        """
+        rows = self._conn.execute(
+            "SELECT parent_name, source_module FROM model_parents WHERE model_name = ? AND parent_name != model_name",
+            (model_name,),
+        )
+        return [(r["parent_name"], r["source_module"]) for r in rows]
+
+    def model_field_rows(self, model_name: str) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT field_name, source_module, comodel_name, compute FROM model_fields WHERE model_name = ? "
+            "ORDER BY load_rank",
+            (model_name,),
+        )
+        return [dict(r) for r in rows]
+
+    def get_view(self, xml_id: str) -> dict[str, Any] | None:
+        """One view by its complete external id, without guessing."""
+        row = self._conn.execute("SELECT * FROM views WHERE xml_id = ?", (xml_id,)).fetchone()
+        return dict(row) if row else None
+
+    def has_group(self, xml_id: str) -> bool:
+        return self._conn.execute("SELECT 1 FROM security_groups WHERE xml_id = ?", (xml_id,)).fetchone() is not None
 
     # ------------------------------------------------------------------
     # Search by name and full text
@@ -669,57 +748,49 @@ class V4SnapshotDB:
     # RelaxNG Validation using exact embedded Odoo *.rng schemas
     # ------------------------------------------------------------------
 
-    def validate_view_rng(self, arch_elem: etree._Element, view_type: str) -> list[str]:
-        """Validate a view root element against this Odoo version's official RelaxNG schema."""
-        vtype_map = {
-            "list": "list_view.rng",
-            "tree": "list_view.rng",
-            "search": "search_view.rng",
-            "calendar": "calendar_view.rng",
-            "pivot": "pivot_view.rng",
-            "graph": "graph_view.rng",
-            "activity": "activity_view.rng",
-        }
-        rng_name = vtype_map.get(view_type)
-        if not rng_name:
-            return []
+    def validate_view_rng(self, arch_elem: etree._Element) -> list[str] | None:
+        """Validate a view root element against this Odoo version's official RelaxNG schema.
 
-        rng = self._get_rng(rng_name)
+        Returns the schema errors (empty when the view is valid), or None when Odoo has no schema
+        for this kind of view in this version, or when the schema could not be loaded.
+        """
+        rng = self._get_rng(f"{arch_elem.tag}_view.rng")
         if rng is None:
-            return []
-
+            return None
         if rng.validate(arch_elem):
             return []
-        return [str(err) for err in rng.error_log][:8]
+        # The parser names the innermost problem first, the rest follows from it.
+        return list(dict.fromkeys(error.message for error in rng.error_log))[:4]
 
     def _get_rng(self, filename: str) -> etree.RelaxNG | None:
-        if filename in self._rng_cache:
-            return self._rng_cache[filename]
+        if filename not in self._rng_cache:
+            compiled = None
+            try:
+                doc = self._rng_document(filename)
+                compiled = etree.RelaxNG(doc) if doc is not None else None
+            except (etree.LxmlError, KeyError) as exc:
+                logger.warning("Could not load the view schema %s of Odoo %s: %s", filename, self.version, exc)
+            self._rng_cache[filename] = compiled
+        return self._rng_cache[filename]
+
+    def _rng_document(self, filename: str) -> etree._Element | None:
+        """Parse a stored schema with its includes written out.
+
+        libxml2 looks for an included file on disk, and the snapshot has none, so the definitions
+        of the included grammar take the place of the <include> node.
+        """
         row = self._conn.execute("SELECT content FROM rng_schemas WHERE filename = ?", (filename,)).fetchone()
         if row is None:
             return None
-        all_rngs = {
-            r["filename"]: r["content"]
-            for r in self._conn.execute("SELECT filename, content FROM rng_schemas").fetchall()
-        }
-
-        class _DBResolver(etree.Resolver):
-            def resolve(self, url, pubid, context):
-                fname = Path(url).name
-                if fname in all_rngs:
-                    return self.resolve_string(all_rngs[fname], context)
-                return None
-
-        parser = etree.XMLParser()
-        parser.resolvers.add(_DBResolver())
-        try:
-            doc = etree.fromstring(row["content"].encode("utf-8"), parser=parser)
-            compiled = etree.RelaxNG(doc)
-            self._rng_cache[filename] = compiled
-            return compiled
-        except Exception as exc:
-            logger.debug("Could not compile RNG %s: %s", filename, exc)
-            return None
+        root = etree.fromstring(row["content"].encode("utf-8"))
+        for include in list(root.iter("{*}include")):
+            grammar = self._rng_document(Path(include.get("href") or "").name)
+            if grammar is None:
+                raise KeyError(f"{include.get('href')} is not in the snapshot")
+            for definition in grammar:
+                include.addprevious(definition)
+            include.getparent().remove(include)
+        return root
 
     # ------------------------------------------------------------------
     # Frontend (OWL / JS / Registries / Patches / QWeb / Assets)

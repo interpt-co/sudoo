@@ -1,0 +1,188 @@
+"""Checks on the manifest, on the files it loads, and on the access rights they bring."""
+
+from __future__ import annotations
+
+import csv
+import glob
+from dataclasses import dataclass
+from pathlib import Path
+
+from sudoo.intelligence.check_report import ModuleCheckReport
+from sudoo.intelligence.module_scope import ModuleScope
+from sudoo.intelligence.module_source import DATA_ROOT_TAGS, ModuleSource, model_of_ref, qualify
+
+_ACCESS_FILES = ("ir.model.access", "ir.access")
+
+
+@dataclass
+class AccessRow:
+    line: int
+    model: str  # with underscores, see model_of_ref
+    group: str  # complete external id, or "" for everybody
+
+
+def check_manifest(module: ModuleSource, scope: ModuleScope, report: ModuleCheckReport) -> None:
+    def add(severity: str, message: str, fix: str = "", category: str = "manifest") -> None:
+        report.add(severity, category, "__manifest__.py", 1, message, fix)
+
+    db = scope.db
+    for dep in module.depends:
+        if dep in scope.unseen:
+            add(
+                "warning",
+                f"Dependency '{dep}' is not part of {db.label}, so nothing it adds could be checked.",
+                "Fine for an Enterprise module or another custom module (a custom one is read when it stands in the "
+                "same folder as this module). Otherwise correct the name.",
+            )
+
+    templates = {src.rel for src in module.xml_files if src.tree is not None and src.tree.tag == "templates"}
+    for rel in module.loaded_files:
+        model = _csv_model(Path(rel))
+        if not (module.path / rel).is_file():
+            add("critical", f"Manifest data file missing on disk: '{rel}'")
+        elif rel in templates:
+            add(
+                "critical",
+                f"'{rel}' holds templates for the browser, but the manifest lists it in 'data', so Odoo refuses it.",
+                "List it in 'assets' instead: {'web.assets_backend': [...]}.",
+            )
+        elif model and model not in _ACCESS_FILES and scope.model(model) is None:
+            missing = scope.missing_model(model)
+            add(missing.severity, f"'{rel}' holds records of the model `{model}`: {missing.reason}.", missing.fix)
+
+    _check_unlisted_files(module, scope, report)
+
+    # Check assets globs match real files
+    assets = module.manifest.get("assets")
+    for bundle, entries in assets.items() if isinstance(assets, dict) else ():
+        for entry in entries if isinstance(entries, list) else ():
+            pattern = entry[-1] if isinstance(entry, (list, tuple)) else entry
+            prefix = f"{module.name}/"
+            if not isinstance(pattern, str) or not pattern.startswith(prefix):
+                continue
+            if not glob.glob(str(module.path / pattern[len(prefix) :]), recursive=True):
+                add("warning", f"Asset entry '{pattern}' in bundle '{bundle}' matches 0 files.")
+
+
+def _check_unlisted_files(module: ModuleSource, scope: ModuleScope, report: ModuleCheckReport) -> None:
+    """Odoo loads only the files the manifest names: a forgotten view or access file does nothing."""
+    listed = {Path(rel).as_posix() for rel in module.loaded_files}
+    code = "\n".join(src.text for src in module.python_files)
+    data_files = [src.rel for src in module.xml_files if src.tree is not None and src.tree.tag in DATA_ROOT_TAGS]
+    # A CSV file is data when it is named after a model. Chart of accounts templates are loaded by code.
+    data_files += [
+        path.relative_to(module.path).as_posix()
+        for path in sorted(module.path.glob("**/*.csv"))
+        if "template" not in path.parts and (_csv_model(path) in _ACCESS_FILES or scope.model(_csv_model(path)))
+    ]
+    for rel in data_files:
+        if rel in listed or rel.startswith(("static/", "tests/")) or Path(rel).name in code:
+            continue
+        is_access = _csv_model(Path(rel)) in _ACCESS_FILES
+        report.add(
+            "critical" if is_access else "warning",
+            "manifest",
+            rel,
+            1,
+            f"'{rel}' is not listed in the manifest, so Odoo never loads it"
+            + (": nobody but the administrator gets the access rights in it." if is_access else "."),
+            f"Add '{rel}' to 'data' in __manifest__.py, or delete the file.",
+        )
+
+
+def _csv_model(path: Path) -> str:
+    """Odoo takes the model of a CSV file from its name: `res.partner-extra.csv` holds partners."""
+    return path.stem.split("-")[0] if path.suffix == ".csv" else ""
+
+
+def _read_access_csv(path: Path, module: str) -> list[AccessRow]:
+    with path.open(encoding="utf-8", errors="replace", newline="") as fh:
+        rows = []
+        for line, row in enumerate(csv.DictReader(fh), start=2):
+            model = row.get("model_id") or row.get("model_id/id") or row.get("model_id:id") or ""
+            group = row.get("group_id/id") or row.get("group_id:id") or ""
+            if model.strip():
+                rows.append(
+                    AccessRow(line, model_of_ref(model.strip()).replace(".", "_"), qualify(group.strip(), module))
+                )
+        return rows
+
+
+def check_access(module: ModuleSource, scope: ModuleScope, vnum: float, report: ModuleCheckReport) -> None:
+    """Check that the access files load, and that every new model has a row in one of them."""
+    data_files = [Path(rel).as_posix() for rel in module.data_files]
+    covered: set[str] = set()
+    for position, rel in enumerate(data_files):
+        path = module.path / rel
+        if _csv_model(path) not in _ACCESS_FILES or not path.is_file():
+            continue
+        if vnum >= 20.0 and _csv_model(path) == "ir.model.access":
+            report.add(
+                "critical",
+                "security",
+                rel,
+                1,
+                "`ir.model.access` was REMOVED in Odoo 20.0 and replaced by unified `ir.access` (`security/ir.access.csv`).",
+                "Replace `security/ir.model.access.csv` and `<record model='ir.rule'>` with `security/ir.access.csv` "
+                "(`id,name,model_id,group_id/id,operation,domain`).",
+            )
+        try:
+            rows = _read_access_csv(path, module.name)
+        except Exception as exc:
+            report.add("critical", "security", rel, 1, f"Invalid CSV: {exc}")
+            continue
+        covered.update(row.model for row in rows)
+        _check_access_groups(module, scope, rows, rel, data_files[position + 1 :], report)
+
+    for src in module.xml_files:
+        for rec in src.tree.iter("record") if src.tree is not None else ():
+            if rec.get("model") in _ACCESS_FILES:
+                covered.update(
+                    model_of_ref(f.get("ref") or f.text or "").strip().replace(".", "_")
+                    for f in rec.findall("field")
+                    if f.get("name") == "model_id"
+                )
+
+    expected = "security/ir.access.csv" if vnum >= 20.0 else "security/ir.model.access.csv"
+    for name in sorted({c.name for c in module.model_classes if c.defines_model and c.kind != "AbstractModel"}):
+        if name.replace(".", "_") not in covered:
+            report.add(
+                "warning",
+                "security",
+                expected,
+                1,
+                f"New model `{name}` has no access rule in `{expected}`, so only the administrator can use it.",
+                f"Add a row for it to `{expected}` and list that file in 'data' in __manifest__.py. "
+                "Pop-up wizards need one too.",
+            )
+
+
+def _check_access_groups(
+    module: ModuleSource,
+    scope: ModuleScope,
+    rows: list[AccessRow],
+    rel: str,
+    later_files: list[str],
+    report: ModuleCheckReport,
+) -> None:
+    """A row can only name a group that exists at the moment Odoo reads the file."""
+    reported: set[str] = set()
+    for row in rows:
+        if not row.group or row.group in reported:
+            continue
+        reported.add(row.group)
+        group_file = module.group_files.get(row.group)
+        if group_file in later_files:
+            report.add(
+                "critical",
+                "security",
+                "__manifest__.py",
+                1,
+                f"'{rel}' uses the group `{row.group}`, which '{group_file}' creates, but the manifest loads "
+                f"'{rel}' first.",
+                f"List '{group_file}' before '{rel}' in 'data'.",
+            )
+        elif group_file is None and (missing := scope.missing_group(row.group)):
+            report.add(
+                missing.severity, "security", rel, row.line, f"Group `{row.group}`: {missing.reason}.", missing.fix
+            )

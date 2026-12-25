@@ -37,7 +37,7 @@ def compare_versions(
     """The head (what happened to the target as a whole) and the details."""
     if kind not in ("auto", "model", "view"):
         raise ValueError(f"Unknown kind '{kind}'. Use auto, model or view.")
-    title = [f"# Diff `{target}`: Odoo {old.version} -> {new.version}"]
+    title = [f"# Diff `{target}`: {old.label} -> {new.label}"]
     if old.is_community != new.is_community:
         with_enterprise, without = (new, old) if old.is_community else (old, new)
         title.append(
@@ -62,6 +62,7 @@ def compare_versions(
         *title,
         f"**No {what} `{target}`** in Odoo {old.version} and none in Odoo {new.version}, so nothing was compared. "
         f"Check the spelling with `odoo_search`.{hint}",
+        *_not_covered(new if new.is_community else old),
     ], []
 
 
@@ -101,10 +102,15 @@ def _existence(
     if before and after:
         return []
     if before:
-        return [
-            f"**The {what} was removed or renamed**: it exists in Odoo {old.version} and not in Odoo {new.version}."
-        ]
-    return [f"**The {what} is new**: it does not exist in Odoo {old.version}."]
+        gone = "was removed or renamed" + (", or moved to Enterprise" if new.is_community else "")
+        return [f"**The {what} {gone}**: it exists in {old.label} and not in {new.label}.", *_not_covered(new)]
+    came = "is new" + (", or was in Enterprise before" if old.is_community else "")
+    return [f"**The {what} {came}**: it does not exist in {old.label}.", *_not_covered(old)]
+
+
+def _not_covered(db: V4SnapshotDB) -> list[str]:
+    """What the data where nothing was found does not hold: missing there is not missing in Odoo."""
+    return [db.coverage_note] if db.coverage_note else []
 
 
 def _compare_models(
