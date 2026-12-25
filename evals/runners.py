@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from evals.config import ODOO_SOURCE_ROOT, SUDOO_PYTHON, SUDOO_REPO_ROOT
+from evals.config import EVAL_DATA_DIR, ODOO_SOURCE_ROOT, SUDOO_PYTHON, SUDOO_REPO_ROOT
 from evals.schema import ArmConfig, EvalTask, RunTelemetry
 
 logger = logging.getLogger(__name__)
@@ -75,8 +75,14 @@ def build_mcp_config_dict(arm: ArmConfig, *, include_pythonpath: bool = True) ->
     if arm.mcp_profile is None:
         return {"mcpServers": {}}
 
-    # What a new user has: the downloaded Community data and no Odoo source. A folder is only for tasks that need more.
-    env = {"SUDOO_CACHE_DIR": arm.mcp_cache_dir} if arm.mcp_cache_dir else {}
+    # What a new user has: the downloaded Community data and no Odoo source. Both folders are named here, because the
+    # server would look for a source and for older data on this computer otherwise.
+    no_source = EVAL_DATA_DIR / "no_odoo_source"
+    no_source.mkdir(parents=True, exist_ok=True)
+    env = {
+        "ODOO_SOURCE_PATH": str(no_source),
+        "SUDOO_CACHE_DIR": arm.mcp_cache_dir or str(EVAL_DATA_DIR / "community_data"),
+    }
     if include_pythonpath:
         env["PYTHONPATH"] = str(SUDOO_REPO_ROOT)
 
