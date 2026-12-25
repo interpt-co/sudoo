@@ -13,7 +13,6 @@ from sudoo.commands import migrate as migrate_commands
 from sudoo.commands import odoo as odoo_commands
 from sudoo.commands import rag as rag_commands
 from sudoo.commands import scaffold as scaffold_commands
-from sudoo.commands import sh as sh_commands
 from sudoo.commands import snapshot as snapshot_commands
 from sudoo.exceptions import SudooError
 from sudoo.utils.terminal import console, error
@@ -50,11 +49,6 @@ app = typer.Typer(
 db_app = typer.Typer(
     name="db",
     help="Database operations",
-    no_args_is_help=True,
-)
-sh_app = typer.Typer(
-    name="sh",
-    help="Odoo.sh operations (unstable)",
     no_args_is_help=True,
 )
 migrate_app = typer.Typer(
@@ -110,12 +104,10 @@ def main(
 # Register database commands
 db_app.command("list", help="List local Odoo databases")(db_commands.list_databases)
 db_app.command("create", help="Create a new database")(db_commands.create_database)
-db_app.command("restore", help="Restore a database from a dump file (neutralizes by default)")(
-    db_commands.restore_database
-)
+db_app.command("restore")(db_commands.restore_database)
 db_app.command("remove", help="Remove a database")(db_commands.remove_database)
 db_app.command("rename", help="Rename a database")(db_commands.rename_database)
-db_app.command("clean", help="Clean/neutralize a database for development")(db_commands.clean_database)
+db_app.command("clean")(db_commands.clean_database)
 
 # Register Odoo commands at top level
 app.command("run", help="Start Odoo server")(odoo_commands.run)
@@ -136,10 +128,6 @@ def mcp(ctx: typer.Context) -> None:
 
     serve(ctx.args)
 
-
-# Register SH commands
-sh_app.command("dump", help="Download database dump from Odoo.sh (unstable)")(sh_commands.dump)
-sh_app.command("rebuild", help="Rebuild a branch on Odoo.sh (unstable)")(sh_commands.rebuild)
 
 # Register migration commands
 migrate_app.command("analyze", help="Analyze a module for migration")(migrate_commands.analyze)
@@ -176,7 +164,6 @@ rag_app.command("rebuild", help="Wipe and re-index a version")(rag_commands.rebu
 
 # Add subcommand groups
 app.add_typer(db_app, name="db")
-app.add_typer(sh_app, name="sh")
 app.add_typer(migrate_app, name="migrate")
 app.add_typer(scaffold_app, name="scaffold")
 app.add_typer(kb_app, name="kb")

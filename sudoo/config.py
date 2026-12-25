@@ -20,7 +20,6 @@ class SudooConfig:
 
     # Paths
     repos_path: Path = field(default_factory=lambda: Path("~/odoo").expanduser())
-    dump_path: Path = field(default_factory=lambda: Path("~/odoo/dumps").expanduser())
     dev_path: Path = field(default_factory=lambda: Path("~/dev").expanduser())
 
     # Virtualenv settings
@@ -67,7 +66,6 @@ class SudooConfig:
 
         return cls(
             repos_path=Path(parser.get("paths", "odoo", fallback="~/odoo")).expanduser(),
-            dump_path=Path(parser.get("paths", "dumps", fallback="~/odoo/dumps")).expanduser(),
             dev_path=Path(parser.get("paths", "dev", fallback="~/dev")).expanduser(),
             use_pyenv=parser.getboolean("venv", "use_pyenv", fallback=False),
             pg_host=parser.get("database", "host", fallback="localhost"),
