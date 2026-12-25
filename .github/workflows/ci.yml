@@ -23,14 +23,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: ${{ matrix.python-version }}
       - run: sudo apt-get update && sudo apt-get install -y ripgrep
-      - run: uv venv --clear && uv pip install -e ".[dev,mcp]"
+      - run: uv venv --clear && uv pip install -e ".[dev]"
       - run: uv run pytest tests/test_v4_mcp.py tests/test_revival_upgrades.py -v
       - run: uv run pytest --ignore=tests/test_rag -q
 

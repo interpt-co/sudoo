@@ -67,14 +67,10 @@ def dump(
 
     info(f"Downloading dump from {repo}/{branch}...")
 
-    try:
-        if connector.download_dump(branch, str(output_path), filestore=not no_filestore):
-            success(f"Dump saved to {output_path}")
-        else:
-            error("Failed to download dump")
-            raise typer.Exit(1)
-    except Exception as e:
-        error(f"Dump failed: {e}")
+    if connector.download_dump(branch, str(output_path), filestore=not no_filestore):
+        success(f"Dump saved to {output_path}")
+    else:
+        error("Failed to download dump")
         raise typer.Exit(1)
 
 
@@ -96,12 +92,8 @@ def rebuild(
 
     info(f"Triggering rebuild of {repo}/{branch}...")
 
-    try:
-        if connector.rebuild_branch(branch):
-            success(f"Rebuild triggered for {repo}/{branch}")
-        else:
-            error("Failed to trigger rebuild")
-            raise typer.Exit(1)
-    except Exception as e:
-        error(f"Rebuild failed: {e}")
+    if connector.rebuild_branch(branch):
+        success(f"Rebuild triggered for {repo}/{branch}")
+    else:
+        error("Failed to trigger rebuild")
         raise typer.Exit(1)

@@ -41,7 +41,7 @@ def analyze(
     if not to_version and major.isdigit():
         to_version = f"{int(major) + 1}.0"
     if not to_version:
-        error("The manifest does not say for which Odoo version this module is. Name the new version with --to")
+        error("The manifest does not say for which Odoo version this module is, or cannot be read. Name the new version with --to")
         raise typer.Exit(1)
 
     info(f"Checking {module.name} for Odoo {to_version}")

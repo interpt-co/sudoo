@@ -13,7 +13,7 @@ from bs4 import BeautifulSoup
 from bs4.element import NavigableString, Tag
 
 from sudoo.exceptions import ShConnectionError, ShError, ShSessionError
-from sudoo.utils.terminal import console, unstable_warning
+from sudoo.utils.terminal import unstable_warning, warning
 
 
 @dataclass
@@ -90,11 +90,11 @@ class ShConnector:
             resp = self.session.post(login_page_url, data=login_data, headers=self.HEADERS)
 
             if resp.status_code != 200 or resp.url == login_page_url:
-                console.print("[yellow]Failed to log in to Odoo.sh. Check your credentials.[/yellow]")
+                warning("Failed to log in to Odoo.sh. Check your credentials.")
                 return False
 
             if impersonate_page_url not in resp.url:
-                console.print(f"[yellow]Unexpected redirect: {resp.url}[/yellow]")
+                warning(f"Unexpected redirect: {resp.url}")
                 return False
 
             self.impersonation_csrf_token = self._extract_csrf_token(resp)
@@ -105,7 +105,7 @@ class ShConnector:
             return True
 
         except requests.RequestException as e:
-            console.print(f"[yellow]Failed to connect to Odoo.sh: {e}[/yellow]")
+            warning(f"Failed to connect to Odoo.sh: {e}")
             return False
 
     def _jsonrpc(self, url: str, params: dict | None = None, retry: int = 3) -> Any:
@@ -164,7 +164,7 @@ class ShConnector:
 
         matching_repos = self._get_matching_repos()
         if not matching_repos:
-            console.print(f"[yellow]Repository '{self.repo}' not found[/yellow]")
+            warning(f"Repository '{self.repo}' not found")
             return False
 
         matching_repos_users = []
@@ -180,7 +180,7 @@ class ShConnector:
                 matching_repos_users.append((repo, matching_users[0]))
 
         if len(matching_repos_users) != 1:
-            console.print("[yellow]Could not determine user for impersonation[/yellow]")
+            warning("Could not determine user for impersonation")
             return False
 
         repo, user = matching_repos_users[0]
@@ -199,7 +199,7 @@ class ShConnector:
                 headers=self.HEADERS,
             )
             if resp.status_code != 200:
-                console.print("[yellow]Failed to impersonate[/yellow]")
+                warning("Failed to impersonate")
                 return False
         except requests.RequestException:
             return False
@@ -275,7 +275,7 @@ class ShConnector:
         """Download a database dump from Odoo.sh."""
         ssh_url = self.get_build_ssh(branch)
         if not ssh_url:
-            console.print(f"[yellow]Could not get SSH URL for branch '{branch}'[/yellow]")
+            warning(f"Could not get SSH URL for branch '{branch}'")
             return False
 
         # Create dump on server

@@ -57,8 +57,8 @@ Automated actions start when one of their fields changes (`trigger_field_ids`). 
 ## Studio Migration Checklist
 
 ### Pre-Upgrade
-1. **Inventory all Studio customizations** -- Use `introspect_database` tool
-2. **Analyze against version changes** -- Use `analyze_studio` tool
+1. **Inventory all Studio customizations** -- In a copy of the database, list the records that Studio made (`ir.model.data` with module `studio_customization`)
+2. **Analyze against version changes** -- Compare the models and views they use with `odoo_diff`
 3. **Deactivate non-essential Studio records** -- Reduce upgrade risk
 4. **Document critical customizations** -- For manual verification post-upgrade
 
@@ -70,7 +70,7 @@ Automated actions start when one of their fields changes (`trigger_field_ids`). 
    - Code of server actions: by hand
 
 ### Post-Upgrade
-7. **Check runtime errors** -- Use `check_runtime` tool
+7. **Check runtime errors** -- Read the log of the upgraded test database
 8. **Verify all Studio views render** -- Check each view manually or via automated test
 9. **Test all automations** -- Trigger each automated action and verify behavior
 10. **Validate mail templates** -- Send test emails for each template

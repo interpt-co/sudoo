@@ -60,12 +60,8 @@ class MethodDef:
     name: str
     parameters: list[ParameterDef] = field(default_factory=list)
     decorators: list[DecoratorDef] = field(default_factory=list)
-    decorator_args: dict[str, list[str]] = field(default_factory=dict)  # kept for compat
-    self_field_refs: list[str] = field(default_factory=list)
     calls_super: bool = False
-    method_calls: list[str] = field(default_factory=list)
     source: str = ""
-    return_annotation: str = ""
 
 
 @dataclass
@@ -83,17 +79,6 @@ class ModelDef:
 
 
 @dataclass
-class ArchElement:
-    """A significant element in a view arch."""
-
-    tag: str
-    attrs: dict[str, str] = field(default_factory=dict)
-    xpath: str = ""  # XPath to this element from root
-    children_count: int = 0
-    text: str = ""
-
-
-@dataclass
 class ViewDef:
     """An Odoo view definition."""
 
@@ -105,20 +90,6 @@ class ViewDef:
     priority: int = 16
     source_file: str = ""
     field_references: list[str] = field(default_factory=list)
-    arch_elements: list[ArchElement] = field(default_factory=list)
-
-
-@dataclass
-class SecurityRule:
-    """An ir.model.access rule."""
-
-    id: str
-    model: str
-    group: str
-    perm_read: bool = True
-    perm_write: bool = False
-    perm_create: bool = False
-    perm_unlink: bool = False
 
 
 @dataclass
@@ -166,17 +137,6 @@ class ControllerDef:
 
 
 @dataclass
-class DataRecordDef:
-    """A parsed XML data record (ir.cron, ir.actions.*, mail.template, etc.)."""
-
-    xml_id: str
-    model: str
-    fields: dict[str, str] = field(default_factory=dict)  # field name -> value
-    noupdate: bool = False
-    source_file: str = ""
-
-
-@dataclass
 class ModuleInfo:
     """Complete parsed module information."""
 
@@ -185,11 +145,7 @@ class ModuleInfo:
     manifest: ManifestData = field(default_factory=ManifestData)
     models: dict[str, ModelDef] = field(default_factory=dict)
     views: list[ViewDef] = field(default_factory=list)
-    security_rules: list[SecurityRule] = field(default_factory=list)
-    migration_scripts: list[Path] = field(default_factory=list)
     controllers: dict[str, ControllerDef] = field(default_factory=dict)
-    data_records: list[DataRecordDef] = field(default_factory=list)
-    module_type: str = "full"  # "full" or "saas"
 
 
 # ---------------------------------------------------------------------------
@@ -205,7 +161,7 @@ def parse_manifest(module_path: Path) -> ManifestData:
     if not manifest_file.is_file():
         raise SudooError(f"No manifest found in {module_path}")
 
-    source = manifest_file.read_text()
+    source = manifest_file.read_text(errors="replace")
     try:
         tree = ast.parse(source)
     except SyntaxError as e:
@@ -224,12 +180,12 @@ def _dict_node_to_manifest(node: ast.Dict) -> ManifestData:
     manifest = ManifestData()
 
     for key, value in zip(node.keys, node.values):
-        if not isinstance(key, (ast.Constant, ast.Str)):
+        if not isinstance(key, ast.Constant):
             continue
-        key_str = key.value if isinstance(key, ast.Constant) else key.s
+        key_str = key.value
 
-        if isinstance(value, (ast.Constant, ast.Str)):
-            val = value.value if isinstance(value, ast.Constant) else value.s
+        if isinstance(value, ast.Constant):
+            val = value.value
             if key_str == "name":
                 manifest.name = str(val)
             elif key_str == "version":
@@ -254,21 +210,14 @@ def _dict_node_to_manifest(node: ast.Dict) -> ManifestData:
         elif isinstance(value, ast.List):
             items = []
             for elt in value.elts:
-                if isinstance(elt, (ast.Constant, ast.Str)):
-                    items.append(elt.value if isinstance(elt, ast.Constant) else elt.s)
+                if isinstance(elt, ast.Constant):
+                    items.append(elt.value)
             if key_str == "depends":
                 manifest.depends = items
             elif key_str == "data":
                 manifest.data = items
             elif key_str == "demo":
                 manifest.demo = items
-
-        elif isinstance(value, ast.NameConstant if hasattr(ast, "NameConstant") else ast.Constant):
-            val = value.value
-            if key_str == "installable":
-                manifest.installable = bool(val)
-            elif key_str == "auto_install":
-                manifest.auto_install = bool(val)
 
     return manifest
 
@@ -327,20 +276,20 @@ def _parse_class_as_model(node: ast.ClassDef, source_file: str) -> ModelDef | No
                 if not isinstance(target, ast.Name):
                     continue
 
-                if target.id == "_name" and isinstance(item.value, (ast.Constant, ast.Str)):
-                    model_name = item.value.value if isinstance(item.value, ast.Constant) else item.value.s
+                if target.id == "_name" and isinstance(item.value, ast.Constant):
+                    model_name = item.value.value
 
-                elif target.id == "_description" and isinstance(item.value, (ast.Constant, ast.Str)):
-                    description = item.value.value if isinstance(item.value, ast.Constant) else item.value.s
+                elif target.id == "_description" and isinstance(item.value, ast.Constant):
+                    description = item.value.value
 
                 elif target.id == "_inherit":
-                    if isinstance(item.value, (ast.Constant, ast.Str)):
-                        val = item.value.value if isinstance(item.value, ast.Constant) else item.value.s
+                    if isinstance(item.value, ast.Constant):
+                        val = item.value.value
                         inherit = [val]
                     elif isinstance(item.value, ast.List):
                         for elt in item.value.elts:
-                            if isinstance(elt, (ast.Constant, ast.Str)):
-                                inherit.append(elt.value if isinstance(elt, ast.Constant) else elt.s)
+                            if isinstance(elt, ast.Constant):
+                                inherit.append(elt.value)
 
                 elif target.id == "_inherits" and isinstance(item.value, ast.Dict):
                     inherits = _parse_inherits_dict(item.value)
@@ -384,9 +333,7 @@ def _parse_field_call(field_name: str, call: ast.Call) -> FieldDef | None:
     attrs: dict = {}
 
     for kw in call.keywords:
-        if kw.arg and isinstance(kw.value, (ast.Constant, ast.Str)):
-            attrs[kw.arg] = kw.value.value if isinstance(kw.value, ast.Constant) else kw.value.s
-        elif kw.arg and isinstance(kw.value, (ast.NameConstant if hasattr(ast, "NameConstant") else ast.Constant)):
+        if kw.arg and isinstance(kw.value, ast.Constant):
             attrs[kw.arg] = kw.value.value
         elif kw.arg in ("compute", "inverse", "domain"):
             attrs[kw.arg] = ast.unparse(kw.value)  # not a text but code: `domain=[("type", "=", "bank")]`
@@ -396,8 +343,8 @@ def _parse_field_call(field_name: str, call: ast.Call) -> FieldDef | None:
     string = ""
     selection_keys: list[str] = []
     relational_types = {"Many2one", "One2many", "Many2many"}
-    if call.args and isinstance(call.args[0], (ast.Constant, ast.Str)):
-        first_arg = call.args[0].value if isinstance(call.args[0], ast.Constant) else call.args[0].s
+    if call.args and isinstance(call.args[0], ast.Constant):
+        first_arg = call.args[0].value
         if field_type in relational_types:
             comodel_name = comodel_name or first_arg
         elif field_type != "Selection":
@@ -452,9 +399,9 @@ def _parse_inherits_dict(node: ast.Dict) -> dict[str, str]:
     """Parse _inherits = {"res.partner": "partner_id"} into {model: field} dict."""
     result: dict[str, str] = {}
     for key, value in zip(node.keys, node.values):
-        if isinstance(key, (ast.Constant, ast.Str)) and isinstance(value, (ast.Constant, ast.Str)):
-            k = key.value if isinstance(key, ast.Constant) else key.s
-            v = value.value if isinstance(value, ast.Constant) else value.s
+        if isinstance(key, ast.Constant) and isinstance(value, ast.Constant):
+            k = key.value
+            v = value.value
             if isinstance(k, str) and isinstance(v, str):
                 result[k] = v
     return result
@@ -463,20 +410,6 @@ def _parse_inherits_dict(node: ast.Dict) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 # Method enrichment helpers
 # ---------------------------------------------------------------------------
-
-
-def _extract_decorator_args(func_node: ast.FunctionDef, decorator_name: str) -> list[str]:
-    """Extract string arguments from a decorator like @api.depends('field1', 'field2')."""
-    args: list[str] = []
-    for dec in func_node.decorator_list:
-        if isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute):
-            if dec.func.attr == decorator_name:
-                for arg in dec.args:
-                    if isinstance(arg, (ast.Constant, ast.Str)):
-                        val = arg.value if isinstance(arg, ast.Constant) else arg.s
-                        if isinstance(val, str):
-                            args.append(val)
-    return args
 
 
 def _extract_self_field_refs(func_node: ast.FunctionDef) -> list[str]:
@@ -629,8 +562,6 @@ def _ast_to_str(node) -> str:
         return ""
     if isinstance(node, ast.Constant):
         return repr(node.value)
-    if isinstance(node, ast.Str):
-        return repr(node.s)
     if isinstance(node, ast.Name):
         return node.id
     if isinstance(node, ast.Attribute):
@@ -698,40 +629,29 @@ def parse_models_enriched(module_path: Path) -> dict[str, ModelDef]:
             # Enrich with method_defs
             for item in node.body:
                 if isinstance(item, ast.FunctionDef):
-                    # Legacy decorator_args dict (for compat with fingerprint/reference_tracer)
-                    decorator_args: dict[str, list[str]] = {}
-                    for dec_name in ("depends", "onchange", "constrains"):
-                        dec_args = _extract_decorator_args(item, dec_name)
-                        if dec_args:
-                            decorator_args[dec_name] = dec_args
-
-                    self_refs = _extract_self_field_refs(item)
                     method_source = _get_method_source(item, source_lines)
 
-                    # New enriched fields
                     parameters = _parse_parameters(item)
                     all_decorators = _parse_all_decorators(item)
                     calls_super = _detect_super_calls(item)
-                    method_calls = _extract_method_calls(item)
-                    return_annotation = _ast_to_str(item.returns) if item.returns else ""
 
                     model_def.method_defs[item.name] = MethodDef(
                         name=item.name,
                         parameters=parameters,
                         decorators=all_decorators,
-                        decorator_args=decorator_args,
-                        self_field_refs=self_refs,
                         calls_super=calls_super,
-                        method_calls=method_calls,
                         source=method_source,
-                        return_annotation=return_annotation,
                     )
 
-            if model_def.name in models:
-                models[model_def.name].fields.update(model_def.fields)
-                models[model_def.name].methods.extend(model_def.methods)
-                models[model_def.name].method_defs.update(model_def.method_defs)
-                models[model_def.name].inherits.update(model_def.inherits)
+            if known := models.get(model_def.name):
+                known.fields.update(model_def.fields)
+                known.methods.extend(model_def.methods)
+                known.method_defs.update(model_def.method_defs)
+                known.inherits.update(model_def.inherits)
+                # A model that inherits its own name is an extension. One class that defines it is enough.
+                defined = any(known.name not in part.inherit for part in (known, model_def))
+                parents = dict.fromkeys(known.inherit + model_def.inherit)
+                known.inherit = [name for name in parents if not (defined and name == known.name)]
             else:
                 models[model_def.name] = model_def
 
@@ -743,55 +663,13 @@ def parse_models_enriched(module_path: Path) -> dict[str, ModelDef]:
 # ---------------------------------------------------------------------------
 
 
-def _extract_arch_elements(arch_str: str) -> tuple[list[str], list[ArchElement]]:
-    """Extract field references and significant arch elements from a view arch string."""
-    field_refs: list[str] = []
-    elements: list[ArchElement] = []
-
+def _fields_in_view(arch: str) -> list[str]:
+    """The fields that a view shows, in its order."""
     try:
-        root = etree.fromstring(arch_str.encode() if isinstance(arch_str, str) else arch_str)
+        root = etree.fromstring(arch.encode())
     except etree.XMLSyntaxError:
-        try:
-            root = etree.fromstring(f"<data>{arch_str}</data>".encode())
-        except etree.XMLSyntaxError:
-            return field_refs, elements
-
-    def _walk(elem, parent_xpath=""):
-        tag = elem.tag if isinstance(elem.tag, str) else ""
-        if not tag:
-            return
-
-        # Build xpath
-        if parent_xpath:
-            xpath = f"{parent_xpath}/{tag}"
-        else:
-            xpath = f"/{tag}"
-
-        # Collect field references
-        if tag == "field":
-            name = elem.get("name", "")
-            if name and name not in field_refs:
-                field_refs.append(name)
-
-        # Record significant elements
-        attrs = dict(elem.attrib)
-        children_count = len(list(elem))
-        text = (elem.text or "").strip()
-        elements.append(
-            ArchElement(
-                tag=tag,
-                attrs=attrs,
-                xpath=xpath,
-                children_count=children_count,
-                text=text[:200] if text else "",
-            )
-        )
-
-        for child in elem:
-            _walk(child, xpath)
-
-    _walk(root)
-    return field_refs, elements
+        return []
+    return list(dict.fromkeys(name for element in root.iterdescendants("field") if (name := element.get("name"))))
 
 
 def parse_views(module_path: Path) -> list[ViewDef]:
@@ -849,9 +727,6 @@ def parse_views(module_path: Path) -> list[ViewDef]:
                             break
 
                 if xml_id:
-                    # Extract arch elements and field references
-                    field_references, arch_elements = _extract_arch_elements(arch) if arch else ([], [])
-
                     views.append(
                         ViewDef(
                             xml_id=xml_id,
@@ -861,45 +736,11 @@ def parse_views(module_path: Path) -> list[ViewDef]:
                             inherit_id=inherit_id,
                             priority=priority,
                             source_file=source_file,
-                            field_references=field_references,
-                            arch_elements=arch_elements,
+                            field_references=_fields_in_view(arch) if arch else [],
                         )
                     )
 
     return views
-
-
-# ---------------------------------------------------------------------------
-# Security parsing
-# ---------------------------------------------------------------------------
-
-
-def parse_security(module_path: Path) -> list[SecurityRule]:
-    """Parse ir.model.access.csv security rules."""
-    csv_file = module_path / "security" / "ir.model.access.csv"
-    if not csv_file.is_file():
-        return []
-
-    rules: list[SecurityRule] = []
-    lines = csv_file.read_text().strip().split("\n")
-
-    for line in lines[1:]:  # Skip header
-        parts = line.split(",")
-        if len(parts) >= 7:
-            # CSV format: id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
-            rules.append(
-                SecurityRule(
-                    id=parts[0].strip(),
-                    model=parts[2].strip().replace("model_", "").replace("_", "."),
-                    group=parts[3].strip(),
-                    perm_read=parts[4].strip() == "1",
-                    perm_write=parts[5].strip() == "1",
-                    perm_create=parts[6].strip() == "1" if len(parts) > 6 else False,
-                    perm_unlink=parts[7].strip() == "1" if len(parts) > 7 else False,
-                )
-            )
-
-    return rules
 
 
 # ---------------------------------------------------------------------------
@@ -937,8 +778,8 @@ def parse_controllers(module_path: Path) -> dict[str, ControllerDef]:
                 if isinstance(item, ast.Assign):
                     for target in item.targets:
                         if isinstance(target, ast.Name) and target.id == "_inherit":
-                            if isinstance(item.value, (ast.Constant, ast.Str)):
-                                inherit = item.value.value if isinstance(item.value, ast.Constant) else item.value.s
+                            if isinstance(item.value, ast.Constant):
+                                inherit = item.value.value
 
             routes: dict[str, RouteDef] = {}
 
@@ -994,27 +835,27 @@ def _extract_route_patterns(route_call: ast.Call) -> list[str]:
     """Extract URL patterns from @http.route('/path', ...)."""
     patterns: list[str] = []
     for arg in route_call.args:
-        if isinstance(arg, (ast.Constant, ast.Str)):
-            val = arg.value if isinstance(arg, ast.Constant) else arg.s
+        if isinstance(arg, ast.Constant):
+            val = arg.value
             if isinstance(val, str):
                 patterns.append(val)
         elif isinstance(arg, ast.List):
             for elt in arg.elts:
-                if isinstance(elt, (ast.Constant, ast.Str)):
-                    val = elt.value if isinstance(elt, ast.Constant) else elt.s
+                if isinstance(elt, ast.Constant):
+                    val = elt.value
                     if isinstance(val, str):
                         patterns.append(val)
     # Also check 'route' keyword arg
     for kw in route_call.keywords:
         if kw.arg == "route":
-            if isinstance(kw.value, (ast.Constant, ast.Str)):
-                val = kw.value.value if isinstance(kw.value, ast.Constant) else kw.value.s
+            if isinstance(kw.value, ast.Constant):
+                val = kw.value.value
                 if isinstance(val, str):
                     patterns.append(val)
             elif isinstance(kw.value, ast.List):
                 for elt in kw.value.elts:
-                    if isinstance(elt, (ast.Constant, ast.Str)):
-                        val = elt.value if isinstance(elt, ast.Constant) else elt.s
+                    if isinstance(elt, ast.Constant):
+                        val = elt.value
                         if isinstance(val, str):
                             patterns.append(val)
     return patterns
@@ -1026,162 +867,23 @@ def _extract_route_kwargs(route_call: ast.Call) -> dict:
     for kw in route_call.keywords:
         if not kw.arg:
             continue
-        if kw.arg == "auth" and isinstance(kw.value, (ast.Constant, ast.Str)):
-            result["auth"] = kw.value.value if isinstance(kw.value, ast.Constant) else kw.value.s
+        if kw.arg == "auth" and isinstance(kw.value, ast.Constant):
+            result["auth"] = kw.value.value
         elif kw.arg == "methods" and isinstance(kw.value, ast.List):
             methods = []
             for elt in kw.value.elts:
-                if isinstance(elt, (ast.Constant, ast.Str)):
-                    val = elt.value if isinstance(elt, ast.Constant) else elt.s
+                if isinstance(elt, ast.Constant):
+                    val = elt.value
                     if isinstance(val, str):
                         methods.append(val)
             result["methods"] = methods
         elif kw.arg == "website":
-            if isinstance(kw.value, (ast.Constant, ast.NameConstant if hasattr(ast, "NameConstant") else ast.Constant)):
+            if isinstance(kw.value, ast.Constant):
                 result["website"] = bool(kw.value.value)
         elif kw.arg == "csrf":
-            if isinstance(kw.value, (ast.Constant, ast.NameConstant if hasattr(ast, "NameConstant") else ast.Constant)):
+            if isinstance(kw.value, ast.Constant):
                 result["csrf"] = bool(kw.value.value)
     return result
-
-
-# ---------------------------------------------------------------------------
-# XML data record parsing
-# ---------------------------------------------------------------------------
-
-
-def parse_data_records(module_path: Path) -> list[DataRecordDef]:
-    """Parse XML data records (ir.cron, ir.actions.*, mail.template, etc.).
-
-    Scans data/, views/, and root XML files for <record> elements that are NOT ir.ui.view.
-    """
-    records: list[DataRecordDef] = []
-
-    # Gather XML files from standard directories
-    xml_files: list[Path] = []
-    for xml_dir in ["data", "views", "view", "demo"]:
-        d = module_path / xml_dir
-        if d.is_dir():
-            xml_files.extend(sorted(d.glob("**/*.xml")))
-
-    # Also check root-level XML files referenced in manifest
-    for xml_file in sorted(module_path.glob("*.xml")):
-        if xml_file not in xml_files:
-            xml_files.append(xml_file)
-
-    for xml_file in xml_files:
-        try:
-            tree = etree.parse(str(xml_file))
-        except etree.XMLSyntaxError:
-            continue
-
-        root = tree.getroot()
-        source_file = str(xml_file.relative_to(module_path))
-
-        # Track noupdate context from parent <data> or <odoo> elements
-        # Process <data> blocks and top-level <record> elements separately
-        def _extract_records(parent, noupdate: bool):
-            """Yield (record_element, noupdate) tuples from a parent element."""
-            for child in parent:
-                if child.tag == "data":
-                    child_noupdate = child.get("noupdate", "0") == "1"
-                    yield from _extract_records(child, child_noupdate)
-                elif child.tag == "record":
-                    yield child, noupdate
-
-        for record, noupdate in _extract_records(root, False):
-            record_model = record.get("model", "")
-            if not record_model or record_model == "ir.ui.view":
-                continue
-
-            xml_id = record.get("id", "")
-            if not xml_id:
-                continue
-
-            field_values: dict[str, str] = {}
-            for field_elem in record.findall("field"):
-                fname = field_elem.get("name", "")
-                if not fname:
-                    continue
-                # Value can be text, ref attribute, or eval attribute
-                ref = field_elem.get("ref", "")
-                eval_val = field_elem.get("eval", "")
-                text = (field_elem.text or "").strip()
-                if ref:
-                    field_values[fname] = f"ref({ref})"
-                elif eval_val:
-                    field_values[fname] = f"eval({eval_val})"
-                elif text:
-                    field_values[fname] = text
-                else:
-                    # Check for nested content (e.g. HTML)
-                    inner = etree.tostring(field_elem, encoding="unicode", method="html")
-                    if inner:
-                        field_values[fname] = inner
-
-            records.append(
-                DataRecordDef(
-                    xml_id=xml_id,
-                    model=record_model,
-                    fields=field_values,
-                    noupdate=noupdate,
-                    source_file=source_file,
-                )
-            )
-
-    return records
-
-
-# ---------------------------------------------------------------------------
-# Module type detection
-# ---------------------------------------------------------------------------
-
-
-def _has_python_code(py_file: Path) -> bool:
-    """Check if a Python file contains actual code (not just empty or imports)."""
-    try:
-        source = py_file.read_text(errors="replace").strip()
-    except (OSError, UnicodeDecodeError):
-        return False
-    if not source:
-        return False
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return False
-    for node in ast.iter_child_nodes(tree):
-        # Skip module docstrings, comments (captured as Expr(Constant(str))), and imports
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            continue
-        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-            continue
-        # Any other top-level statement means real code
-        return True
-    return False
-
-
-def detect_module_type(module_path: Path) -> str:
-    """Detect whether an Odoo module is 'full' or 'saas'.
-
-    A SaaS module is meant for Odoo's SaaS/cloud environment where clients
-    have no infrastructure access. Only static content is allowed: XML views,
-    CSV data, and frontend assets. No Python business logic.
-
-    Returns "saas" if the module contains no Python code beyond empty
-    __init__.py files, "full" otherwise.
-    """
-    for py_file in module_path.rglob("*.py"):
-        if py_file.name == "__init__.py":
-            # __init__.py is allowed but must be empty (no real code)
-            if _has_python_code(py_file):
-                return "full"
-            continue
-        if py_file.name == "__manifest__.py" or py_file.name == "__openerp__.py":
-            continue
-        # Any other .py file with real code → full module
-        if _has_python_code(py_file):
-            return "full"
-    return "saas"
 
 
 # ---------------------------------------------------------------------------
@@ -1197,19 +899,7 @@ def parse_module(module_path: Path) -> ModuleInfo:
     manifest = parse_manifest(module_path)
     models = parse_models(module_path)
     views = parse_views(module_path)
-    security_rules = parse_security(module_path)
-
-    # Find migration scripts
-    migration_scripts: list[Path] = []
-    migrations_dir = module_path / "migrations"
-    if migrations_dir.is_dir():
-        migration_scripts = sorted(migrations_dir.glob("**/*.py"))
-
-    # Parse controllers and data records
     controllers = parse_controllers(module_path)
-    data_records = parse_data_records(module_path)
-
-    module_type = detect_module_type(module_path)
 
     return ModuleInfo(
         name=name,
@@ -1217,9 +907,5 @@ def parse_module(module_path: Path) -> ModuleInfo:
         manifest=manifest,
         models=models,
         views=views,
-        security_rules=security_rules,
-        migration_scripts=migration_scripts,
         controllers=controllers,
-        data_records=data_records,
-        module_type=module_type,
     )

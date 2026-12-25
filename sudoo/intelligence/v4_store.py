@@ -9,8 +9,9 @@ from __future__ import annotations
 import difflib
 import json
 import logging
-import shlex
+import os
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from sudoo.intelligence.data_records import for_modules
 from sudoo.intelligence.model_reader import ModelReader, modules_of, origin
 from sudoo.intelligence.symbol_search import search_symbols
 from sudoo.intelligence.view_inheritance import combine_views, find_nodes, format_arch
+from sudoo.utils.local_data import data_command
 
 logger = logging.getLogger(__name__)
 
@@ -362,30 +364,48 @@ CREATE TEMP VIEW model_methods AS SELECT f.*, load_rank AS class_seq FROM main.m
 """
 
 
+class _PerThread(threading.local):
+    """The open file and the compiled schemas, made again for every thread that asks.
+
+    Tools run in threads. Two threads with one connection get each other's rows, or an error.
+    """
+
+    def __init__(self, path: Path) -> None:
+        # immutable=1 guarantees read-only access on readOnlyRootFilesystem containers without -shm/-wal files.
+        self.conn = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+        self.conn.row_factory = sqlite3.Row
+        # The system keeps the file in memory for all threads. 2 MB more for each of them would only cost memory.
+        self.conn.execute("PRAGMA cache_size = -256")
+        self.meta = dict(self.conn.execute("SELECT key, value FROM meta").fetchall())
+        schema = int(self.meta.get("schema_version", "0"))
+        if schema != V4_SCHEMA_VERSION:
+            self.conn.close()
+            raise ValueError(f"Expected SQLite v4 schema (got v{schema}) at {path}")
+        self.data_revision = int(self.meta.get("data_revision", "1"))
+        if self.data_revision < 2:
+            self.conn.execute("PRAGMA temp_store = MEMORY")  # the container has a read-only disk
+            self.conn.executescript(_REVISION_1_TABLES)
+        self.schemas: dict[str, etree.RelaxNG | None] = {}
+
+
 class V4SnapshotDB:
-    """Fast, read-only, direct-query handle for one Odoo version's SQLite v4 snapshot."""
+    """Fast, read-only, direct-query handle for one Odoo version's SQLite v4 snapshot. Threads can share it."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        # immutable=1 guarantees read-only access on readOnlyRootFilesystem containers without -shm/-wal files.
-        self._conn = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True, check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        meta = dict(self._conn.execute("SELECT key, value FROM meta").fetchall())
-        sv = int(meta.get("schema_version", "0"))
-        if sv != V4_SCHEMA_VERSION:
-            self._conn.close()
-            raise ValueError(f"Expected SQLite v4 schema (got v{sv}) at {path}")
+        self._own = _PerThread(path)
+        meta = self._own.meta
         self.version: str = meta.get("odoo_version", path.stem)
         self.source_root: str = meta.get("source_root", "")
-        self.data_revision = int(meta.get("data_revision", "1"))
-        if self.data_revision < 2:
-            self._conn.execute("PRAGMA temp_store = MEMORY")  # the container has a read-only disk
-            self._conn.executescript(_REVISION_1_TABLES)
+        self.data_revision = self._own.data_revision
         self.built_at: str = meta.get("built_at", "")
         # The snapshots that download by themselves hold Odoo Community only.
         self.is_community: bool = "community" in (meta.get("edition"), self.source_root)
         self._depends_cache: dict[str, list[str]] | None = None
-        self._rng_cache: dict[str, etree.RelaxNG | None] = {}
+
+    @property
+    def _conn(self) -> sqlite3.Connection:
+        return self._own.conn
 
     def close(self) -> None:
         self._conn.close()
@@ -427,11 +447,15 @@ class V4SnapshotDB:
         """What to add to a "not found" answer, or "" when the snapshot holds every edition."""
         if not self.is_community:
             return ""
-        return (
+        note = (
             "This index covers Odoo Community only. If this belongs to Odoo Enterprise or to a custom module, it can "
-            "exist and is only not visible here, so do not conclude that it was removed. With an Enterprise source "
-            f"checkout, `sudoo snapshot build-v4 {self.version}` builds an index that includes it."
+            "exist and is only not visible here, so do not conclude that it was removed."
         )
+        folder = self.path.parent
+        if os.access(folder, os.W_OK):  # not in our own servers, where nobody can put other data
+            build = data_command("build-v4", self.version, folder)
+            note += f" With an Enterprise source checkout, `{build}` builds an index that includes it."
+        return note
 
     # ------------------------------------------------------------------
     # Which module brings what (used by the module check)
@@ -575,10 +599,10 @@ class V4SnapshotDB:
     @property
     def update_command(self) -> str:
         """The command that puts current data in the place of this file. A download never replaces Enterprise data."""
-        command = ["sudoo", "snapshot", "pull", self.version]
-        if not self.is_community:
-            command = ["sudoo", "snapshot", "build-v4", self.version, "--source", str(Path(self.source_root).parent)]
-        return shlex.join([*command, "--output", str(self.path.parent)])
+        if self.is_community:
+            return data_command("pull", self.version, self.path.parent)
+        source = str(Path(self.source_root).parent)
+        return data_command("build-v4", self.version, self.path.parent, "--source", source)
 
     @property
     def outdated_note(self) -> str:
@@ -729,15 +753,16 @@ class V4SnapshotDB:
         return list(dict.fromkeys(error.message for error in rng.error_log))[:4]
 
     def _get_rng(self, filename: str) -> etree.RelaxNG | None:
-        if filename not in self._rng_cache:
+        schemas = self._own.schemas
+        if filename not in schemas:
             compiled = None
             try:
                 doc = self._rng_document(filename)
                 compiled = etree.RelaxNG(doc) if doc is not None else None
             except (etree.LxmlError, KeyError) as exc:
                 logger.warning("Could not load the view schema %s of Odoo %s: %s", filename, self.version, exc)
-            self._rng_cache[filename] = compiled
-        return self._rng_cache[filename]
+            schemas[filename] = compiled
+        return schemas[filename]
 
     def _rng_document(self, filename: str) -> etree._Element | None:
         """Parse a stored schema with its includes written out.

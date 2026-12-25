@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import zipfile
+import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -345,8 +346,11 @@ def restore_database(name: str, dump_path: str | Path, neutralize: bool = True) 
     if zipfile.is_zipfile(dump_path):
         log.info("Detected zip dump format")
         with tempfile.TemporaryDirectory() as tmp:
-            with zipfile.ZipFile(dump_path) as zf:
-                zf.extractall(tmp)
+            try:
+                with zipfile.ZipFile(dump_path) as zf:
+                    zf.extractall(tmp)
+            except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as e:  # damaged, cut off or with a password
+                raise DatabaseError(f"{dump_path} cannot be unpacked: {e}") from e
 
             # Find dump.sql
             sql_file = None

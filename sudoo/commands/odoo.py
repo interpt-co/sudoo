@@ -32,11 +32,7 @@ def run(
             raise typer.Exit(1)
         info(f"Detected Odoo version: {version}")
 
-    try:
-        validate_version(version)
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    validate_version(version)
 
     extra_args = []
     if dev:
@@ -46,18 +42,14 @@ def run(
 
     addon_paths = [Path(p) for p in addons] if addons else None
 
-    try:
-        result = odoo_bin.run_server(
-            version=version,
-            database=database,
-            port=port,
-            addons=addon_paths,
-            extra_args=extra_args if extra_args else None,
-        )
-        raise typer.Exit(result.returncode)
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    result = odoo_bin.run_server(
+        version=version,
+        database=database,
+        port=port,
+        addons=addon_paths,
+        extra_args=extra_args if extra_args else None,
+    )
+    raise typer.Exit(result.returncode)
 
 
 def shell(
@@ -74,24 +66,16 @@ def shell(
             raise typer.Exit(1)
         info(f"Detected Odoo version: {version}")
 
-    try:
-        validate_version(version)
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    validate_version(version)
 
     addon_paths = [Path(p) for p in addons] if addons else None
 
-    try:
-        result = odoo_bin.run_shell(
-            version=version,
-            database=database,
-            addons=addon_paths,
-        )
-        raise typer.Exit(result.returncode)
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    result = odoo_bin.run_shell(
+        version=version,
+        database=database,
+        addons=addon_paths,
+    )
+    raise typer.Exit(result.returncode)
 
 
 def test(
@@ -110,26 +94,18 @@ def test(
             raise typer.Exit(1)
         info(f"Detected Odoo version: {version}")
 
-    try:
-        validate_version(version)
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    validate_version(version)
 
     addon_paths = [Path(p) for p in addons] if addons else None
 
-    try:
-        result = odoo_bin.run_tests(
-            version=version,
-            database=database,
-            modules=modules,
-            tags=tags,
-            addons=addon_paths,
-        )
-        raise typer.Exit(result.returncode)
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    result = odoo_bin.run_tests(
+        version=version,
+        database=database,
+        modules=modules,
+        tags=tags,
+        addons=addon_paths,
+    )
+    raise typer.Exit(result.returncode)
 
 
 def pull(
@@ -137,21 +113,13 @@ def pull(
     repos: Annotated[list[str] | None, typer.Option("--repo", "-r", help="Specific repos to pull")] = None,
 ) -> None:
     """Pull/clone Odoo repositories for a version."""
-    try:
-        validate_version(version)
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    validate_version(version)
 
     config = get_config()
     info(f"Pulling Odoo {version} repositories to {config.repos_path}")
 
-    try:
-        git_service.pull_odoo_repos(version, repos)
-        success(f"Odoo {version} repositories updated")
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    git_service.pull_odoo_repos(version, repos)
+    success(f"Odoo {version} repositories updated")
 
 
 def clone(
@@ -162,10 +130,6 @@ def clone(
     """Clone a customer repository."""
     config = get_config()
 
-    try:
-        info(f"Cloning repository to {config.dev_path}")
-        dest_path = git_service.clone_customer_repo(repo_url, name, branch)
-        success(f"Repository cloned to {dest_path}")
-    except Exception as e:
-        error(str(e))
-        raise typer.Exit(1)
+    info(f"Cloning repository to {config.dev_path}")
+    dest_path = git_service.clone_customer_repo(repo_url, name, branch)
+    success(f"Repository cloned to {dest_path}")

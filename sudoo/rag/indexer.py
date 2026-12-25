@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from sudoo.intelligence.snapshot import SnapshotBuilder, SnapshotStore, VersionSnapshot
+from sudoo.intelligence.snapshot import SnapshotBuilder, VersionSnapshot
 from sudoo.rag.chunker import OdooChunker
 from sudoo.rag.embedder import OdooEmbedder
 from sudoo.rag.models import IndexStats
@@ -25,30 +25,10 @@ class OdooRAGIndexer:
         self._store = OdooRAGStore(base_path=rag_base_path)
         self._embedder = embedder or OdooEmbedder()
 
-    def index_version(
-        self,
-        source_path: Path,
-        version: str,
-        cache_dir: Path | None = None,
-    ) -> IndexStats:
-        """Index an Odoo version from source. Uses snapshot cache if available."""
+    def index_version(self, source_path: Path, version: str) -> IndexStats:
+        """Index an Odoo version from its source."""
         logger.info("Indexing version %s from %s", version, source_path)
-
-        # Try loading cached snapshot, build if not found
-        snapshot = None
-        if cache_dir:
-            store = SnapshotStore()
-            cache_file = cache_dir / f"{version}.json"
-            if cache_file.exists():
-                logger.info("Loading cached snapshot from %s", cache_file)
-                snapshot = store.load(cache_file)
-
-        if snapshot is None:
-            logger.info("Building snapshot from source at %s", source_path)
-            builder = SnapshotBuilder()
-            snapshot = builder.build(source_path, version)
-
-        return self.index_snapshot(snapshot, version)
+        return self.index_snapshot(SnapshotBuilder().build(source_path, version), version)
 
     def index_snapshot(self, snapshot: VersionSnapshot, version: str) -> IndexStats:
         """Index a pre-built VersionSnapshot."""
@@ -83,17 +63,13 @@ class OdooRAGIndexer:
         logger.info("Indexed %d chunks, %d modules, %d models", stats.num_chunks, stats.num_modules, stats.num_models)
         return stats
 
-    def index_all_versions(
-        self,
-        odoo_source_root: Path,
-        cache_dir: Path | None = None,
-    ) -> dict[str, IndexStats]:
+    def index_all_versions(self, odoo_source_root: Path) -> dict[str, IndexStats]:
         """Index all Odoo versions found in the source root directory."""
         results = {}
         for version_dir in sorted(odoo_source_root.iterdir()):
             if version_dir.is_dir() and (version_dir.name[0].isdigit() or version_dir.name == "master"):
                 try:
-                    stats = self.index_version(version_dir, version_dir.name, cache_dir)
+                    stats = self.index_version(version_dir, version_dir.name)
                     results[version_dir.name] = stats
                 except Exception:
                     logger.exception("Failed to index %s", version_dir.name)

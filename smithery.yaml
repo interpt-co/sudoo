@@ -27,7 +27,7 @@ startCommand:
   commandFunction: |-
     (config) => ({
       command: "uvx",
-      args: ["--from", "sudoo", "sudoo-mcp"],
+      args: ["--from", "https://github.com/interpt-co/sudoo/archive/refs/heads/main.zip", "sudoo-mcp"],
       env: {
         ...(config.sudoCacheDir ? { SUDOO_CACHE_DIR: config.sudoCacheDir } : {}),
         ...(config.odooSourcePath ? { ODOO_SOURCE_PATH: config.odooSourcePath } : {}),

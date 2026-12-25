@@ -51,21 +51,6 @@ def is_addon_path(path: Path) -> bool:
     return False
 
 
-def list_modules(path: Path) -> list[str]:
-    """List Odoo modules in a directory."""
-    if not path.is_dir():
-        return []
-
-    modules = []
-    for item in path.iterdir():
-        if item.is_dir():
-            for manifest_name in ODOO_MANIFEST_NAMES:
-                if (item / manifest_name).is_file():
-                    modules.append(item.name)
-                    break
-    return modules
-
-
 def get_addons_paths(version: str, extra_paths: list[Path] | None = None) -> list[Path]:
     """Get all addons paths for a specific Odoo version."""
     version_path = get_version_path(version)
@@ -109,11 +94,3 @@ def get_cwd_addon_paths() -> list[Path]:
     """Get addon paths from the current working directory."""
     cwd = Path.cwd()
     return find_addon_paths_recursive(cwd)
-
-
-def resolve_path(path: str | Path) -> Path:
-    """Resolve a path, expanding user and making absolute."""
-    p = Path(path).expanduser()
-    if not p.is_absolute():
-        p = Path.cwd() / p
-    return p.resolve()

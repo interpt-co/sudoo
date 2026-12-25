@@ -2,6 +2,9 @@
 
 from unittest.mock import patch
 
+import pytest
+import typer
+
 
 class TestSourcesExist:
     """Tests for sources_exist function."""
@@ -58,3 +61,94 @@ class TestEnsureSources:
         with patch("sudoo.services.git.pull_odoo_repos") as mock_pull:
             ensure_sources("16.0", repos=["odoo"])
             mock_pull.assert_called_once_with("16.0", repos=["odoo"])
+
+
+class TestResolveVersions:
+    """Tests for _resolve_versions helper in migrate commands."""
+
+    def test_detects_version_from_manifest(self, tmp_path):
+        from sudoo.commands.migrate import _resolve_versions
+
+        manifest = tmp_path / "__manifest__.py"
+        manifest.write_text("{'name': 'Test', 'version': '16.0.1.0.0'}")
+
+        from_v, to_v = _resolve_versions(tmp_path, "", "")
+        assert from_v == "16.0"
+        assert to_v == "17.0"
+
+    def test_preserves_explicit_versions(self, tmp_path):
+        from sudoo.commands.migrate import _resolve_versions
+
+        manifest = tmp_path / "__manifest__.py"
+        manifest.write_text("{'name': 'Test', 'version': '16.0.1.0.0'}")
+
+        from_v, to_v = _resolve_versions(tmp_path, "14.0", "16.0")
+        assert from_v == "14.0"
+        assert to_v == "16.0"
+
+    def test_auto_detects_from_and_defaults_to(self, tmp_path):
+        from sudoo.commands.migrate import _resolve_versions
+
+        manifest = tmp_path / "__manifest__.py"
+        manifest.write_text("{'name': 'Test', 'version': '18.0.2.0.1'}")
+
+        from_v, to_v = _resolve_versions(tmp_path, "", "")
+        assert from_v == "18.0"
+        assert to_v == "19.0"
+
+    def test_exits_when_no_manifest_and_no_versions(self, tmp_path):
+        from sudoo.commands.migrate import _resolve_versions
+
+        with pytest.raises(typer.Exit):
+            _resolve_versions(tmp_path, "", "")
+
+    def test_uses_openerp_manifest(self, tmp_path):
+        from sudoo.commands.migrate import _resolve_versions
+
+        manifest = tmp_path / "__openerp__.py"
+        manifest.write_text("{'name': 'Legacy', 'version': '8.0.1.0.0'}")
+
+        from_v, to_v = _resolve_versions(tmp_path, "", "")
+        assert from_v == "8.0"
+        assert to_v == "9.0"
+
+    def test_explicit_to_version_preserved(self, tmp_path):
+        from sudoo.commands.migrate import _resolve_versions
+
+        manifest = tmp_path / "__manifest__.py"
+        manifest.write_text("{'name': 'Test', 'version': '16.0.1.0.0'}")
+
+        from_v, to_v = _resolve_versions(tmp_path, "", "18.0")
+        assert from_v == "16.0"
+        assert to_v == "18.0"
+
+
+class TestReadManifest:
+    """Tests for _read_manifest helper."""
+
+    def test_reads_manifest(self, tmp_path):
+        from sudoo.commands.migrate import _read_manifest
+
+        manifest = tmp_path / "__manifest__.py"
+        manifest.write_text("{'name': 'Test Module', 'version': '16.0.1.0.0', 'depends': ['base']}")
+
+        result = _read_manifest(tmp_path)
+        assert result is not None
+        assert result["name"] == "Test Module"
+        assert result["version"] == "16.0.1.0.0"
+
+    def test_returns_none_when_no_manifest(self, tmp_path):
+        from sudoo.commands.migrate import _read_manifest
+
+        result = _read_manifest(tmp_path)
+        assert result is None
+
+    def test_reads_openerp_manifest(self, tmp_path):
+        from sudoo.commands.migrate import _read_manifest
+
+        manifest = tmp_path / "__openerp__.py"
+        manifest.write_text("{'name': 'Legacy'}")
+
+        result = _read_manifest(tmp_path)
+        assert result is not None
+        assert result["name"] == "Legacy"
