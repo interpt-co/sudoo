@@ -6,6 +6,7 @@ Nothing here knows about Odoo itself. What a module can rely on once it is insta
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -207,6 +208,19 @@ def model_of_ref(ref: str) -> str:
     return short[len("model_") :] if short.startswith("model_") else ref
 
 
+def statements(tree: ast.AST) -> Iterator[ast.stmt]:
+    """Every statement in a tree, also inside classes, functions and conditions.
+
+    Much faster than `ast.walk`, which visits every part of every expression too.
+    """
+    nodes = [tree]
+    for node in nodes:  # grows while it is read
+        if isinstance(node, ast.stmt) and node is not tree:
+            yield node
+        for name in ("body", "handlers", "cases", "orelse", "finalbody"):
+            nodes += getattr(node, name, ())
+
+
 def read_model_classes(tree: ast.Module) -> list[ModelClass]:
     """The Odoo model classes of a Python file."""
     constants: dict[str, Any] = {}
@@ -218,7 +232,7 @@ def read_model_classes(tree: ast.Module) -> list[ModelClass]:
             if value is not None:
                 constants[name] = value
         # A class can also stand inside a loop, a condition or a function that makes models.
-        inside = (part for part in ast.walk(node) if isinstance(part, ast.ClassDef))
+        inside = (part for part in (node, *statements(node)) if isinstance(part, ast.ClassDef))
         classes += [cls for part in inside if (cls := _read_model_class(part, constants))]
     return classes
 
