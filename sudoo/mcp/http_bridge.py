@@ -755,7 +755,7 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                 # Collect prompt-referenced fields plus standard core fields for LLM grounding
                 existing_fields_list = sorted(fdict.keys())
                 for fname, finfo in fdict.items():
-                    ftype = finfo.get("type", "unknown") if isinstance(finfo, dict) else str(finfo)
+                    ftype = finfo["field_type"]
                     if (len(fname) >= 3 and re.search(rf"\b{re.escape(fname)}\b", prompt_l)) or len(fields_sample) < 60:
                         fields_sample[fname] = ftype
                 tools_trace.append(

@@ -309,9 +309,13 @@ def read_step(path: Path) -> VersionChanges:
     return _read_step(path, path.stat().st_mtime)
 
 
+def bundled_steps() -> list[VersionChanges]:
+    """The change lists that come with sudoo, oldest version first."""
+    return [read_step(path) for path in sorted(BUNDLED_DATA_DIR.glob("*_to_*.yaml"))]
+
+
 def bundled_rules() -> tuple[GotchaRule, ...]:
-    """The rules of all change lists that come with sudoo, oldest version first."""
-    return tuple(rule for path in sorted(BUNDLED_DATA_DIR.glob("*_to_*.yaml")) for rule in read_step(path).rules)
+    return tuple(rule for step in bundled_steps() for rule in step.rules)
 
 
 class KnowledgeLoader:

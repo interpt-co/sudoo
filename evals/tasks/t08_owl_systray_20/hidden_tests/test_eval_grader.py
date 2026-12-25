@@ -35,7 +35,11 @@ class TestEvalOwlSystray20(HttpCase):
         )
         page = self.env["ir.qweb"]._get_asset_bundle("web.assets_web")
         page.js(), page.css()  # building them takes longer than the browser waits
-        count = self.env["project.task"].with_user(self.env.ref("base.user_admin")).search_count([("stage_id.fold", "=", False)])
+        count = (
+            self.env["project.task"]
+            .with_user(self.env.ref("base.user_admin"))
+            .search_count([("stage_id.fold", "=", False)])
+        )
         self.browser_js(
             "/odoo/discuss",
             OPEN_THE_TASKS % count,

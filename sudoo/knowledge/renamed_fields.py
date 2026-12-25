@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from sudoo.knowledge.loader import KnowledgeLoader
+from sudoo.knowledge.loader import KnowledgeLoader, bundled_steps
 
 _FIRST_LIST = 16
 
@@ -22,6 +22,14 @@ def _hints(major: int) -> dict[tuple[str, str], str]:
     for r in changes.field_renames:
         hints[r.model, r.old] = f"Use `{r.new}`.{f' {r.note}.' if r.note else ''}"
     return hints
+
+
+# Every name of a field that Odoo renamed or removed in some version.
+RENAMED_NAMES = frozenset(
+    name
+    for step in bundled_steps()
+    for name in (*(r.old for r in step.field_renames), *(r.field for r in step.field_removals))
+)
 
 
 def renamed_field_hint(model: str, field: str, vnum: float) -> str:

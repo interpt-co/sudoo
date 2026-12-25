@@ -7,8 +7,9 @@ Odoo ships, for every module at once. Two things are missing there, and this fil
   folder (`ModuleSource`);
 - which Odoo modules are really there at install time, following `depends` (`ModuleScope`).
 
-A dependency found in neither place stays in `ModuleScope.unseen`. It can add any field or view,
-so nothing that is missing may be called an error then, only something that could not be checked.
+A dependency found in neither place stays in `ModuleScope.unseen`, and a file that cannot be read in
+`ModuleSource.unreadable`. They can add any field or view, so nothing that is missing may be called an
+error then, only something that could not be checked.
 """
 
 from __future__ import annotations
@@ -102,19 +103,38 @@ class ModuleScope:
         """The Odoo modules that are there when one more is installed."""
         return self.installed | (self.db.expand_installed_modules([name]) or frozenset())
 
-    def _comes_along(self, name: str) -> bool:
-        """Whether Odoo installs a module by itself together with the module that is checked."""
-        together_with = self.db.installs_with(name)
-        return bool(together_with) and all(m in self.installed or self._comes_along(m) for m in together_with)
+    @cached_property
+    def _comes_along(self) -> dict[str, set[str]]:
+        """The modules that Odoo installs by itself with the module that is checked, and what those need.
+
+        Each has the countries of the companies for which Odoo does that. No country means for every company.
+        """
+        rules = self.db.self_installing()
+        if _ver_num(self.db.version) < 18.0:  # Odoo did not look at the countries yet
+            rules = [(name, needs, []) for name, needs, _ in rules]
+
+        def grow(there: frozenset[str], country: str = "") -> frozenset[str]:
+            wanted = [(name, needs) for name, needs, only_in in rules if not only_in or country in only_in]
+            while new := [name for name, needs in wanted if name not in there and there.issuperset(needs)]:
+                there |= self.db.expand_installed_modules(new) or frozenset(new)
+            return there
+
+        everywhere = grow(self.installed)
+        found: dict[str, set[str]] = {name: set() for name in everywhere - self.installed}
+        for country in sorted({country for _, _, only_in in rules for country in only_in}):
+            for name in grow(everywhere, country) - everywhere:
+                found.setdefault(name, set()).add(country.upper())
+        return found
 
     def nearest(self, homes: Iterable[str]) -> list[str]:
         """Modules that would solve something, the best advice first.
 
         A module that depends on the right one solves it too, but brings more along. So the modules that
-        Odoo installs by itself go first, and then the ones that need the fewest other modules.
+        Odoo always installs by itself go first, and then the ones that need the fewest other modules.
         """
         return sorted(
-            dict.fromkeys(homes), key=lambda m: (not self._comes_along(m), len(self.installed_with(m) - self.installed))
+            dict.fromkeys(homes),
+            key=lambda m: (self._comes_along.get(m) != set(), len(self.installed_with(m) - self.installed)),
         )
 
     @cached_property
@@ -152,7 +172,7 @@ class ModuleScope:
         return any(src.defines_model(name) for src in self.sources)
 
     def _family(self, name: str) -> list[str]:
-        """A model and every model it takes fields from, the nearest ones first."""
+        """A model and every model it takes fields from, the nearest ones first and `base`, as for all models, last."""
         family, todo = [], [name]
         while todo:
             current = todo.pop(0)
@@ -163,7 +183,7 @@ class ModuleScope:
             todo += [parent for parent, module in parents if not module or module in self.installed]
             for cls in self._classes_of(current):
                 todo += [*cls.inherit, *cls.inherits]
-        return family
+        return [*(current for current in family if current != "base"), "base"]
 
     def _classes_of(self, model: str) -> list[ModelClass]:
         """The classes of the custom modules that define or change a model, in the order Odoo loads them."""
@@ -183,7 +203,7 @@ class ModuleScope:
                 rows += cls.fields.items()
                 known.computes |= cls.computes
                 known.complete &= cls.complete
-            if not self.db.model_modules(current) and not self._defines(current):
+            if current != "base" and not self.db.model_modules(current) and not self._defines(current):
                 known.complete = False
             # The last definition decides, and one that names no model leaves the earlier one as it is.
             defined: dict[str, str] = {}
@@ -204,10 +224,9 @@ class ModuleScope:
         )
 
     def missing_field(self, model: str, field_name: str) -> Missing:
+        if hint := self.renamed(model, field_name):
+            return Missing("critical", f"it does not exist in Odoo {self.db.version}", hint)
         family = self._family(model)
-        for current in family:
-            if hint := renamed_field_hint(current, field_name, _ver_num(self.db.version)):
-                return Missing("critical", f"it does not exist in Odoo {self.db.version}", hint)
         homes = [home for current in family for home in self._field_homes(current, field_name)]
         return self.missing(
             field_name,
@@ -216,6 +235,14 @@ class ModuleScope:
                 source.mentions(field_name) and any(source.defines_field(current, field_name) for current in family)
             ),
         )
+
+    def renamed(self, model: str, field_name: str) -> str:
+        """What to use instead of a field that Odoo no longer has, or "". A module can add such a field again."""
+        known = self.model(model)
+        if known and field_name in known.fields:
+            return ""
+        hints = (renamed_field_hint(name, field_name, _ver_num(self.db.version)) for name in self._family(model))
+        return next(filter(None, hints), "")
 
     def _field_homes(self, model: str, field_name: str, seen: tuple[str, ...] = ()) -> list[str]:
         """The Odoo modules that give a model this field, on the model itself or through a model it builds on.
@@ -286,10 +313,12 @@ class ModuleScope:
             return Missing("warning", f"it was not found in the local Odoo {version} data", self.db.outdated_note)
         if homes:
             home = self.nearest(homes)[0]
-            if self._comes_along(home):
+            if (countries := self._comes_along.get(home)) is not None:
+                only = f"only for a company in {_first_of(sorted(countries), 8)}"
                 return Missing(
                     "warning",
-                    f"it comes from the Odoo module `{home}`, which Odoo installs by itself but may load after this one",
+                    f"it comes from the Odoo module `{home}`, which Odoo installs by itself "
+                    + (only if countries else "but may load after this one"),
                     f"Add '{home}' to 'depends' in __manifest__.py, so that it is always there first.",
                 )
             return Missing(
@@ -297,10 +326,10 @@ class ModuleScope:
                 f"it comes from the Odoo module `{home}`, which is not in `depends`{doubt}",
                 f"Add '{home}' to 'depends' in __manifest__.py, or stop using it.",
             )
-        if name.startswith("x_"):
+        if name.startswith(("x_", "studio_customization.")):
             return Missing(
                 "warning",
-                "it looks like a custom field or model made in the database (Studio), which this check cannot see",
+                "it looks like something made in the database (with Studio), which this check cannot see",
                 "Make sure it exists in every database that gets this module.",
             )
         if doubt:
@@ -312,10 +341,17 @@ class ModuleScope:
     def _doubt(self) -> str:
         """Why something that was not found can still be there, or "" when there is no reason to think so."""
         unnamed = [cls.node.name for src in self.sources for cls in src.model_classes if not cls.named]
+        reasons = []
         if self.unseen:
-            reason = f"This check cannot see {', '.join(f'`{name}`' for name in self.unseen)}"
-        elif unnamed:
-            reason = f"This check cannot tell which model the class `{unnamed[0]}` changes"
-        else:
-            return ""
-        return f". {reason}, so it may still be there"
+            reasons.append(f"cannot see {', '.join(f'`{name}`' for name in self.unseen)}")
+        if hidden := [f"{_first_of(src.unreadable, 1)} of `{src.name}`" for src in self.sources if src.unreadable]:
+            reasons.append(f"cannot read {_first_of(hidden, 2)}")
+        if not reasons and unnamed:
+            reasons.append(f"cannot tell which model the class `{unnamed[0]}` changes")
+        return f". This check {' and '.join(reasons)}, so it may still be there" if reasons else ""
+
+
+def _first_of(names: list[str], limit: int) -> str:
+    """The first names of a list, with how many more there are."""
+    more = f" (and {len(names) - limit} more)" if len(names) > limit else ""
+    return ", ".join(names[:limit]) + more

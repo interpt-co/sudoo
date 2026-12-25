@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import ast
 import json
+from dataclasses import dataclass
 from typing import Any
 
 from lxml import etree
 
-from sudoo.intelligence.v4_store import V4SnapshotDB, selection_values
+from sudoo.intelligence.class_order import ORM_BASE
+from sudoo.intelligence.model_reader import AUTOMATIC
+from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.knowledge.loader import KnowledgeLoader
 from sudoo.knowledge.rules import _ver_num
 from sudoo.mcp.answer_parts import first_few
@@ -25,9 +28,10 @@ _FIELD_FACTS = {
     "readonly": "readonly",
     "domain": "domain",
     "selection": "values",
+    "other_parts": "the rest is set by",
 }
-# A fact that is neither in the data nor follows from another fact.
-_UNKNOWN = object()
+# Stands for a fact that is neither in the data nor follows from another fact.
+_UNKNOWN = "?"
 _NAMES_PER_LINE = 40
 
 
@@ -125,8 +129,8 @@ def _compare_models(
     if before is None or after is None:
         only = before or after or {}
         body = []
-        for label, names in (("Fields", only["fields"]), ("Methods", only["methods"])):
-            shown = sorted(name for name in names if wanted in name)
+        for label, entries in (("Fields", only["fields"]), ("Methods", only["methods"])):
+            shown = sorted(name for name in entries if wanted in name and not entries[name]["inherited_from"])
             body.extend(["", f"## {label} it {'had' if before else 'has'} ({len(shown)})", *_name_lines(label, shown)])
         return head, body
 
@@ -135,81 +139,132 @@ def _compare_models(
             f"- **Inherits**: {_names(before['inherit_chain']) or 'nothing'} -> "
             f"{_names(after['inherit_chain']) or 'nothing'}"
         )
-    head.append(
-        "Compared: which fields and methods the modules define for this model, what the fields are, and what the methods "
-        "take. A method that every model has, such as `create` or `write`, is listed when a version of its own came or "
-        "went. Not compared: the code inside methods (`odoo_method`), access rights (`odoo_security`) and views (this "
-        "tool with a view id). "
-        f"`odoo_guide('migrations', '{new.version}')` has the changes that every module meets."
-    )
-
-    old_facts, new_facts = _field_facts(old, before), _field_facts(new, after)
-    changed_fields = []
-    not_known: dict[str, list[str]] = {}
-    for name in sorted(old_facts.keys() & new_facts.keys()):
-        if wanted not in name:
-            continue
-        changes = []
-        for fact, label in _FIELD_FACTS.items():
-            was, now = old_facts[name][fact], new_facts[name][fact]
-            if was is _UNKNOWN or now is _UNKNOWN:
-                not_known.setdefault(label, []).append(name)
-            elif None not in (was, now):
-                changes.extend(_change(label, was, now))
-        calculated = old_facts[name]["compute"], new_facts[name]["compute"]
-        if None in calculated and any(calculated):
-            not_known.setdefault("compute", []).append(name)
-        if changes:
-            changed_fields.append(f"- `{name}`: {'; '.join(changes)}")
-    for label, names in not_known.items():
-        changed_fields.extend(_name_lines(f"Not compared, because the data does not have the {label} of", names))
-    changed_fields.extend(
-        f"- The data of Odoo {db.version} is an older edition that does not have every compute, domain, inverse field "
-        "and value, so it can also not tell whether a field is stored or readonly when that follows from its compute. "
-        f"To compare all of them run `{db.update_command}` and start sudoo again."
+    head.extend(
+        f"- **Note**: The data of Odoo {db.version} is an older edition that does not have every compute, domain, inverse "
+        "field and value, so it can also not tell whether a field is stored or readonly when that follows from its "
+        f"compute. To compare all of them run `{db.update_command}` and start sudoo again."
         for db in (old, new)
         if db.outdated_note
     )
+    parents = [*after["inherit_chain"], *after["inherits_map"]]
+    if parents:
+        head.append(f"What it inherits is compared by name only. Compare {_names(parents)} for the details.")
+    head.append(
+        "Compared: which fields and methods the model has, what its own fields are, and what its own methods take. What "
+        "every model has, such as `create` or `write`, is listed when a version of its own came or went. Not compared: "
+        "the code inside methods (`odoo_method`), access rights (`odoo_security`) and views (this tool with a view id). "
+        f"`odoo_guide('migrations', '{new.version}')` has the changes that every module meets."
+    )
 
-    old_methods, new_methods = before["methods"], after["methods"]
-    changed_methods = [
-        f"- `{name}`: `{old_methods[name]['signature']}` -> `{new_methods[name]['signature']}`"
-        for name in sorted(old_methods.keys() & new_methods.keys())
-        if wanted in name and _arguments(old_methods[name]["signature"]) != _arguments(new_methods[name]["signature"])
-    ]
-    old_parents, new_parents = old.inherited_names(model), new.inherited_names(model)
+    changed = {
+        "field": _changed_fields(old, new, before, after, wanted),
+        "method": _changed_methods(before, after, wanted),
+    }
     body = []
-    for kind, was_there, is_there, changed in (
-        ("field", before["fields"], after["fields"], changed_fields),
-        ("method", old_methods, new_methods, changed_methods),
-    ):
-        gone, still = _split_off(was_there.keys() - is_there.keys(), new_parents[kind], wanted)
-        came, had = _split_off(is_there.keys() - was_there.keys(), old_parents[kind], wanted)
-        number = sum(line.startswith("- `") for line in changed)
-        body += ["", f"## {kind.title()}s ({len(gone)} removed, {len(came)} added, {number} changed)"]
-        body += _name_lines(f"Removed {kind}s", gone) + _name_lines(f"Added {kind}s", came)
-        for parent, names in still.items():
-            body += _name_lines(f"Still there, but only through `{parent}` now", names)
-        for parent, names in had.items():
-            body += _name_lines(f"There before through `{parent}`, now also defined here", names)
-        body += changed
+    for kind, lines in changed.items():
+        gone, came, moved = _came_and_went(kind, before, after, wanted)
+        number = sum(line.startswith("- `") for line in lines)
+        counts = [sum(map(len, names.values())) for names in (gone, came)]
+        body += ["", f"## {kind.title()}s ({counts[0]} removed, {counts[1]} added, {number} changed)"]
+        for label, names in [*gone.items(), *came.items(), *moved.items()]:
+            body += _name_lines(label, names)
+        body += lines
     return head, body
 
 
-def _split_off(names: set[str], inherited: dict[str, str], wanted: str) -> tuple[list[str], dict[str, list[str]]]:
-    """The names without those that the other version inherits, and the inherited ones by the model they come from."""
-    own: list[str] = []
-    by_parent: dict[str, list[str]] = {}
-    for name in sorted(name for name in names if wanted in name):
-        (by_parent.setdefault(inherited[name], []) if name in inherited else own).append(name)
-    return own, by_parent
+def _came_and_went(
+    kind: str, before: dict[str, Any], after: dict[str, Any], wanted: str
+) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, list[str]]]:
+    """The names of fields or methods that are gone, new, or now come from another model, each under what to say.
+
+    What the modules define for the model itself comes from "". A name that is still there is never called removed,
+    whichever model has it now.
+    """
+    # Every model has these. What came or went there belongs to the comparison of `base`.
+    everywhere = () if after["name"] == "base" else ("base", ORM_BASE)
+    gone: dict[str, list[str]] = {}
+    came: dict[str, list[str]] = {}
+    moved: dict[str, list[str]] = {}
+    entries, later = before[f"{kind}s"], after[f"{kind}s"]
+    for name in sorted(name for name in entries.keys() | later.keys() if wanted in name):
+        was = entries[name]["inherited_from"] if name in entries else None
+        now = later[name]["inherited_from"] if name in later else None
+        if now is None and was not in everywhere:
+            gone.setdefault(f"Removed {kind}s{_in_what_it_gets(was)}", []).append(name)
+        elif was is None and now not in everywhere:
+            came.setdefault(f"Added {kind}s{_in_what_it_gets(now)}", []).append(name)
+        elif was == "" and now:
+            moved.setdefault(f"Still there, but only through {_origin(now)} now", []).append(name)
+        elif was and now == "":
+            moved.setdefault(f"There before through {_origin(was)}, now also defined here", []).append(name)
+        elif was and now and was != now and was not in everywhere:
+            moved.setdefault(f"Still there, now through {_origin(now)} instead of {_origin(was)}", []).append(name)
+    return gone, came, moved
 
 
-def _change(label: str, was: Any, now: Any) -> list[str]:
-    if isinstance(was, list):  # the order of the values means nothing
-        gone, came = [v or "''" for v in was if v not in now], [v or "''" for v in now if v not in was]
-        return [f"{label} {what} {_names(some)}" for what, some in (("removed", gone), ("added", came)) if some]
-    return [f"{label} `{_shown(was)}` -> `{_shown(now)}`"] if was != now else []
+def _origin(model: str) -> str:
+    everywhere = {"base": "`base` (for every model)", ORM_BASE: "Odoo's own code (for every model)"}
+    return everywhere.get(model, f"`{model}`")
+
+
+def _in_what_it_gets(origin: str | None) -> str:
+    return " on every model" if origin == AUTOMATIC else f" in what it gets from {_origin(origin)}" if origin else ""
+
+
+def _changed_methods(before: dict[str, Any], after: dict[str, Any], wanted: str) -> list[str]:
+    """The methods that take other arguments, without those that the model gets from the same place as before."""
+    lines = []
+    for name in sorted(name for name in before["methods"].keys() & after["methods"].keys() if wanted in name):
+        was, now = before["methods"][name], after["methods"][name]
+        origins = was["inherited_from"], now["inherited_from"]
+        inherited = all(origins) and (origins[0] == origins[1] or origins[0] in ("base", ORM_BASE))
+        if not inherited and _arguments(was["signature"]) != _arguments(now["signature"]):
+            lines.append(f"- `{name}`: `{was['signature']}` -> `{now['signature']}`")
+    return lines
+
+
+def _changed_fields(
+    old: V4SnapshotDB, new: V4SnapshotDB, before: dict[str, Any], after: dict[str, Any], wanted: str
+) -> list[str]:
+    """What changed about the fields that the model defines in both versions."""
+    old_facts, new_facts = _field_facts(old, before), _field_facts(new, after)
+    lines = []
+    not_known: dict[str, list[str]] = {}
+    for name in sorted(name for name in old_facts.keys() & new_facts.keys() if wanted in name):
+        changes = []
+        for fact, label in _FIELD_FACTS.items():
+            was, now = old_facts[name].get(fact), new_facts[name].get(fact)
+            if was is None or now is None:
+                continue
+            if isinstance(was, _Values):
+                changes += was.changes(now)
+            elif _UNKNOWN not in (was, now) and was != now:
+                changes.append(f"{label} `{_shown(was)}` -> `{_shown(now)}`")
+            unknown = not (was.all_known and now.all_known) if isinstance(was, _Values) else _UNKNOWN in (was, now)
+            if unknown:
+                not_known.setdefault(label, []).append(name)
+        calculated = old_facts[name].get("compute"), new_facts[name].get("compute")
+        if None in calculated and any(calculated):
+            not_known.setdefault("compute", []).append(name)
+        if changes:
+            lines.append(f"- `{name}`: {'; '.join(changes)}")
+    for label, names in not_known.items():
+        lines += _name_lines(f"Not completely compared, because the data does not have the {label} of", names)
+    return lines
+
+
+@dataclass
+class _Values:
+    """The values of a selection field, and whether these are all of them."""
+
+    keys: list[str]
+    all_known: bool
+
+    def changes(self, now: _Values) -> list[str]:
+        # The order means nothing. A value is only gone when every value of today is known, and the other way round.
+        gone = [key or "''" for key in self.keys if key not in now.keys] if now.all_known else []
+        came = [key or "''" for key in now.keys if key not in self.keys] if self.all_known else []
+        return [f"values {what} {_names(some)}" for what, some in (("removed", gone), ("added", came)) if some]
 
 
 def _arguments(signature: str) -> str:
@@ -239,38 +294,30 @@ def _as_code(domain: str) -> str:
 
 
 def _field_facts(db: V4SnapshotDB, model: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """What each field is once every module had its say. None is one that must not be compared.
-
-    A module that only changes the label of a field repeats nothing else, so the definitions are laid over each other.
-    """
+    """What is compared of each field that the model itself defines. None is something that must not be compared."""
     facts = {}
-    for name, definitions in model["field_stacks"].items():
-        given: dict[str, Any] = {}
-        fact: dict[str, Any] = dict.fromkeys(_FIELD_FACTS, "")
-        if name == "display_name":  # every model has it
-            fact["compute"] = "_compute_display_name"
-        for row in definitions:
-            own = json.loads(row["attrs_json"] or "{}")
-            given.update(own)
-            for key in ("field_type", "comodel_name", "inverse_name", "related", "compute", "domain"):
-                # `related=False` takes away what an earlier definition says
-                fact[key] = (own[key] or "") if key in own else row[key] or fact[key]
-        fact["domain"] = _as_code(fact["domain"]) if fact["domain"] else ""
+    for name, field in model["fields"].items():
+        if field["inherited_from"]:
+            continue
+        fact = {key: field[key] for key in _FIELD_FACTS if key != "selection"}
+        fact["domain"] = _as_code(field["domain"]) if field["domain"] else ""
         if db.outdated_note:  # older data left out every domain that is a list, and most inverse fields
-            fact |= {key: fact[key] if definitions[-1][key] else None for key in ("inverse_name", "domain")}
+            last = field["definitions"][-1]
+            fact |= {key: fact[key] if last[key] else None for key in ("inverse_name", "domain")}
+            if not (field["compute"] or field["related"]):  # or by code, which older data left out as well
+                given = json.loads(field["attrs_json"])
+                fact |= {key: fact[key] if key in given else None for key in ("compute", "store", "readonly")}
         # A field that shows another one (`related`) takes its linked model and its values from there.
-        missing = None if fact["related"] else _UNKNOWN
-        if fact["field_type"] in ("Many2one", "One2many", "Many2many"):
-            fact["comodel_name"] = fact["comodel_name"] or missing
-        values = selection_values(definitions) if fact["field_type"] == "Selection" else []
-        fact["selection"] = missing if isinstance(values, str) else values
-        # As Odoo does it: a calculated field is neither stored nor editable, unless the definition says so.
-        calculated = bool(fact["compute"] or fact["related"])
-        fact["store"] = bool(given.get("store", not calculated))
-        fact["required"] = bool(given.get("required", False))
-        fact["readonly"] = bool(given.get("readonly", calculated and not given.get("inverse")))
-        if db.outdated_note and not calculated:  # or by code (`compute=lambda self: ...`), which older data left out
-            fact |= {key: fact[key] if key in given else None for key in ("compute", "store", "readonly")}
+        if field["field_type"] in ("Many2one", "One2many", "Many2many"):
+            fact["comodel_name"] = field["comodel_name"] or (None if field["related"] else _UNKNOWN)
+        if field["field_type"] == "Selection" and not field["related"]:
+            # Older data does not say what a later definition adds.
+            whole = field["selection_whole"] and not (db.outdated_note and len(field["definitions"]) > 1)
+            fact["selection"] = _Values(json.loads(field["selection_json"]), whole)
+        if field["other_parts"]:
+            # Only the code of that function knows the rest, so nothing is said about it.
+            given = json.loads(field["attrs_json"])
+            fact = {key: value for key, value in fact.items() if key in ("field_type", "other_parts", *given)}
         facts[name] = fact
     return facts
 

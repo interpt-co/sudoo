@@ -59,7 +59,8 @@ def check_syntax(rel: str, node: etree._Element, arch: etree._Element, version: 
         changed = element.get("name") if element.tag == "attribute" and (element.text or element.get("add")) else None
         if element.tag in ("tree", "list"):
             found.setdefault(element.tag, []).append(element.sourceline)
-        if element.get("attrs") or element.get("states") or changed in ("attrs", "states"):
+        # Odoo refuses these attributes also when they are empty.
+        if "attrs" in element.attrib or "states" in element.attrib or changed in ("attrs", "states"):
             found.setdefault("attrs", []).append(element.sourceline)
         if element.get("t-name") == "kanban-box":
             found.setdefault("kanban-box", []).append(element.sourceline)
