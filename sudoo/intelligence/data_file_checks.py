@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sudoo.intelligence.check_report import ModuleCheckReport
+from sudoo.intelligence.data_records import access_of
 from sudoo.intelligence.module_scope import ModuleScope
 from sudoo.intelligence.module_source import DATA_ROOT_TAGS, ModuleSource, model_of_ref, qualify
 
@@ -137,9 +138,9 @@ def check_access(module: ModuleSource, scope: ModuleScope, vnum: float, report: 
 
     for src in module.xml_files:
         for rec in src.tree.iter("record") if src.tree is not None else ():
-            values = {f.get("name"): (f.get("ref") or f.text or "").strip() for f in rec.findall("field")}
-            if rec.get("model") in _ACCESS_FILES and (values.get("group_id") or not needs_group):
-                covered.add(model_of_ref(values.get("model_id", "")).replace(".", "_"))
+            model, group = access_of(rec, module.name) if rec.get("model") in _ACCESS_FILES else ("", "")
+            if group or not needs_group:
+                covered.add(model.replace(".", "_"))
 
     expected = "security/ir.access.csv" if vnum >= 20.0 else "security/ir.model.access.csv"
     for name in sorted({c.name for c in module.model_classes if c.defines_model and c.kind != "AbstractModel"}):

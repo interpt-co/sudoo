@@ -136,7 +136,7 @@ class RecordCollector:
                     row = {**place, "changes_json": changes, **about_model, **access_columns(values)}
                     tables["security_access"].append(row)
                 if model == "ir.rule" or (
-                    model == "ir.access" and (values.get("domain") or not values.get("group_id"))
+                    model == "ir.access" and (values.get("domain") or not _target(values.get("group_id")))
                 ):
                     tables["security_rules"].append({**where, **about_model, **rule_columns(values)})
         return tables
@@ -243,6 +243,12 @@ def _record_values(record: etree._Element, module: str) -> dict[str, Any]:
     return values
 
 
+def access_of(record: etree._Element, module: str) -> tuple[str, str]:
+    """The model and the group that the `<record>` of an access right is about, however they are written."""
+    values = _record_values(record, module)
+    return _model_name(values.get("model_id", ""), {}), _target(values.get("group_id"))
+
+
 def _csv_value(column: str, text: str, module: str) -> tuple[str, Any]:
     """The field and the value of a cell. `group_id/id` and `group_id:id` have the external id of another record."""
     name, _, part = column.replace(":", "/").partition("/")
@@ -288,7 +294,8 @@ def _is_on(value: str) -> bool:
 
 
 def _target(value: str | None) -> str:
-    return (value or "").removeprefix("ref(").removesuffix(")")
+    """The record that a value points to, "" for none: a field can also be emptied with eval="False"."""
+    return value.removeprefix("ref(").removesuffix(")") if value and _is_on(value) else ""
 
 
 def _model_name(ref: str, names: dict[str, str]) -> str:

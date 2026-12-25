@@ -149,7 +149,11 @@ def test_a_record_without_a_group_is_a_limit_in_odoo_20(source: Source):
         "all,All orders,order,base.group_user,crud,\n"
     )
     model = "from odoo import models\nclass Order(models.Model):\n    _name = 'order'\n"
-    source.module("sale", ["base"], {"models/o.py": model, "security/ir.access.csv": rows})
+    drafts = record(
+        "draft", "ir.access", model_id="order", operation="u", group_id="eval:False", domain="[(0, '=', 1)]"
+    )
+    files = {"models/o.py": model, "security/ir.access.csv": rows, "security/draft.xml": drafts}
+    source.module("sale", ["base"], files)
     source.build("20.0").close()
     for tool, arguments in {
         "odoo_security": {"target": "order"},
@@ -159,6 +163,7 @@ def test_a_record_without_a_group_is_a_limit_in_odoo_20(source: Source):
         assert "- `sale.all`: model=`order` group=`base.group_user` perms=`RWCU`\n" in answer
         assert "`sale.company`: model" not in answer and "group=`ALL`" not in answer
         assert "- Rule `sale.company` on `order` (GLOBAL, limits everyone, for `RWCU`): `[('company_id', " in answer
+        assert "- Rule `sale.draft` on `order` (GLOBAL, limits everyone, for `W`): `[(0, '=', 1)]`" in answer
     assert "## Access Rights (`ir.access` with a group, 1)" in source.ask(
         "odoo_security", target="order", version="20.0"
     )
@@ -170,6 +175,7 @@ def test_the_module_check_wants_a_group_in_odoo_20(source: Source, tmp_path: Pat
     model = "from odoo import models\nclass Note(models.Model):\n    _name = 'fleet.note'\n"
     row = "id,name,model_id,group_id/id,operation,domain\nnote,Note,fleet.note,{},crud,\n"
     xml = record("note_more", "ir.access", name="Note", model_id="fleet.note", operation="r", group_id="{}")
+    coded = record("note_code", "ir.access", model_id="eval:ref('model_fleet_note')", operation="r", group_id="eval:{}")
     files = {
         "__init__.py": "from . import models",
         "models/__init__.py": "from . import note",
@@ -179,6 +185,8 @@ def test_the_module_check_wants_a_group_in_odoo_20(source: Source, tmp_path: Pat
         ({"security/ir.access.csv": row}, "", True),
         ({"security/ir.access.csv": row}, "base.group_user", False),
         ({"security/more.xml": f"<odoo>{xml}</odoo>"}, "", True),
+        ({"security/more.xml": f"<odoo>{coded}</odoo>"}, "False", True),
+        ({"security/more.xml": f"<odoo>{coded}</odoo>"}, "ref('base.group_user')", False),
     ):
         shutil.rmtree(module, ignore_errors=True)
         manifest = repr({"name": "Note", "depends": ["base"], "data": list(data)})
