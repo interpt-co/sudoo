@@ -16,6 +16,7 @@
 - `odoo_check_module` knows what the module itself adds, what another custom module in the same folder adds, and which Odoo modules `depends` really installs. A place, field or model from a module that is not in `depends` is reported with the module to add: the one that needs the fewest other modules, for a field of a mixin the module that uses the mixin, or another custom module in the same folder.
 - `odoo_check_module` reports records, data files, relational fields and window actions of a model that is not installed, changes to a view that name another model than the view (Odoo never shows them), and changes that find their place by a translated text such as `string` (Odoo refuses them).
 - `odoo_check_module` accepts a field that a module points to another model, `_inherit` written as an expression, changes to the view that Odoo creates for a `website.page` record, a view of another model that the module opens by its id, `__init__.py` and helper files in `migrations/`, and data files in `static/`. A change to a view that is switched off, such as an option of the web shop, is tested as if it were on.
+- `odoo_check_module` looks at nothing outside of the module: a path with `..` in the manifest is a warning.
 - `odoo_check_module` knows when it cannot read something: a file that is encrypted, compiled, broken or not there, in the module or in a custom module it depends on. The report names these files, and what they could define is a warning instead of a critical finding. So is what a module brings that Odoo installs by itself only for companies in some countries, with the countries, and what was made with Studio.
 - `odoo_check_module` accepts fields that a module gives to every model (`_inherit = "base"`), a removed field that the module adds again, and user groups from a `res.groups.csv`.
 - The old name `groups_id` in Python code is critical only where the code says that it is about users, menus, views or actions, with the right line (also `self.env.user.groups_id`, which was not found before). Elsewhere it is a warning, and the column name of a Many2many or a migration script is no longer reported. Other renamed fields, such as `tax_id` of `sale.order.line`, are found the same way.
@@ -35,6 +36,7 @@
 - The values of a selection field include those that other modules add with `selection_add`, in `odoo_model` and `odoo_diff`. Values that are set by code are not left out without a word: the known ones stay, and the answer names the code.
 - Warnings are matched on whole words, also in the plural ("sql constraints", "domains") or in a dotted name (`product.template.detailed_type`, `Command.create`), and leave out rules about other models. Every guide topic in the README works, in the singular and in the plural.
 - `odoo_search_source` searches text with special characters as it is (`def action_confirm(`, `-> str`), says when an expression is not valid, the search failed or lines were left out, works when the source folder is a link, and names the real reason when there is no source folder. Other answers name it only where it can be used.
+- HTTP bridge: a refused tool call says which arguments are missing and which ones the tool takes.
 - A server that is reached over HTTP (`streamable-http`, `sse`) listens on this computer only unless `SUDOO_MCP_HOST` says otherwise, and starts only with a password in `SUDOO_MCP_PASSWORD`. The assistant sends it as `Authorization: Bearer <password>`. The server also answers under its real host name now.
 - The first question about a version no longer makes the server look dead: tools work in the background, questions asked at the same moment each get their own answer, and the assistant hears how much of the data has arrived. `odoo_diff` gets both versions at the same time, and older data is renewed when the server starts.
 - Data is only used when its checksum is right. When the list of checksums cannot be read, the download stops and the next question tries again.
@@ -81,13 +83,14 @@
 - `odoo_check_module` reports code that a version removed also where a module would not even load: `@api.returns`, `odoo.registry()`, `SavepointCase`, `toggle_active()`, `registry.clear_cache()`, `useService("rpc")` and the others from the change lists. For 16.0 and 17.0 it advises the calls that these versions have.
 
 ### Added
+- HTTP bridge: `POST /v1/check` runs the module check on the files in the request. Each check has a process of its own with a limit for time and memory. With `from_version` it says what the step from that version breaks. The answer names what could not be read, such as encrypted code, and the modules that there was no time for.
 - The change list from Odoo 19.0 to 20.0.
 - `odoo_diff` says what replaced a model or field that is gone, when the change lists know it.
 - "Not found" answers from a Community snapshot say that Enterprise and custom modules are not covered, also when a filter, a route, a view type or one side of a comparison finds nothing. Every answer names the edition it is about. In `odoo_check_module` everything that such a module could bring along is a warning that says so, never a critical finding.
 
 ### Changed
 - The benchmark table in the README counts ten tasks. Two are left out until they have been run again, because one asked for a file that Odoo 20.0 does not have and the other accepted a screen that did not open.
-- The REST bridge offers only lookups. `odoo_check_module`, which works with a local folder, is a tool of the MCP server.
+- HTTP bridge: `odoo_check_module` is no longer served by `POST /v1/tool`, because the files of a caller are not on the machine of the bridge. Send them to `POST /v1/check` instead. Over MCP the tool takes a folder as before.
 - New snapshot data (revision 2, release `snapshots-v4-r2`). An older file with Community data is replaced automatically on first use. Older files keep working, and data built with Enterprise is never replaced: build it again with `sudoo snapshot build-v4`.
 - `sudoo snapshot pull` says when it could only get older data. `--require-current` makes it fail then, and the Docker image is built that way.
 - The README starts with the address that needs no installation, says how to install `uv`, and what to do when an app cannot find `uvx`.
@@ -97,6 +100,7 @@
 - The texts about Sudoo Cloud no longer offer AI with keys of your own. Your own assistant does the work there.
 
 ### Removed
+- HTTP bridge: `POST /v1/analyze`. It named files and problems in a module that it had not read. `POST /v1/check` with `from_version` reads the files.
 - The first generation of MCP tools, which needed data files in a format that is no longer published. `--include-rag` has no effect any more: the profile `all` has the rag tools when `sudoo[rag]` is installed.
 - `sudoo snapshot build` and `build-all`, which wrote the old format, and the `--cache` option of `sudoo rag index`, which read it.
 - `sudoo kb update --source` and `--git`, and the step of `sudoo migrate` that wrote a change list from the Odoo source. It needed copies of both Odoo versions and guessed which names belong together. Compare two versions with `odoo_diff`, and add a list of your own with `sudoo kb update --file`. Lists that sudoo wrote before are no longer read. Add your own list again, because it has a new place.

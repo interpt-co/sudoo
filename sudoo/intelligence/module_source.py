@@ -93,6 +93,11 @@ class ModuleSource:
         """Data and demo files in the order Odoo loads them."""
         return list(dict.fromkeys([*self.data_files, *self._manifest_list("demo_xml", "demo")]))
 
+    def file(self, rel: str) -> Path | None:
+        """A file that the manifest names, or None when the module does not have it."""
+        path = self.path / rel
+        return path if stays_inside(rel) and path.is_file() else None
+
     @cached_property
     def python_files(self) -> list[SourceFile]:
         files = []
@@ -129,7 +134,7 @@ class ModuleSource:
         """Every import of another file of the module: the file it is in, the path it starts from, and the statement."""
         for src in self.python_files:
             folder = src.rel.split("/")[:-1]
-            for node in ast.walk(src.tree) if src.tree is not None else ():
+            for node in statements(src.tree) if src.tree is not None else ():
                 if not isinstance(node, ast.ImportFrom):
                     continue
                 target = node.module.split(".") if node.module else []
@@ -173,7 +178,7 @@ class ModuleSource:
             if path.suffix in _COMPILED and not path.with_name("__init__.py").is_file():
                 files.append(path.relative_to(self.path).as_posix())
         files += [src.rel for src in self.xml_files if src.tree is None and src.rel in self.loaded_files]
-        files += [rel for rel in self.loaded_files if not (self.path / rel).is_file()]
+        files += [rel for rel in self.loaded_files if self.file(rel) is None]
         # The files that say the most about what is not known come first.
         found = {rel for rel in files if "__pycache__/" not in rel}
         return sorted(found, key=lambda rel: (not rel.startswith("models/"), "__init__" in rel, rel))
@@ -275,6 +280,12 @@ class ModuleSource:
         return files
 
 
+def stays_inside(rel: str) -> bool:
+    """Whether a path from a manifest stays in the folder of the module. The check looks at nothing outside it."""
+    path = Path(rel)
+    return not path.anchor and ".." not in path.parts
+
+
 def _is_encrypted(tree: ast.Module) -> bool:
     """Whether a file only hands hidden code to a program that runs it, such as PyArmor."""
     calls = [node.value for node in tree.body if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)]
@@ -315,6 +326,19 @@ def model_of_ref(ref: str) -> str:
     return short[len("model_") :] if short.startswith("model_") else ref
 
 
+def statements(tree: ast.AST) -> Iterator[ast.stmt]:
+    """Every statement in a tree, also inside classes, functions and conditions.
+
+    Much faster than `ast.walk`, which visits every part of every expression too.
+    """
+    nodes = [tree]
+    for node in nodes:  # grows while it is read
+        if isinstance(node, ast.stmt) and node is not tree:
+            yield node
+        for name in ("body", "handlers", "cases", "orelse", "finalbody"):
+            nodes += getattr(node, name, ())
+
+
 def read_model_classes(tree: ast.Module) -> list[ModelClass]:
     """The Odoo model classes of a Python file."""
     constants: dict[str, Any] = {}
@@ -326,7 +350,7 @@ def read_model_classes(tree: ast.Module) -> list[ModelClass]:
             if value is not None:
                 constants[name] = value
         # A class can also stand inside a loop, a condition or a function that makes models.
-        inside = (part for part in ast.walk(node) if isinstance(part, ast.ClassDef))
+        inside = (part for part in (node, *statements(node)) if isinstance(part, ast.ClassDef))
         classes += [cls for part in inside if (cls := _read_model_class(part, constants))]
     return classes
 

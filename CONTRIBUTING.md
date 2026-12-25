@@ -20,6 +20,8 @@ ruff format --check sudoo tests
 pytest --ignore=tests/test_rag
 ```
 
+`bash scripts/check.sh` runs the linter and the tests that belong to your changes. `bash scripts/install-hooks.sh` makes git run it before every push.
+
 ## Facts About Odoo Versions
 
 What changed from one Odoo version to the next is written in one place, `sudoo/knowledge/data/<from>_to_<to>.yaml`. The guide, `odoo_diff`, `odoo_check_module` and `sudoo migrate` read it from there. Do not write such a fact into the code or into another text.
