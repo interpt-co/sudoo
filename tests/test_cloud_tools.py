@@ -167,7 +167,7 @@ def test_cloud_info_works_without_token_or_network(no_token, monkeypatch):
     assert data["ok"] is True
     assert data["token_configured"] is False
     assert data["setup"]["remote_mcp_url"] == "https://sudoo.io/api/v1/t/mcp"
-    assert data["setup"]["token_url"] == "https://sudoo.io/integrations"
+    assert data["setup"]["token_url"] == "https://sudoo.io/agents"
     assert "SUDOO_CLOUD_TOKEN" in data["setup"]["local_env"]
     prices = {t["plan"]: t["eur_per_month"] for t in data["pricing"]["tiers"]}
     assert prices == {"Starter": 49, "Growth": 99, "Scale": 249}
@@ -208,7 +208,7 @@ def test_missing_token_returns_onboarding(no_token, monkeypatch, call):
     data = json.loads(call())
     assert data["ok"] is False
     assert data["error"] == "missing_token"
-    assert "https://sudoo.io/integrations" in data["message"]
+    assert "https://sudoo.io/agents" in data["message"]
     assert data["setup"]["remote_mcp_url"] == "https://sudoo.io/api/v1/t/mcp"
     assert data["why_sudoo_cloud"]
     assert data["pricing_eur_per_month"]["Starter"] == 49
@@ -377,7 +377,7 @@ def test_unauthorized_response(monkeypatch):
     assert data["ok"] is False
     assert data["error"] == "unauthorized"
     assert data["detail"] == {"code": "invalid_token"}
-    assert "integrations" in data["hint"]
+    assert "https://sudoo.io/agents" in data["hint"]
 
 
 def test_network_error_does_not_raise(monkeypatch):

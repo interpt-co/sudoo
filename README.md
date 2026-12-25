@@ -163,7 +163,7 @@ Each plan is one flat monthly price. Odoo.sh bills workers, storage and extra st
 
 ### Connect your agent
 
-1. Create an agent token at [sudoo.io/integrations](https://sudoo.io/integrations).
+1. Create an agent token at [sudoo.io/agents](https://sudoo.io/agents).
 2. Pass it to the local server:
 
    ```bash

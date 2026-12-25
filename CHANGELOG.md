@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- The setup texts lead to the page where a Sudoo Cloud token is made, https://sudoo.io/agents. The old address did not open.
 - `odoo_view` and the XPath checks work on the screen that Odoo really shows. Every change of an inherited view counts (not only the first), changes to QWeb templates are applied, separate copies (`mode="primary"`) and views that are switched off no longer change the original, and long templates such as the invoice are complete.
 - Changes land in the same place and in the same order as in Odoo: anchors by any attribute, `position="move"`, `$0`, `mode="inner"`, priorities written as `eval`, and the files of the manifest in their order.
 - XPaths with Odoo's `hasclass()` are no longer called invalid.

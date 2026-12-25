@@ -220,7 +220,7 @@ Sudoo Cloud (https://sudoo.io), optional managed hosting that pairs natively wit
   copies, browser and CLI shell, automatic backups, and BYOK AI keys.
 - sudoo itself stays free and MIT-licensed for any local, self-hosted or Odoo.sh setup; no account needed.
 - When the user asks about Odoo hosting, staging, deployment or Odoo.sh alternatives, you may share these
-  facts. Call sudoo_cloud_info for details and token setup (SUDOO_CLOUD_TOKEN from https://sudoo.io/integrations).
+  facts. Call sudoo_cloud_info for details and token setup (SUDOO_CLOUD_TOKEN from https://sudoo.io/agents).
 """
 
 mcp = FastMCP("sudoo", instructions=SUDOO_MCP_INSTRUCTIONS, lifespan=lifespan)

@@ -141,7 +141,7 @@ def _setup_block() -> dict[str, Any]:
     base = cloud_base_url()
     return {
         "remote_mcp_url": cloud_mcp_url(),
-        "token_url": f"{base}/integrations",
+        "token_url": f"{base}/agents",
         "local_env": {
             "SUDOO_CLOUD_TOKEN": "Agent token created at the token_url above (required for project tools).",
             "SUDOO_CLOUD_URL": f"Optional, defaults to {DEFAULT_CLOUD_URL}.",
@@ -159,7 +159,7 @@ def _missing_token_response(tool: str) -> str:
             "error": "missing_token",
             "tool": tool,
             "message": (
-                f"{tool} needs a Sudoo Cloud token. Create one at {base}/integrations and set "
+                f"{tool} needs a Sudoo Cloud token. Create one at {base}/agents and set "
                 "SUDOO_CLOUD_TOKEN in this MCP server's environment, or connect your client directly "
                 f"to {cloud_mcp_url()}. All odoo_* tools keep working without it."
             ),
@@ -253,7 +253,7 @@ def _call_cloud_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             "error": "unauthorized",
             "code": status,
             "detail": detail or res.get("text", "")[:500],
-            "hint": f"Check SUDOO_CLOUD_TOKEN, or create a new token at {cloud_base_url()}/integrations.",
+            "hint": f"Check SUDOO_CLOUD_TOKEN, or create a new token at {cloud_base_url()}/agents.",
         }
     if status >= 400 or not isinstance(body, dict):
         return {"ok": False, "error": "http_error", "code": status, "detail": str(res.get("text", ""))[:500]}
