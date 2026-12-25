@@ -6,7 +6,6 @@ from typing import Annotated
 
 import typer
 
-from sudoo.services.sources import ensure_knowledge_base
 from sudoo.utils.terminal import console, error, info, success
 
 
@@ -55,8 +54,6 @@ def analyze(
         raise typer.Exit(1)
 
     from_version, to_version = _resolve_versions(module, from_version, to_version)
-    ensure_knowledge_base(from_version, to_version)
-
     info(f"Analyzing {module.name} for migration from {from_version} to {to_version}")
 
     try:
@@ -126,8 +123,6 @@ def generate(
             raise typer.Exit(1)
         return
 
-    ensure_knowledge_base(from_version, to_version)
-
     info(f"Generating migration for {module.name}: {from_version} -> {to_version}")
 
     try:
@@ -172,8 +167,6 @@ def scripts(
         raise typer.Exit(1)
 
     from_version, to_version = _resolve_versions(module, from_version, to_version)
-    ensure_knowledge_base(from_version, to_version)
-
     info(f"Generating migration scripts for {module.name}: {from_version} -> {to_version}")
 
     try:
@@ -204,8 +197,6 @@ def breaking_changes(
     if not from_version or not to_version:
         error("Both --from and --to versions are required")
         raise typer.Exit(1)
-
-    ensure_knowledge_base(from_version, to_version)
 
     info(f"Breaking changes from {from_version} to {to_version}")
 

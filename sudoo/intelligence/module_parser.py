@@ -698,7 +698,7 @@ def parse_models_enriched(module_path: Path) -> dict[str, ModelDef]:
             # Enrich with method_defs
             for item in node.body:
                 if isinstance(item, ast.FunctionDef):
-                    # Legacy decorator_args dict (for compat with fingerprint/reference_tracer)
+                    # Legacy decorator_args dict
                     decorator_args: dict[str, list[str]] = {}
                     for dec_name in ("depends", "onchange", "constrains"):
                         dec_args = _extract_decorator_args(item, dec_name)

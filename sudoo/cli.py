@@ -145,7 +145,7 @@ scaffold_app.command("add-view", help="Add views for a model")(scaffold_commands
 scaffold_app.command("add-report", help="Add a report to a module")(scaffold_commands.add_report)
 
 # Register knowledge base commands
-kb_app.command("update", help="Update knowledge base from source")(kb_commands.update)
+kb_app.command("update", help="Add your own change list for an upgrade")(kb_commands.update)
 kb_app.command("show", help="Show changes between versions")(kb_commands.show)
 kb_app.command("list", help="List available version transitions")(kb_commands.list_versions)
 
