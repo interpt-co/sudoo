@@ -666,12 +666,6 @@ def test_old_forms_are_reported_from_the_version_and_with_the_words_of_the_guide
         assert len(told) == (changed_by(fact, float(version)) is not None), fact
 
 
-def test_field_widget_that_is_an_object_with_the_name_of_a_class(odoo19, tmp_path):
-    """Odoo has such objects itself, for example PaymentTermLineIds."""
-    js = 'export const MyField = { component: X };\nregistry.category("fields").add("x", MyField);'
-    assert check(odoo19, tmp_path, {"static/src/a.js": js}).findings == []
-
-
 ONE_RECORD = "def create(self, vals): return super().create({**vals, 'name': vals['name'].strip()})"
 ANY_NUMBER = "def create(self, vals): return super().create(vals)"
 

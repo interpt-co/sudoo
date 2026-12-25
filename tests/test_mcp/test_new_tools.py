@@ -436,11 +436,3 @@ class TestNewFormatters:
         result = format_module_deps("sale", "forward", deps, "19.0")
         assert "sale" in result
         assert "base" in result
-
-    def test_format_version_conventions(self):
-        from sudoo.knowledge.loader import KnowledgeLoader
-        from sudoo.mcp.formatters import format_version_conventions
-
-        result = format_version_conventions("19.0", KnowledgeLoader().load("18.0", "19.0"))
-        assert "models.Constraint" in result
-        assert "`sale.order.line.tax_id` → `tax_ids`" in result

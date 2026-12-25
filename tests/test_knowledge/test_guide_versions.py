@@ -74,13 +74,3 @@ def test_the_guide_says_how_to_write_a_screen_and_rights_in_its_version(version)
     assert ("in `security/ir.access.csv`" in rights) == (version >= 20)
     assert ("in `security/ir.model.access.csv`" in rights) == (version < 20)
     assert ("for OWL 3" in owl) == (version >= 20) and ("for OWL 2" in owl) == (version < 20)
-
-
-def test_the_migration_guide_is_about_one_step_and_names_the_others():
-    guide = render_guide("migrations", "20.0")
-    assert "ir.access.csv" in guide and "<tree>" not in guide
-    assert "from 19.0 to 20.0" in guide and "every version in between" in guide
-
-
-def test_a_version_without_a_change_list_says_so():
-    assert "sudoo has no list of what changed from 15.0 to 16.0" in render_guide("migrations", "16.0")

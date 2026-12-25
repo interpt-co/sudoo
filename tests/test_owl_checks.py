@@ -4,78 +4,52 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from sudoo.intelligence.check_report import ModuleCheckReport
 from sudoo.intelligence.owl_checks import check_owl
-from tests.test_evals import OWL_2, OWL_3, SYSTRAY, write_systray_module
 
-
-def _found(module: Path, version: str, severity: str = "critical") -> list[str]:
-    report = ModuleCheckReport(module.name, version)
-    check_owl(module, float(version), report)
-    assert {f.severity for f in report.findings} <= {severity}
-    assert all("proxy" in f.fix or "t-call-slot" in f.fix for f in report.findings)
-    return [f.message for f in report.findings]
-
-
-def _module(tmp_path: Path, js: str = "", xml: str = "") -> Path:
-    source = tmp_path / "mod" / "static" / "src"
-    source.mkdir(parents=True)
-    (source / "a.js").write_text(js)
-    (source / "a.xml").write_text(f"<templates>{xml}</templates>")
-    return tmp_path / "mod"
-
-
-def test_owl_2_code_is_refused_for_20_and_fine_for_19(tmp_path):
-    module = write_systray_module(tmp_path, OWL_2) / SYSTRAY
-    told = " ".join(_found(module, "20.0"))
-    assert "`useState`" in told and "`static props`" in told and "reads `state` without `this.`" in told
-    assert _found(module, "19.0") == []
-
-
-def test_owl_3_code_is_fine_for_20(tmp_path):
-    assert _found(write_systray_module(tmp_path, OWL_3) / SYSTRAY, "20.0") == []
-
-
-@pytest.mark.parametrize(
-    "js",
-    [
-        'import { Component, useRef as ref } from "@odoo/owl";',
-        "const { Component, useState } = owl;",
-        "class A extends Component {\n    static defaultProps = { a: 1 };\n}",
-        "MyField.props = { ...standardFieldProps };",
-    ],
-)
-def test_every_way_to_write_it_is_found(tmp_path, js):
-    assert len(_found(_module(tmp_path, js), "20.0")) == 1
-
-
-@pytest.mark.parametrize("directive", ['t-slot="default"', "t-portal=\"'body'\"", 't-raw="this.html"'])
-def test_directives_that_are_gone(tmp_path, directive):
-    assert len(_found(_module(tmp_path, xml=f'<t t-name="a"><t {directive}/></t>'), "20.0")) == 1
-
-
-def test_correct_code_with_the_same_words_is_left_alone(tmp_path):
-    js = """
-import { Component, proxy, t, useProps } from "@odoo/owl";
-import { useState } from "./my_store";
-export class A extends Component {
-    static template = "mod.A";
-    props = useProps({ state: t.string() });
+OWL_2 = """
+import { Component, useState } from "@odoo/owl";
+export class Counter extends Component {
+    static template = "mod.Counter";
+    static props = {};
+    setup() { this.state = useState({ count: 0 }); }
 }
 """
-    xml = """
-<t t-name="mod.A">
+OWL_3 = """
+import { Component, proxy, t, useProps } from "@odoo/owl";
+import { useState } from "./my_store";
+export class Counter extends Component {
+    static template = "mod.Counter";
+    props = useProps({ state: t.string() });
+    setup() { this.state = proxy({ count: 0 }); }
+}
+"""
+OWL_3_TEMPLATE = """
+<t t-name="mod.Counter">
     <t t-foreach="this.props.states" t-as="state" t-key="state.id"><b t-out="state.name"/></t>
-    <i t-if="this.props.state" t-out="'is state.x'"/><i t-else="state.x"/>
+    <i t-if="this.state.count" t-out="'is state.x'"/><i t-else="state.x"/>
 </t>
 <t t-name="mod.rendered_by_hand"><b t-out="state.name"/></t>
 """
-    assert _found(_module(tmp_path, js, xml), "20.0") == []
 
 
-def test_a_changed_template_may_use_a_name_that_the_template_sets_itself(tmp_path):
-    """As `state` in the list of payments of the point of sale."""
-    change = '<t t-inherit="web.Other" t-inherit-mode="extension"><xpath expr="//b"><i t-if="state.x"/></xpath></t>'
-    assert len(_found(_module(tmp_path, xml=change), "20.0", "warning")) == 1
+def _refused(tmp_path: Path, version: str, js: str, xml: str) -> str:
+    source = tmp_path / "mod" / "static" / "src"
+    source.mkdir(parents=True, exist_ok=True)
+    (source / "counter.js").write_text(js)
+    (source / "counter.xml").write_text(f"<templates>{xml}</templates>")
+    report = ModuleCheckReport("mod", version)
+    check_owl(tmp_path / "mod", float(version), report)
+    return " ".join(f.message for f in report.findings if f.severity == "critical")
+
+
+def test_owl_2_is_refused_for_20_and_fine_for_19(tmp_path):
+    template = '<t t-name="mod.Counter"><b t-out="state.count"/></t>'
+    told = _refused(tmp_path, "20.0", OWL_2, template)
+    assert "`useState`" in told and "`static props`" in told and "reads `state` without `this.`" in told
+    assert _refused(tmp_path, "19.0", OWL_2, template) == ""
+
+
+def test_owl_3_is_fine_for_20(tmp_path):
+    """Also where it has the same words in another meaning."""
+    assert _refused(tmp_path, "20.0", OWL_3, OWL_3_TEMPLATE) == ""

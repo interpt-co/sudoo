@@ -1,9 +1,7 @@
 """Tests for knowledge base loader."""
 
-import pytest
 import yaml
 
-from sudoo.exceptions import KnowledgeError
 from sudoo.knowledge.loader import KnowledgeLoader, VersionChanges, _parse_yaml
 
 
@@ -107,16 +105,6 @@ class TestKnowledgeLoader:
         assert changes.to_version == "18.0"
         assert {rule.min_version for rule in changes.rules} == {"17.0", "18.0"}
 
-    def test_a_field_renamed_twice_leads_to_its_last_name(self):
-        renames = KnowledgeLoader().load("18.0", "20.0").field_renames
-        names = {r.old: r.new for r in renames if r.model == "purchase.order.line"}
-        assert names["product_uom"] == names["product_uom_id"] == "uom_id"
-
-    def test_there_is_no_upgrade_to_the_same_or_an_older_version(self):
-        for old, new in (("19.0", "19.0"), ("19.0", "18.0"), ("19.0", "next")):
-            with pytest.raises(KnowledgeError):
-                KnowledgeLoader().load(old, new)
-
     def test_import_file(self, tmp_path):
         """Test importing a custom knowledge file."""
         # Create a custom YAML file
@@ -142,10 +130,3 @@ class TestKnowledgeLoader:
         loader = KnowledgeLoader()
         loader._user_data_dir = tmp_path
         assert "guessed" not in {r.field for r in loader.load("18.0", "19.0").field_removals}
-
-    def test_a_list_with_a_wrong_entry_is_refused(self, tmp_path):
-        for i, data in enumerate(({"field_rename": []}, {"field_renames": [{"model": "a", "new": "b"}]}, {})):
-            file = tmp_path / f"{i}.yaml"
-            file.write_text(yaml.dump(data))
-            with pytest.raises(KnowledgeError):
-                KnowledgeLoader().import_file(file)

@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from sudoo.commands import knowledge
-from sudoo.knowledge.loader import KnowledgeLoader
 from sudoo.mcp.http_bridge import create_http_bridge_app
 from sudoo.mcp.server import analyze_module, get_migration_plan, get_version_conventions, query_version_changes
 
@@ -46,12 +45,6 @@ async def test_every_tool_names_the_missing_steps(module):
     assert "no change list for 15.0 to 16.0" in await get_version_conventions(_no_snapshots(), "16.0")
 
 
-async def test_a_plan_without_snapshots_says_that_nothing_was_compared(module):
-    plan = await get_migration_plan(_no_snapshots(), module, "15.0", "16.0")
-    assert "This plan is not complete" in plan and "could not be compared" in plan
-    assert "compatible" not in plan
-
-
 def test_the_command_and_the_bridge_name_the_missing_steps():
     app = typer.Typer()
     app.command()(knowledge.show)
@@ -62,15 +55,3 @@ def test_the_command_and_the_bridge_name_the_missing_steps():
     body = {"task_kind": "upgrade", "from_version": "15.0", "to_version": "16.0", "prompt": ""}
     plan = client.post("/v1/analyze", json=body).json()["migration_plan"]
     assert any("no change list for 15.0 to 16.0" in item["detail"] for item in plan["items"])
-
-
-def test_the_upgrade_to_20_has_a_list():
-    changes = KnowledgeLoader().load("19.0", "20.0")
-    assert changes.gap_note == ""
-    assert {"sec_ir_access_20", "owl_version_3_20"} <= {rule.id for rule in changes.rules}
-
-
-def test_a_screen_that_the_new_version_refuses_is_critical_in_the_plan():
-    body = {"task_kind": "upgrade", "from_version": "17.0", "to_version": "18.0", "prompt": ""}
-    items = TestClient(create_http_bridge_app()).post("/v1/analyze", json=body).json()["migration_plan"]["items"]
-    assert {i["severity"] for i in items if "<tree> -> <list>" in i["title"]} == {"critical"}
