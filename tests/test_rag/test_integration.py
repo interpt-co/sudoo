@@ -50,8 +50,6 @@ def mock_snapshot():
             ),
         },
         views={},
-        controllers={},
-        data_records={},
         modules={},
     )
 

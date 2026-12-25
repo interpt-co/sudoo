@@ -30,8 +30,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: sudo apt-get update && sudo apt-get install -y ripgrep
-      - run: uv venv --clear && uv pip install -e ".[dev,mcp]"
-      - run: uv run pytest tests/test_v4_mcp.py tests/test_revival_upgrades.py -v
+      - run: uv venv --clear && uv pip install -e ".[dev]"
       - run: uv run pytest --ignore=tests/test_rag -q
 
   # The change lists between Odoo versions, looked up again in the published snapshots.

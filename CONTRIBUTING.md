@@ -8,7 +8,7 @@ Thanks for helping make Odoo development with AI coding agents faster and more r
 git clone https://github.com/interpt-co/sudoo.git
 cd sudoo
 uv venv && source .venv/bin/activate
-uv pip install -e ".[dev,mcp]"
+uv pip install -e ".[dev]"
 pre-commit install
 ```
 

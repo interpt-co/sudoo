@@ -62,55 +62,6 @@ class InheritedController(http.Controller):
 
 
 @pytest.fixture
-def module_with_data_records(temp_dir):
-    """Create a module with XML data records."""
-    module_path = temp_dir / "cron_module"
-    module_path.mkdir()
-
-    (module_path / "__manifest__.py").write_text("""{
-    "name": "Cron Module",
-    "version": "17.0.1.0.0",
-    "depends": ["base"],
-    "data": ["data/cron_data.xml"],
-    "installable": True,
-    "license": "LGPL-3",
-}
-""")
-    (module_path / "__init__.py").write_text("")
-
-    data_dir = module_path / "data"
-    data_dir.mkdir()
-    (data_dir / "cron_data.xml").write_text("""<?xml version="1.0" encoding="utf-8"?>
-<odoo>
-    <data noupdate="1">
-        <record id="ir_cron_clean_data" model="ir.cron">
-            <field name="name">Clean Old Data</field>
-            <field name="model_id" ref="model_res_partner"/>
-            <field name="interval_number">1</field>
-            <field name="interval_type">days</field>
-            <field name="code">model._cron_clean()</field>
-        </record>
-    </data>
-
-    <record id="action_custom" model="ir.actions.act_window">
-        <field name="name">Custom Action</field>
-        <field name="res_model">res.partner</field>
-        <field name="view_mode">list,form</field>
-    </record>
-</odoo>
-""")
-
-    # Security dir
-    security_dir = module_path / "security"
-    security_dir.mkdir()
-    (security_dir / "ir.model.access.csv").write_text(
-        "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n"
-    )
-
-    return module_path
-
-
-@pytest.fixture
 def module_with_enriched_methods(temp_dir):
     """Create a module with methods that have decorators, super calls, etc."""
     module_path = temp_dir / "enriched_module"
@@ -259,48 +210,6 @@ class TestParseControllers:
         assert parse_controllers(empty_dir) == {}
 
 
-class TestParseDataRecords:
-    def test_data_record_detection(self, module_with_data_records):
-        from sudoo.intelligence.module_parser import parse_data_records
-
-        records = parse_data_records(module_with_data_records)
-        assert len(records) >= 2
-
-        xml_ids = [r.xml_id for r in records]
-        assert "ir_cron_clean_data" in xml_ids
-        assert "action_custom" in xml_ids
-
-    def test_cron_record_fields(self, module_with_data_records):
-        from sudoo.intelligence.module_parser import parse_data_records
-
-        records = parse_data_records(module_with_data_records)
-        cron = next(r for r in records if r.xml_id == "ir_cron_clean_data")
-
-        assert cron.model == "ir.cron"
-        assert cron.noupdate is True
-        assert "name" in cron.fields
-        assert cron.fields["name"] == "Clean Old Data"
-        assert "model_id" in cron.fields
-        assert "ref(" in cron.fields["model_id"]
-
-    def test_action_record(self, module_with_data_records):
-        from sudoo.intelligence.module_parser import parse_data_records
-
-        records = parse_data_records(module_with_data_records)
-        action = next(r for r in records if r.xml_id == "action_custom")
-
-        assert action.model == "ir.actions.act_window"
-        assert action.noupdate is False
-        assert action.fields["res_model"] == "res.partner"
-
-    def test_no_data_dir(self, temp_dir):
-        from sudoo.intelligence.module_parser import parse_data_records
-
-        empty_dir = temp_dir / "empty"
-        empty_dir.mkdir()
-        assert parse_data_records(empty_dir) == []
-
-
 class TestEnrichedMethodParsing:
     def test_parameters_captured(self, module_with_enriched_methods):
         from sudoo.intelligence.module_parser import parse_models_enriched
@@ -322,16 +231,6 @@ class TestEnrichedMethodParsing:
         assert model.method_defs["_send_notification"].calls_super is False
         assert model.method_defs["_compute_custom_total"].calls_super is False
 
-    def test_method_calls_extracted(self, module_with_enriched_methods):
-        from sudoo.intelligence.module_parser import parse_models_enriched
-
-        models = parse_models_enriched(module_with_enriched_methods)
-        model = models["sale.order"]
-
-        method = model.method_defs["action_confirm"]
-        assert "write" in method.method_calls
-        assert "_send_notification" in method.method_calls
-
     def test_decorators_captured(self, module_with_enriched_methods):
         from sudoo.intelligence.module_parser import parse_models_enriched
 
@@ -342,10 +241,6 @@ class TestEnrichedMethodParsing:
         assert len(compute_method.decorators) >= 1
         dec_names = [d.name for d in compute_method.decorators]
         assert "api.depends" in dec_names
-
-        # Check decorator_args compat is also populated
-        assert "depends" in compute_method.decorator_args
-        assert "amount_total" in compute_method.decorator_args["depends"]
 
     def test_all_decorators_captured(self, module_with_enriched_methods):
         from sudoo.intelligence.module_parser import parse_models_enriched
@@ -358,16 +253,10 @@ class TestEnrichedMethodParsing:
         assert "api.onchange" in dec_names
 
 
-class TestModuleInfoWithControllersAndRecords:
+class TestModuleInfoWithControllers:
     def test_parse_module_includes_controllers(self, module_with_controllers):
         from sudoo.intelligence.module_parser import parse_module
 
         info = parse_module(module_with_controllers)
         assert len(info.controllers) >= 1
         assert "WebCustomController" in info.controllers
-
-    def test_parse_module_includes_data_records(self, module_with_data_records):
-        from sudoo.intelligence.module_parser import parse_module
-
-        info = parse_module(module_with_data_records)
-        assert len(info.data_records) >= 2

@@ -25,7 +25,6 @@ def _need_packages() -> None:
 def index(
     version: Annotated[str, typer.Argument(help="Odoo version to index (e.g. 18.0) or 'all'")],
     source_path: Annotated[str | None, typer.Option("--source", help="Path to Odoo source root")] = None,
-    cache_dir: Annotated[str | None, typer.Option("--cache", help="Snapshot cache directory")] = None,
 ) -> None:
     """Index an Odoo version (or all versions) into the RAG database."""
     _need_packages()
@@ -34,12 +33,11 @@ def index(
 
     config = get_config()
     src = Path(source_path) if source_path else config.odoo_source_path
-    cache = Path(cache_dir) if cache_dir else None
     indexer = OdooRAGIndexer()
 
     if version == "all":
         info(f"Indexing all versions from {src}...")
-        results = indexer.index_all_versions(src, cache_dir=cache)
+        results = indexer.index_all_versions(src)
         for v, stats in results.items():
             success(f"{v}: {stats.num_chunks} chunks, {stats.num_modules} modules, {stats.num_models} models")
     else:
@@ -47,7 +45,7 @@ def index(
         if not version_path.exists():
             raise SudooError(f"Version path not found: {version_path}")
         info(f"Indexing {version} from {version_path}...")
-        stats = indexer.index_version(version_path, version, cache_dir=cache)
+        stats = indexer.index_version(version_path, version)
         success(f"Indexed {stats.num_chunks} chunks, {stats.num_modules} modules, {stats.num_models} models")
 
 
