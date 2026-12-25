@@ -15,7 +15,6 @@ from sudoo.commands import rag as rag_commands
 from sudoo.commands import scaffold as scaffold_commands
 from sudoo.commands import sh as sh_commands
 from sudoo.commands import snapshot as snapshot_commands
-from sudoo.commands import workspace as ws_commands
 from sudoo.exceptions import SudooError
 from sudoo.utils.terminal import console, error
 
@@ -76,11 +75,6 @@ kb_app = typer.Typer(
 snapshot_app = typer.Typer(
     name="snapshot",
     help="The data of the Odoo versions: download it, build it, look at it",
-    no_args_is_help=True,
-)
-ws_app = typer.Typer(
-    name="workspace",
-    help="Autonomous Docker workspace management",
     no_args_is_help=True,
 )
 rag_app = typer.Typer(
@@ -174,12 +168,6 @@ snapshot_app.command("info", help="Show which Odoo versions there is data for, a
     snapshot_commands.info_cmd
 )
 
-# Register workspace commands
-ws_app.command("up", help="Start an existing workspace")(ws_commands.up)
-ws_app.command("down", help="Stop and remove workspace containers")(ws_commands.down)
-ws_app.command("status", help="Show workspace container status")(ws_commands.status)
-ws_app.command("logs", help="Show workspace container logs")(ws_commands.logs)
-
 # Register RAG commands
 rag_app.command("index", help="Index an Odoo version into the RAG database")(rag_commands.index)
 rag_app.command("query", help="Search the RAG knowledge base")(rag_commands.query)
@@ -193,7 +181,6 @@ app.add_typer(migrate_app, name="migrate")
 app.add_typer(scaffold_app, name="scaffold")
 app.add_typer(kb_app, name="kb")
 app.add_typer(snapshot_app, name="snapshot")
-app.add_typer(ws_app, name="workspace")
 app.add_typer(rag_app, name="rag")
 
 # Also add database commands as shortcuts

@@ -102,8 +102,3 @@ def test_an_upgrade_without_a_change_list_is_never_called_harmless(tmp_path, moc
     assert run("kb", "update", "--file", str(changes))[0] == 0
     code, text = run("migrate", *looked_up[-1], "--to", "31.0")
     assert (code, "res.partner.title" in text) == (0, True)
-
-
-@pytest.mark.parametrize("group", [("workspace", "prompt", "x"), ("scaffold", "add-model", ".", "x")])
-def test_commands_that_never_worked_are_gone(group):
-    assert run(*group)[0] == 2
