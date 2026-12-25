@@ -44,12 +44,17 @@ def migrate(cr, version):
 ## Conventions
 
 ### Always Prefer Util Functions
-**Critical rule**: If a function exists in `odoo.upgrade.util`, USE IT instead of raw SQL. These functions handle cascading updates that raw SQL misses:
-- Inheriting model fields
-- Related fields
-- Domains in views, filters, actions, rules
-- Translations
+**Critical rule**: If a function exists in `odoo.upgrade.util`, USE IT instead of raw SQL. They also change what refers to the field, model or record, which raw SQL misses:
+- Inheriting models
+- Domains in views, filters, actions and rules
+- Related and computed fields made in Studio
 - `ir_model_data` references
+
+`sudoo://knowledge/upgrade_util_reference` lists them with their arguments.
+
+### Only for Your Own Data
+Odoo's upgrade renames and removes the fields of Odoo itself in the database. When a standard field has a new name, change
+your code and your XML files. Write a script for the fields, models and records of your own modules and of Studio.
 
 ### SQL-First for Performance
 - pre-migrate: Always SQL (no ORM available)
@@ -61,9 +66,9 @@ Scripts MUST be reentrant (safe to run multiple times):
 ```python
 def migrate(cr, version):
     # Good: Check before acting
-    if not column_exists(cr, "my_table", "old_column"):
+    if not util.column_exists(cr, "my_model", "old_field"):
         return
-    rename_field(cr, "my.model", "old_field", "new_field")
+    util.rename_field(cr, "my.model", "old_field", "new_field")
 ```
 
 ### Import Pattern
@@ -88,7 +93,8 @@ cr.execute("ALTER TABLE my_table RENAME COLUMN old_name TO new_name")
 
 # DO this:
 util.rename_field(cr, "my.model", "old_field", "new_field")
-# Handles: column rename, inheriting models, views, domains, filters, translations
+# Also changes inheriting models, domains, filters and related fields.
+# Not `<field name="old_field"/>` in a view: edit the XML file, or use util.edit_view for a Studio view.
 ```
 
 ### Remove a Field
@@ -102,34 +108,19 @@ util.rename_model(cr, "old.model", "new.model")
 ```
 
 ### Edit a View
+Only for views that live in the database, such as Studio views. The views of your module are read again from its XML files.
 ```python
-from odoo.upgrade import util
-
-util.edit_view(
-    cr,
-    "my_module.view_xmlid",
-    [
-        util.RemoveElements('//field[@name="old_field"]'),
-        util.RenameElements({"old_field": "new_field"}),
-        util.AddElements(
-            xpath="//field[@name='name']",
-            position="after",
-            elements='<field name="new_field"/>',
-        ),
-    ],
-)
+with util.skippable_cm(), util.edit_view(cr, "studio_customization.my_view") as arch:
+    for node in arch.xpath("//field[@name='old_field']"):
+        node.set("name", "new_field")
+    for node in arch.xpath("//field[@name='removed_field']"):
+        node.getparent().remove(node)
 ```
 
 ### Adapt Domains
 ```python
-# Fix all domains referencing renamed fields
-util.adapt_domains(
-    cr,
-    "my.model",
-    [
-        ("old_field", "new_field"),
-    ],
-)
+# rename_field already does this. Use it alone when one field takes over from another:
+util.adapt_domains(cr, "my.model", "old_field", "new_field")
 ```
 
 ### Recompute Stored Fields
@@ -140,11 +131,11 @@ util.recompute_fields(cr, "my.model", ["computed_field_1", "computed_field_2"])
 
 ## Parallelization
 
-For large tables, use parallel execution:
+For large tables, let several workers share the work. Both functions commit what was done so far.
 ```python
-# Execute in parallel across table chunks
-util.parallel_execute(cr, "large_table", "UPDATE large_table SET col = %s WHERE id BETWEEN %s AND %s", [value])
+# One query, split by ranges of ids
+util.explode_execute(cr, "UPDATE large_table SET col = 'new' WHERE col = 'old'", table="large_table")
 
-# Or explode a single query into parallel chunks
-util.explode_execute(cr, queries)
+# Several complete queries at the same time
+util.parallel_execute(cr, [util.format_query(cr, "REINDEX TABLE {}", table) for table in tables])
 ```

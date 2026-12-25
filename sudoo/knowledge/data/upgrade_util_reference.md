@@ -1,232 +1,147 @@
-# odoo.upgrade.util Reference
+# The helpers of `odoo.upgrade.util`
 
-Complete function catalog of `odoo.upgrade.util`. Source: github.com/odoo/upgrade-util
+`upgrade-util` is Odoo's own library for upgrade scripts: https://github.com/odoo/upgrade-util. This page has the helpers
+that upgrade scripts of custom modules need most, with the arguments of the version of 22 December 2026. The library has
+more, and only its `master` branch is supported. `odoo_artifacts(version, kind="upgrade_util", query="...")` finds the
+others when the data of that version includes the library. Do not call a helper that you find in neither place.
 
-**CRITICAL**: Always prefer these functions over raw SQL. They handle cascading updates to inheriting models, indirect references, related fields, filters, domains, views, translations, etc.
+Use a helper instead of SQL whenever there is one. `ALTER TABLE ... RENAME COLUMN` changes one column.
+`util.rename_field` also changes the models that inherit the field, saved filters, exports, dashboards, domains (also
+those in views), and the related and computed fields made in Studio. It lists the server actions whose code names the
+field, because it does not change code. It leaves `<field name="old_name"/>` in a view as it is: use `edit_view` for that.
 
-## Import
+Odoo's upgrade already does all of this for the fields, models and views of Odoo itself. Write a script only for what
+belongs to your own modules or was made in Studio.
+
+## Install
+
+- On your own server, clone the repository and start Odoo with `--upgrade-path=/path/to/upgrade-util/src`.
+- On Odoo.sh, put this line in `requirements.txt`: `odoo_upgrade @ git+https://github.com/odoo/upgrade-util@master`
+- Anywhere else: `python3 -m pip install git+https://github.com/odoo/upgrade-util@master`
+
 ```python
 from odoo.upgrade import util
+
+
+def migrate(cr, version):
+    util.rename_field(cr, "my.model", "old_name", "new_name")
 ```
 
-## Field Operations
+## Views
 
-### `rename_field(cr, model, old, new, update_references=True)`
-Rename a field on a model. Handles column rename, inheriting models, views, domains, filters, translations.
+`edit_view` gives you the view as an lxml element. Change it inside the `with` block, and it is saved when the block ends,
+in every language. It takes no list of operations.
 
-### `remove_field(cr, model, field, cascade=False)`
-Remove a field. Cleans up ir_model_fields, views, domains, filters.
-
-### `convert_field_to_html(cr, model, field, sanitize=True)`
-Convert a Text field to Html. Handles data migration and sanitization.
-
-### `move_field_to_module(cr, model, field, old_module, new_module)`
-Transfer field ownership between modules.
-
-### `make_field_computed(cr, model, field, compute_func=None)`
-Convert a stored field to a computed field.
-
-### `make_field_stored(cr, model, field)`
-Convert a computed field to a stored field.
-
-## Model Operations
-
-### `rename_model(cr, old, new)`
-Rename a model. Updates ir_model, ir_model_fields, ir_model_data, views, domains, security rules, mail templates, and all other references.
-
-### `merge_model(cr, source, target, field_mapping=None)`
-Merge one model into another. Migrates data and updates references.
-
-### `remove_model(cr, model)`
-Remove a model and all its data, views, actions, and references.
-
-### `rename_xmlid(cr, old, new)`
-Rename an XMLID. Updates ir_model_data and all references.
-
-## Module Operations
-
-### `rename_module(cr, old, new)`
-Rename a module. Updates ir_module_module, ir_model_data, and all references.
-
-### `merge_module(cr, source, target)`
-Merge one module into another. Moves all data and references.
-
-### `force_install_module(cr, module)`
-Force a module to be installed during upgrade.
-
-### `remove_module(cr, module)`
-Remove a module and all its data.
-
-### `new_module_dep(cr, module, dependency)`
-Add a new dependency to a module.
-
-## Record Operations
-
-### `ref(cr, xmlid)`
-Look up a record ID by XMLID. Returns the database ID.
-
-### `remove_record(cr, xmlid)`
-Remove a specific record by XMLID.
-
-### `remove_view(cr, xmlid=None, view_id=None, silent=True)`
-Remove a view. Handles cascading to child views.
-
-### `edit_view(cr, xmlid, operations)`
-Edit a view arch with declarative operations.
-
-### `rename_xmlid(cr, old_xmlid, new_xmlid)`
-Rename an XMLID reference.
-
-### `ensure_xmlid_match_record(cr, xmlid, model, values)`
-Ensure an XMLID points to a record with specific values.
-
-## Domain Operations
-
-### `adapt_domains(cr, model, changes, skip_inherit=False)`
-Adapt domain expressions across all records. `changes` is a list of `(old_field, new_field)` tuples. Searches and updates domains in:
-- ir_act_window
-- ir_rule
-- ir_filters
-- base_automation
-- ir_server_object_lines
-- mail_activity_type
-
-### `replace_in_domains(cr, model, old_term, new_term)`
-Replace a specific domain term globally.
-
-## PG Operations
-
-### `parallel_execute(cr, table, query, args=None, chunk_size=10000)`
-Execute a query in parallel across chunks of a table. For large data migrations.
-
-### `explode_execute(cr, queries)`
-Execute multiple queries in parallel.
-
-### `create_column(cr, table, column, type, default=None)`
-Create a column if it doesn't exist.
-
-### `column_exists(cr, table, column)`
-Check if a column exists.
-
-### `table_exists(cr, table)`
-Check if a table exists.
-
-### `alter_column_type(cr, table, column, new_type, using=None)`
-Change column type with optional USING clause.
-
-### `format_query(cr, query, *args, **kwargs)`
-Format a query with proper quoting.
-
-## ORM Operations
-
-### `recompute_fields(cr, model, fields, batch_size=1000)`
-Recompute stored computed fields. Handles batching for large tables.
-
-### `iter_browse(cr, model, domain=None, batch_size=200)`
-Browse records in batches to avoid memory issues.
-
-### `env(cr)`
-Get an ORM environment from a cursor.
-
-## Utility Operations
-
-### `log(cr, message, *args)`
-Log a message during migration.
-
-### `version_gte(version)`
-Check if current version is greater than or equal to a specific version.
-
-### `chunks(iterable, size)`
-Split an iterable into chunks.
-
-## View Editing Operations
-
-These operations are passed as a list to `util.edit_view(cr, xmlid, operations)`.
-
-### `util.AddElements(xpath, position, elements)`
-Add XML elements at a specific position relative to the xpath match.
 ```python
-util.edit_view(
-    cr,
-    "my_module.view_xmlid",
-    [
-        util.AddElements(
-            xpath="//field[@name='partner_id']",
-            position="after",
-            elements='<field name="x_custom_field"/>',
-        ),
-    ],
-)
+with util.skippable_cm(), util.edit_view(cr, "my_module.my_view") as arch:
+    for node in arch.xpath("//field[@name='old_name']"):
+        node.set("name", "new_name")
+    for node in arch.xpath("//field[@name='removed_name']"):
+        node.getparent().remove(node)
 ```
 
-### `util.RemoveElements(xpath)`
-Remove elements matching an xpath from the view.
+- A view that the module writes itself comes back from its XML file with every update, so fix the file. `edit_view` skips
+  such a view unless it is marked `noupdate`, and `util.skippable_cm()` is what makes that possible without an error. Pass
+  `skip_if_not_noupdate=False` to change it all the same.
+- `lxml` keeps the text behind an element in `node.tail`, and `remove()` drops it too. In a QWeb template, keep that text.
+- `edit_view` turns the view on when you name it by `xmlid`. Pass `active=None` to leave it as it is.
+
+- `edit_view(cr, xmlid=None, view_id=None, skip_if_not_noupdate=True, active="auto")`
+- `skippable_cm()`
+- `remove_view(cr, xml_id=None, view_id=None, silent=False, key=None)` also removes the views that inherit from it.
+- `add_view(cr, name, model, view_type, arch_db, inherit_xml_id=None, priority=16, key=None)`
+- `reset_cowed_views(cr, xmlid, key=None)` puts the copies that websites made of a view back to the original. It has
+  nothing to do with Studio views.
+
+## Fields
+
+- `rename_field(cr, model, old, new, update_references=True, domain_adapter=None, skip_inherit=())`
+- `remove_field(cr, model, fieldname, cascade=False, drop_column=True, skip_inherit=(), keep_as_attachments=False, update_references=True)`
+- `move_field_to_module(cr, model, fieldname, old_module, new_module, skip_inherit=())`
+- `update_field_usage(cr, model, old, new, domain_adapter=None, skip_inherit=())` changes the references and not the column.
+- `change_field_selection_values(cr, model, field, mapping, skip_inherit=())` takes `{"old_value": "new_value"}`.
+- `convert_field_to_html(cr, model, field, skip_inherit=())`
+- `convert_m2o_field_to_m2m(cr, model, field, new_name=None, m2m_table=None, col1=None, col2=None)`
+- `invert_boolean_field(cr, model, old, new, skip_inherit=())`
+- `make_field_non_stored(cr, model, field, selectable=False)`
+
+## Domains
+
+- `adapt_domains(cr, model, old, new, adapter=None, skip_inherit=(), force_adapt=False)` replaces one field by another in
+  the domains of views, filters, actions and rules. `rename_field` already does this. With `adapter`, a function that takes
+  `(leaf, in_or, negated)` and returns a domain, you can also change the operator and the value.
+
+## Models
+
+- `rename_model(cr, old, new, rename_table=True, ignored_m2ms="ALL_BEFORE_18_1")`
+- `merge_model(cr, source, target, drop_table=True, fields_mapping=None, ignore_m2m=())`
+- `remove_model(cr, model, drop_table=True, ignore_m2m=())`
+- `move_model(cr, model, from_module, to_module, move_data=False, keep=())`
+
+## Records and xml ids
+
+- `ref(cr, xmlid)` gives the id of the record, or `None`.
+- `rename_xmlid(cr, old, new, noupdate=None, on_collision="fail")`
+- `remove_record(cr, name)` takes an xml id such as `"my_module.my_record"`.
+- `remove_records(cr, model, ids)`
+- `ensure_xmlid_match_record(cr, xmlid, model, values)`
+- `force_noupdate(cr, xmlid, noupdate=True, warn=False)`
+- `update_record_from_xml(cr, xmlid, reset_write_metadata=True, force_create=AUTOMATIC, from_module=None, reset_translations=(), ensure_references=False, fields=None)`
+  reads the record again from the XML file of the module, also when it is marked `noupdate`. It needs the ORM, so call it
+  in a post or end script.
+
+## Modules
+
+Odoo warns when `rename_module`, `merge_module`, `remove_module` or `new_module_dep` is called outside the upgrade scripts
+of the module `base`.
+
+- `module_installed(cr, module)`
+- `rename_module(cr, old, new)`
+- `merge_module(cr, old, into, update_dependers=True, xmlid_mapping=None)`
+- `remove_module(cr, module)`
+- `new_module_dep(cr, module, new_dep)`
+- `force_install_module(cr, module, if_installed=None, reason="it has been explicitly asked for")`
+
+## Tables and SQL
+
+- `table_exists(cr, table)`
+- `column_exists(cr, table, column)`
+- `column_type(cr, table, column, sized=False)`
+- `create_column(cr, table, column, definition, **kwargs)` does nothing when the column exists. The keywords are `default`,
+  `fk_table` and `on_delete_action`.
+- `alter_column_type(cr, table, column, type, using=None, where=None, logger=_logger)`
+- `format_query(cr, query, *args, **kwargs)` puts table and column names into a query in a safe way.
+- `explode_execute(cr, query, table, alias=None, bucket_size=DEFAULT_BUCKET_SIZE, logger=_logger, qualifier="queries", explode_on="id")`
+  splits one query on a large table into parts and runs them at the same time.
+- `parallel_execute(cr, queries, logger=_logger, qualifier="queries")` takes a list of complete queries.
+
+Both commit what was done so far.
+
 ```python
-util.edit_view(
-    cr,
-    "my_module.view_xmlid",
-    [
-        util.RemoveElements('//field[@name="old_field_1"]'),
-        util.RemoveElements('//field[@name="old_field_2"]'),
-    ],
-)
+util.explode_execute(cr, "UPDATE my_table SET state = 'done' WHERE state = 'closed'", table="my_table")
 ```
 
-### `util.RenameElements(mapping)`
-Rename element attributes (typically field names) using a `{old: new}` mapping.
+## With the ORM
+
+These need the models, so they belong in post and end scripts.
+
+- `env(cr)` gives an environment, as in `util.env(cr)["my.model"]`.
+- `recompute_fields(cr, model, fields, ids=None, logger=_logger, chunk_size=256, strategy="auto", query=None)`
+
+`util.iter_browse(model, ids)` goes through many records without filling the memory. It takes a model of an environment,
+not a name:
+
 ```python
-util.edit_view(
-    cr,
-    "my_module.view_xmlid",
-    [
-        util.RenameElements({"old_field": "new_field"}),
-    ],
-)
+MyModel = util.env(cr)["my.model"]
+cr.execute("SELECT id FROM my_model WHERE state = 'done'")
+for record in util.iter_browse(MyModel, [row[0] for row in cr.fetchall()]):
+    record.note = record.name
 ```
 
-### `util.UpdateAttributes(xpath, attrs)`
-Update attributes on elements matching an xpath.
-```python
-util.edit_view(
-    cr,
-    "my_module.view_xmlid",
-    [
-        util.UpdateAttributes(
-            xpath="//field[@name='state']",
-            attrs={"invisible": "1"},
-        ),
-    ],
-)
-```
+## Other
 
-### `util.MoveElements(xpath, target_xpath, position='after')`
-Move elements from one location to another within the view.
-```python
-util.edit_view(
-    cr,
-    "my_module.view_xmlid",
-    [
-        util.MoveElements(
-            xpath="//field[@name='amount']",
-            target_xpath="//field[@name='total']",
-            position="after",
-        ),
-    ],
-)
-```
+- `version_gte(version)` and `version_between(a, b)` compare with the Odoo version that runs, for example `"18.0"`.
+- `chunks(iterable, size, fmt=None)`
+- `log_progress(it, logger, qualifier="elements", size=None, estimate=True, log_hundred_percent=False)`
 
-### `util.ReplaceValue(xpath, old_value, new_value)`
-Replace attribute values on elements matching an xpath.
-```python
-util.edit_view(
-    cr,
-    "my_module.view_xmlid",
-    [
-        util.ReplaceValue(
-            xpath="//button[@name='action_confirm']",
-            old_value="action_confirm",
-            new_value="action_validate",
-        ),
-    ],
-)
-```
+For log lines, use Python's `logging`.

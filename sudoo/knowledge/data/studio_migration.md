@@ -69,9 +69,9 @@ If `date_order` is renamed to `date`, the automation stops triggering.
 ### During Upgrade
 5. **Run standard upgrade** -- Submit dump to upgrade.odoo.com
 6. **Write custom migration scripts** -- For Studio records that need fixing:
-   - Field renames: Use `util.rename_field()` from upgrade-util
-   - View fixes: Use `edit_view()` with declarative operations
-   - Domain fixes: Use `adapt_domains()` from upgrade-util
+   - Fields that Studio made: `util.rename_field()`, which also changes domains and related fields
+   - Views: `with util.skippable_cm(), util.edit_view(cr, xmlid) as arch:` and change `arch`
+   - Code of server actions: by hand
 
 ### Post-Upgrade
 7. **Check runtime errors** -- Use `check_runtime` tool

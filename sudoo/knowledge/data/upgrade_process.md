@@ -78,7 +78,6 @@ def migrate(cr, version):
     pass
 ```
 
-## Environment Variables
+## Using upgrade-util
 
-- `ODOO_UPGRADE_UTIL`: Path to upgrade-util (auto-detected in standard upgrade)
-- Scripts should import from `odoo.upgrade` namespace when available
+On your own server, start Odoo with `--upgrade-path=/path/to/upgrade-util/src`. On Odoo.sh, add `odoo_upgrade @ git+https://github.com/odoo/upgrade-util@master` to `requirements.txt`. Then scripts can use `from odoo.upgrade import util`.
