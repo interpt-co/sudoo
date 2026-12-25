@@ -16,7 +16,7 @@ from sudoo.intelligence.v4_indexer import build_v4_snapshot
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.mcp.v2_tools import V4Registry, register_v2_tools
 from sudoo.mcp.version_diff import compare_versions
-from tests.test_snapshot_revisions import _make_revision_1
+from tests.odoo_tree import make_revision_1
 from tests.test_v4_mcp import _make_mini_odoo_tree
 
 ACCESS_COLUMNS = "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n"
@@ -312,8 +312,10 @@ def test_similar_models_stand_apart_in_the_security_answer(ask):
 
 def test_a_model_with_an_underscore_is_found_in_older_data(ask, tmp_path):
     with sqlite3.connect(tmp_path / "cache" / "19.0.sqlite") as db:
-        row = ("old.access", "x", "l10n.latam.document.type", "", 1, 0, 0, 0, "sale_groups")
-        db.execute("INSERT OR REPLACE INTO security_access VALUES (?,?,?,?,?,?,?,?,?)", row)
+        db.execute(
+            "INSERT INTO security_access(xml_id, model_name, perm_read, source_module) "
+            "VALUES ('old.access', 'l10n.latam.document.type', 1, 'sale_groups')"
+        )
     assert "old.access" in ask("odoo_model", model="l10n_latam.document.type", detail="security")
     assert "old.access" in ask("odoo_security", target="l10n_latam.document.type")
 
@@ -384,11 +386,10 @@ def test_a_list_says_when_there_is_more(ask):
 def test_a_method_that_older_data_has_only_in_part_says_so(ask, odoo, monkeypatch, tmp_path):
     with sqlite3.connect(tmp_path / "cache" / "18.0.sqlite") as db:
         source = "def _old(self):\n    first = 1\n# ... (truncated; use odoo_read_source for full method)"
-        values = ("uom.uom", "_old", "uom", "(self)", source, "odoo/addons/uom/models/uom.py", 40)
         db.execute(
-            "INSERT OR REPLACE INTO model_methods(model_name, method_name, source_module, signature, source, "
-            "file_path, line_no) VALUES (?,?,?,?,?,?,?)",
-            values,
+            "UPDATE model_methods SET method_name = '_old', source = ?, line_no = 40 "
+            "WHERE model_name = 'uom.uom' AND method_name = 'convert'",
+            (source,),
         )
     answer = ask("odoo_method", model="uom.uom", method="_old", version="18.0")
     assert "only this first part" in answer and "odoo_read_source" not in answer
@@ -438,8 +439,8 @@ def test_the_comparison_counts_the_values_that_other_modules_add(diff, ask):
     assert "- `kind`: values removed `product`; values added `combo`\n" in answer
     assert "`method`" not in answer  # one module less has `fifo` and another one adds it
     fields = ask("odoo_model", model="item", detail="fields")
-    assert "selection=['standard', 'average', 'fifo']" in fields
-    assert "`shown`: **Selection** (related=parent_id.kind)" in fields
+    assert "selection=['standard', 'fifo', 'average']" in fields
+    assert "`shown`: **Selection** (related=parent_id.kind, not stored, readonly)" in fields
 
 
 def test_code_in_a_field_is_compared_as_code(diff):
@@ -457,10 +458,10 @@ def test_a_field_goes_on_from_what_the_parent_model_says(diff):
 def test_values_that_the_data_does_not_have_are_no_change(diff, ask):
     answer = diff("item")
     assert "does not have the values of**: `level`, `only_added`" in answer
-    assert "`level`: " not in answer and "`only_added`: " not in answer
+    assert "`level`: " not in answer and "- `only_added`: values added `b`\n" in answer
     # The values of a field that shows another field are those of the other one.
     assert "- `shown`: related `none` -> `parent_id.kind`" in answer
-    assert "selection=set by `[('low', 'L'), *LEVELS]`" in ask("odoo_model", model="item", filter_text="level")
+    assert "selection from `[('low', 'L'), *LEVELS]`" in ask("odoo_model", model="item", filter_text="level")
 
 
 def test_older_data_does_not_know_the_values_of_a_field_with_a_later_definition(diff, tmp_path):
@@ -468,7 +469,7 @@ def test_older_data_does_not_know_the_values_of_a_field_with_a_later_definition(
         with sqlite3.connect(tmp_path / "cache" / f"{version}.sqlite") as db:
             db.execute("UPDATE model_fields SET attrs_json = json_remove(attrs_json, '$.selection', '$.selection_add')")
             db.execute("UPDATE model_fields SET domain = '' WHERE domain LIKE '[(''a'', %'")
-        _make_revision_1(tmp_path / "cache" / f"{version}.sqlite")
+        make_revision_1(tmp_path / "cache" / f"{version}.sqlite")
     answer = diff("item")
     assert "does not have the values of**: `kind`, `level`, `method`, `mood`, `only_added`" in answer
     assert "`kind`: " not in answer and "`method`: " not in answer and "`line_ids`" not in answer
@@ -485,10 +486,10 @@ def test_older_data_does_not_know_whether_a_field_is_calculated_by_code(diff, tm
         # The domain of a later definition was left out when it is a list.
         db.execute("UPDATE model_fields SET domain = 'old', attrs_json = '{}' WHERE field_name = 'line_ids'")
         db.execute(
-            "INSERT INTO model_fields(model_name, field_name, source_module, load_rank, field_type) "
-            "VALUES ('item', 'line_ids', 'item_stock', 999, 'One2many')"
+            "INSERT INTO model_fields(model_name, field_name, source_module, load_rank, class_seq, field_type) "
+            "SELECT 'item', 'line_ids', name, load_rank, 999, 'One2many' FROM modules WHERE name = 'item_stock'"
         )
-    _make_revision_1(tmp_path / "cache" / "19.0.sqlite")
+    make_revision_1(tmp_path / "cache" / "19.0.sqlite")
     for versions in ({}, {"from_version": "19.0", "to_version": "18.0"}):
         answer = diff("item", **versions)
         assert "`total`: " not in answer and "does not have the compute of**: `total`\n" in answer
