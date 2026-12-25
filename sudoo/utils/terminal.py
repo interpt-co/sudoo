@@ -6,7 +6,7 @@ lines (``soft_wrap``), because a command that rich breaks in two cannot be copie
 
 from rich.console import Console
 from rich.markup import escape
-from rich.prompt import Confirm, Prompt
+from rich.prompt import Confirm
 from rich.table import Table
 
 # Global console instance
@@ -38,18 +38,12 @@ def confirm(message: str, default: bool = False) -> bool:
     return Confirm.ask(message, default=default)
 
 
-def prompt(message: str, default: str | None = None) -> str:
-    """Ask for text input."""
-    return Prompt.ask(message, default=default or "")
+def last_lines(output: str | bytes, count: int = 12) -> str:
+    """The end of what a program wrote: that is where it says why it stopped."""
+    text = output.decode(errors="replace") if isinstance(output, bytes) else output
+    return "\n".join(text.strip().splitlines()[-count:])
 
 
 def create_table(title: str | None = None, show_header: bool = True) -> Table:
     """Create a styled table."""
     return Table(title=title, show_header=show_header, header_style="bold magenta")
-
-
-def unstable_warning(feature: str) -> None:
-    """Print a warning about unstable features."""
-    console.print(
-        f"[bold yellow]Unstable:[/bold yellow] {escape(feature)} uses undocumented APIs and may break without notice."
-    )

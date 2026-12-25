@@ -5,8 +5,9 @@ from typing import Annotated
 import typer
 
 from sudoo.services import database as db_service
-from sudoo.services.odoo_bin import init_database
-from sudoo.utils.terminal import confirm, console, create_table, error, info, success
+from sudoo.services import odoo_database
+from sudoo.utils.terminal import confirm, console, create_table, error, info, success, warning
+from sudoo.utils.version import validate_version
 
 
 def list_databases() -> None:
@@ -42,37 +43,16 @@ def create_database(
     template: Annotated[str | None, typer.Option("--template", "-t", help="Template database")] = None,
 ) -> None:
     """Create a new Odoo database."""
-    # Validate database name
-    db_service.validate_database_name(name)
-
     if template:
         # Create from template (just copy the database)
         info(f"Creating database '{name}' from template '{template}'")
         db_service.create_database(name, template=template)
         success(f"Database '{name}' created from template '{template}'")
     else:
-        # Create empty database
-        info(f"Creating database '{name}'")
-        db_service.create_database(name)
-
-        # Initialize with Odoo
-        info(f"Initializing with Odoo {version}")
+        validate_version(version)
+        info(f"Creating database '{name}' with Odoo {version}")
         module_list = [m.strip() for m in modules.split(",") if m.strip()]
-
-        result = init_database(
-            version=version,
-            database=name,
-            modules=module_list,
-            demo=not no_demo,
-            language=language,
-        )
-
-        if result.returncode != 0:
-            error("Database initialization failed")
-            # Clean up the empty database
-            db_service.drop_database(name)
-            raise typer.Exit(1)
-
+        odoo_database.create_odoo_database(name, version, module_list, demo=not no_demo, language=language)
         success(f"Database '{name}' created and initialized with Odoo {version}")
 
 
@@ -107,26 +87,50 @@ def rename_database(
     success(f"Database renamed from '{old_name}' to '{new_name}'")
 
 
+def _warn_of_missing_code(name: str, modules: list[str]) -> None:
+    """Say which modules of a copy Odoo could not make safe, because their code is not on this computer."""
+    if modules:
+        more = f" and {len(modules) - 10} more" if len(modules) > 10 else ""
+        warning(
+            f"The code of these modules is not on this computer, so what they are connected to could not be switched "
+            f"off: {', '.join(modules[:10])}{more}. Before you use the copy with their code, run 'sudoo db clean "
+            f"{name}' in a folder that contains it."
+        )
+
+
 def restore_database(
-    name: Annotated[str, typer.Argument(help="Name of the database to restore into")],
-    dump_path: Annotated[str, typer.Argument(help="Path to the dump file (.sql, .dump, .zip, .gz)")],
+    name: Annotated[str, typer.Argument(help="Name for the restored database")],
+    dump_path: Annotated[str, typer.Argument(help="Path to the backup (.zip, .dump, .sql, .sql.gz)")],
     no_neutralize: Annotated[bool, typer.Option("--no-neutralize", help="Skip neutralization after restore")] = False,
     production: Annotated[
         bool, typer.Option("--production", help="Production mode: skip neutralization, keep database as-is")
     ] = False,
+    replace: Annotated[
+        bool, typer.Option("--replace", help="Put the backup in the place of an existing database")
+    ] = False,
+    force: Annotated[bool, typer.Option("--force", "-f", help="Skip confirmation of --replace")] = False,
 ) -> None:
-    """Restore a database from a dump file and neutralize it for development.
+    """Restore a database from a backup and neutralize it for development.
 
-    Handles Odoo zip dumps (.zip with dump.sql + filestore), PostgreSQL custom
-    format (.dump), and plain SQL (.sql, .gz) files.
+    Takes the zip of Odoo's database manager or of Odoo.sh (dump.sql and filestore), a PostgreSQL custom format file
+    (.dump) and plain SQL (.sql, .sql.gz). For a database on Odoo.sh, download a backup on the Backups tab of the
+    branch and restore that file.
+
+    A name that exists already is refused, unless you add --replace. When something fails, nothing is changed.
     """
-    skip_neutralize = no_neutralize or production
+    neutralize = not (no_neutralize or production)
+    if replace and not force and db_service.database_exists(name):
+        if not confirm(f"Database '{name}' exists. Delete it and put the backup in its place?"):
+            console.print("[dim]Cancelled[/dim]")
+            raise typer.Exit(0)
+
     info(f"Restoring database '{name}' from {dump_path}")
-    db_service.restore_database(name, dump_path, neutralize=not skip_neutralize)
-    if not skip_neutralize:
-        success(f"Database '{name}' restored and neutralized")
+    unknown = odoo_database.restore_database(name, dump_path, neutralize=neutralize, replace=replace)
+    if neutralize:
+        success(f"Database '{name}' restored and neutralized. Sign in with admin / admin.")
+        _warn_of_missing_code(name, unknown)
     else:
-        success(f"Database '{name}' restored")
+        success(f"Database '{name}' restored. Mail, payments and scheduled actions in it are live.")
 
 
 def clean_database(
@@ -137,12 +141,11 @@ def clean_database(
     Clean/neutralize a database for local development.
 
     This will:
+    - Switch off mail, payment providers, deliveries, scheduled actions and other connections (Odoo's own neutralize)
     - Reset admin password to 'admin'
     - Reset first 50 user passwords to 'odoo'
-    - Disable crons and automated actions
     - Remove mail servers and add local MailHog server
     - Set web.base.url to localhost:8069
-    - Disable OAuth providers
     - Extend database expiration to 2050
     - Uninstall saas modules
     """
@@ -152,20 +155,20 @@ def clean_database(
 
     if not force:
         console.print("[yellow]This will modify the database for local development.[/yellow]")
-        console.print("Changes include: reset passwords, disable crons, remove mail servers, etc.")
+        console.print("Changes include: reset passwords, switch off payments and crons, remove mail servers, etc.")
         if not confirm(f"Clean database '{name}'?"):
             console.print("[dim]Cancelled[/dim]")
             raise typer.Exit(0)
 
     info(f"Cleaning database '{name}'")
-    db_service.clean_database(name)
+    unknown = odoo_database.clean_database(name)
     success(f"Database '{name}' cleaned")
 
     console.print("\n[dim]Changes made:[/dim]")
+    console.print("  - Mail, payment providers, deliveries, crons and other connections switched off by Odoo")
     console.print("  - Admin login: admin / admin")
     console.print("  - First 50 users: <email> / odoo")
-    console.print("  - Crons disabled")
     console.print("  - Mail servers removed, MailHog added (localhost:1025)")
     console.print("  - web.base.url set to http://localhost:8069")
-    console.print("  - OAuth providers disabled")
     console.print("  - Database expiration extended to 2050")
+    _warn_of_missing_code(name, unknown)

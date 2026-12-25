@@ -11,7 +11,6 @@ class ExitCode(IntEnum):
     CONFIG_ERROR = 2
     DATABASE_ERROR = 3
     ODOO_ERROR = 4
-    SH_ERROR = 5  # Unstable feature
     VERSION_ERROR = 6
     GIT_ERROR = 7
     VENV_ERROR = 8
@@ -71,20 +70,6 @@ class InvalidVersion(SudooError):
 
 class UnsupportedVersion(InvalidVersion):
     """Odoo version is not supported (< 16.0)."""
-
-
-class ShError(SudooError):
-    """Odoo.sh-related errors (unstable feature)."""
-
-    exit_code = ExitCode.SH_ERROR
-
-
-class ShSessionError(ShError):
-    """Session-related SH errors (expired cookie, auth failure)."""
-
-
-class ShConnectionError(ShError):
-    """Connection to Odoo.sh failed."""
 
 
 class GitError(SudooError):

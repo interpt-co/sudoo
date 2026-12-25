@@ -29,7 +29,6 @@ def mock_config(temp_dir):
 
     config = SudooConfig(
         repos_path=temp_dir / "odoo",
-        dump_path=temp_dir / "dumps",
         dev_path=temp_dir / "dev",
         use_pyenv=False,
         pg_host="localhost",

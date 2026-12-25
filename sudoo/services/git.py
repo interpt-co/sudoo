@@ -13,11 +13,11 @@ from sudoo.utils.version import parse_version
 # GitPython has no error of its own for a repository without a remote or branch of that name, or that is on no branch.
 _CANNOT_UPDATE = (GitCommandError, AttributeError, IndexError, TypeError)
 
-# Odoo repository URLs
+# Odoo repository URLs. Enterprise needs an account with access, the others are open to everybody.
 ODOO_REPOS = {
-    "odoo": "git@github.com:odoo/odoo.git",
+    "odoo": "https://github.com/odoo/odoo.git",
     "enterprise": "git@github.com:odoo/enterprise.git",
-    "design-themes": "git@github.com:odoo/design-themes.git",
+    "design-themes": "https://github.com/odoo/design-themes.git",
 }
 
 
@@ -94,7 +94,10 @@ def pull_odoo_repos(version: str, repos: list[str] | None = None) -> None:
         try:
             clone_or_pull(repo_url, repo_path, branch)
         except GitError as e:
-            error(f"{repo_name}: {e}")
+            if repo_name == "enterprise" and not repo_path.exists():
+                warning(f"Odoo Enterprise needs a GitHub account with access to it. Community works without it. {e}")
+            else:
+                error(f"{repo_name}: {e}")
 
 
 def clone_customer_repo(
