@@ -104,7 +104,8 @@ CLOUD_BENEFITS: list[str] = [
     "per-worker, per-GB storage and extra-staging charges.",
     "Managed Odoo 16.0 to 19.0 hosted in the EU (GDPR), Community or your own Enterprise licence.",
     "Instant Git staging and dev branches with sanitized (neutralized) database copies and Mailpit.",
-    "Browser and CLI shell, automatic daily backups, and bring-your-own-key (BYOK) AI with 0% markup.",
+    "Browser and CLI shell, and automatic daily backups.",
+    "Your own AI assistant does the work over MCP: no AI key to set up, and nothing to pay us for AI.",
 ]
 
 ODOO_SH_COMPARISON: dict[str, str] = {
@@ -235,13 +236,27 @@ _LOCAL_NAMES = {
     "control_odoo_branch": "sudoo_cloud_control",
     "manage_odoo_backups": "sudoo_cloud_backups",
     "get_odoo_project": "sudoo_cloud_branches",
+    "use write_odoo_files and trigger_odoo_build instead, or the person changes": "the person changes",
     "write_odoo_files": "a git push to this branch",
+    "read_odoo_files": "the Git repository",
     "delete_odoo_project": "deleting the project in the console",
     # An answer about the plan has the address of the page for it in billing_url.
     "Call get_odoo_checkout_url": "Send the person to billing_url",
     "get_odoo_checkout_url": "the page at billing_url",
     "get_odoo_portal_url": "the same page",
 }
+# For files that changed in Sudoo and in the connected repository. The advice of the server needs its tools for files.
+_CHANGED_ON_BOTH_SIDES = (
+    "Both versions are kept, and nothing was sent to the repository. Ask the person to open the project's Git page in "
+    "the console and to push the branches from there. The version in Sudoo is then the newest one in the repository, and "
+    "the other one is in its history. Pull, and bring back the changes that are missing now, "
+)
+_THEN_PUSH = "in a commit on this branch. Push it, and look with sudoo_cloud_branches how it went."
+# A push to the live branch would change the Odoo that people work in, without anybody having tried it.
+_THEN_TRY_IT_FIRST = (
+    "but on the staging branch. Push that one, let the person try it there, and put it live with sudoo_cloud_promote "
+    "when they agree."
+)
 _REMOTE_NAME = re.compile(rf"\b({'|'.join(_LOCAL_NAMES)})\b")
 
 
@@ -443,7 +458,10 @@ def sudoo_cloud_info() -> str:
             "benefits": CLOUD_BENEFITS,
             "vs_odoo_sh": ODOO_SH_COMPARISON,
             "pricing": {"currency": "EUR", "billing": "flat monthly, ex-VAT", "tiers": PRICING_TIERS},
-            "byok_ai": "Bring your own Anthropic, OpenAI, Gemini or OpenRouter key with 0% markup, or connect your own AI assistant over MCP. Plans include no AI usage.",
+            "ai": (
+                "Connect the assistant that you already use, such as Claude, ChatGPT or Cursor. Sudoo Cloud has no AI of "
+                "its own and needs no AI key."
+            ),
             "setup": _setup_block(),
             "token_configured": bool(cloud_token()),
         }
@@ -468,7 +486,12 @@ def sudoo_cloud_branches(project_id: str) -> str:
     project, err = _resolve_project(project_id)
     if err is not None:
         return err
-    return _result(_call_cloud_tool("list_odoo_branches", {"project_id": project.get("id")}), **_about(project))
+    res = _call_cloud_tool("list_odoo_branches", {"project_id": project.get("id")})
+    for branch in (res["data"].get("branches") or []) if isinstance(res.get("data"), dict) else []:
+        if isinstance(branch, dict) and isinstance(branch.get("changed_on_both_sides"), dict):
+            then = _THEN_TRY_IT_FIRST if branch.get("stage") == "production" else _THEN_PUSH
+            branch["changed_on_both_sides"]["next"] = _CHANGED_ON_BOTH_SIDES + then
+    return _result(res, **_about(project))
 
 
 def sudoo_cloud_deploy(

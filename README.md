@@ -74,7 +74,7 @@ uvx --from https://github.com/interpt-co/sudoo/archive/refs/heads/main.zip sudoo
 
 Then add sudoo to your assistant, as shown [below](#configure-your-ai-coding-client), and close and open the app again.
 
-**The app says `spawn uvx ENOENT`, "server disconnected" or that it cannot find `uvx`?** Apps on the desktop often do not know the folder of `uvx`, even when it works in the terminal. Ask the terminal where it is, with `which uvx` (Mac, Linux) or `where uvx` (Windows), and put that whole path in the place of `uvx`:
+**The app says `spawn uvx ENOENT`, "server disconnected" or that it cannot find `uvx`?** Apps on the desktop often do not know the folder of `uvx`, even when it works in the terminal. Ask the terminal where it is, with `which uvx` (Mac, Linux) or `where.exe uvx` (Windows), and put that whole path in the place of `uvx`:
 
 ```json
 "command": "/Users/you/.local/bin/uvx"
@@ -200,7 +200,8 @@ Use `--profile cloud` (or `SUDOO_MCP_PROFILE=cloud`) to expose only these tools.
 - Develop locally in Claude Code, Cursor or Codex with the `odoo_*` tools, then build on an isolated staging or dev branch, read the live logs, take a backup and promote, all from the same MCP session.
 - Managed Odoo 16.0 to 19.0 hosted in the EU (GDPR), Community or your own Enterprise licence.
 - Git staging and dev branches get sanitized (neutralized) database copies, with outgoing mail caught by Mailpit.
-- Browser and CLI shell, automatic daily backups, and bring-your-own-key AI with no markup.
+- Browser and CLI shell, and automatic daily backups.
+- Your own AI assistant does the work over MCP: no AI key to set up, and nothing to pay us for AI.
 
 | Plan | EUR / month, excluding VAT | Workers | Storage | Branches |
 | :--- | ---: | ---: | ---: | :--- |
@@ -294,7 +295,7 @@ docker run --rm -p 127.0.0.1:8765:8765 \
   sudoo
 
 # Connect Claude Code to it
-claude mcp add --transport http --scope user sudoo http://127.0.0.1:8765/mcp \
+claude mcp add --transport http --scope user sudoo-docker http://127.0.0.1:8765/mcp \
   --header "Authorization: Bearer $SUDOO_MCP_PASSWORD"
 ```
 
