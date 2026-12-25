@@ -285,8 +285,8 @@ def test_a_plan_gives_the_real_file_and_line_once(bridge: TestClient):
     assert any("_sql_constraints" in line for line in told.values())
     assert any(place.startswith("addons/shop/views/order.xml:") for place in told)
     assert not any("was the name before" in line for line in told.values())
-    # The file names the model that lost the field, so there is no doubt about it.
-    tax = next(i for i in plan["items"] if i["title"] == "sale.order.line: tax_id -> tax_ids")
+    # The code says of which model it uses the field, so there is no doubt about it.
+    tax = next(i for i in plan["items"] if "addons/shop/models/line.py:11" in i["locations"])
     assert tax["severity"] == "critical"
     assert plan["counts"]["critical"] == sum(1 for i in plan["items"] if i["severity"] == "critical")
 
