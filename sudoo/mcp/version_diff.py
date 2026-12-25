@@ -128,12 +128,16 @@ def _compare_models(
                 not_known.setdefault(label, []).append(name)
             elif None not in (was, now):
                 changes.extend(_change(label, was, now))
+        calculated = old_facts[name]["compute"], new_facts[name]["compute"]
+        if None in calculated and any(calculated):
+            not_known.setdefault("compute", []).append(name)
         if changes:
             changed_fields.append(f"- `{name}`: {'; '.join(changes)}")
     for label, names in not_known.items():
         changed_fields.extend(_name_lines(f"Not compared, because the data does not have the {label} of", names))
     changed_fields.extend(
-        f"- The data of Odoo {db.version} is an older edition that does not have every domain, inverse field and value. "
+        f"- The data of Odoo {db.version} is an older edition that does not have every compute, domain, inverse field "
+        "and value, so it can also not tell whether a field is stored or readonly when that follows from its compute. "
         f"To compare all of them run `{db.update_command}` and start sudoo again."
         for db in (old, new)
         if db.outdated_note
@@ -218,12 +222,14 @@ def _field_facts(db: V4SnapshotDB, model: dict[str, Any]) -> dict[str, dict[str,
         if name == "display_name":  # every model has it
             fact["compute"] = "_compute_display_name"
         for row in definitions:
-            given.update(json.loads(row["attrs_json"] or "{}"))
+            own = json.loads(row["attrs_json"] or "{}")
+            given.update(own)
             for key in ("field_type", "comodel_name", "inverse_name", "related", "compute", "domain"):
-                fact[key] = row[key] or fact[key]
+                # `related=False` takes away what an earlier definition says
+                fact[key] = (own[key] or "") if key in own else row[key] or fact[key]
         fact["domain"] = _as_code(fact["domain"]) if fact["domain"] else ""
         if db.outdated_note:  # older data left out every domain that is a list, and most inverse fields
-            fact |= {key: fact[key] or None for key in ("inverse_name", "domain")}
+            fact |= {key: fact[key] if definitions[-1][key] else None for key in ("inverse_name", "domain")}
         # A field that shows another one (`related`) takes its linked model and its values from there.
         missing = None if fact["related"] else _UNKNOWN
         if fact["field_type"] in ("Many2one", "One2many", "Many2many"):
@@ -235,6 +241,8 @@ def _field_facts(db: V4SnapshotDB, model: dict[str, Any]) -> dict[str, dict[str,
         fact["store"] = bool(given.get("store", not calculated))
         fact["required"] = bool(given.get("required", False))
         fact["readonly"] = bool(given.get("readonly", calculated and not given.get("inverse")))
+        if db.outdated_note and not calculated:  # or by code (`compute=lambda self: ...`), which older data left out
+            fact |= {key: fact[key] if key in given else None for key in ("compute", "store", "readonly")}
         facts[name] = fact
     return facts
 

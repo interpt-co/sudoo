@@ -152,6 +152,7 @@ def odoo(tmp_path_factory) -> Path:
         "    shown = fields.Selection([('a', 'A')])\n"
         "    line_ids = fields.One2many('item', 'parent_id', domain=\"[('a','=',1)]\")\n"
         "    total = fields.Float(compute='_compute_total')\n"
+        "    owner = fields.Char(related='parent_id.owner')\n"
         "    mood = fields.Selection(selection_add=[('bad', 'B')], compute='_compute_mood')\n"
         "    display_name = fields.Char(compute='_compute_display_name')\n"
         "    def message_post(self):\n        return super().message_post()\n",
@@ -166,10 +167,12 @@ def odoo(tmp_path_factory) -> Path:
         "    shown = fields.Selection(related='parent_id.kind')\n"
         "    line_ids = fields.One2many(comodel_name='item', inverse_name='parent_id', domain=[('a', '=', 1)])\n"
         "    total = fields.Float(compute=lambda self: self._compute_total())\n"
+        "    owner = fields.Char(related='parent_id.owner')\n"
         "    mood = fields.Selection(selection_add=[('bad', 'B'), ('calm', 'C')])\n"
         "    display_name = fields.Char(string='Item')\n",
         "    method = fields.Selection(selection_add=[('fifo', 'F'), ('average',)], ondelete={'fifo': 'set default'})\n"
-        "    kind = fields.Selection(selection_add=[('combo', 'C')])\n",
+        "    kind = fields.Selection(selection_add=[('combo', 'C')])\n"
+        "    owner = fields.Char(related=False, compute='_compute_owner')\n",
     )
     _uom(
         old,
@@ -471,6 +474,32 @@ def test_older_data_does_not_know_the_values_of_a_field_with_a_later_definition(
     assert "`kind`: " not in answer and "`method`: " not in answer and "`line_ids`" not in answer
     assert "sudoo snapshot pull 18.0" in answer and "sudoo snapshot pull 19.0" in answer
     assert "- `kind`: values removed `b`; values added `c`\n" in diff("uom.uom")
+
+
+def test_older_data_does_not_know_whether_a_field_is_calculated_by_code(diff, tmp_path):
+    with sqlite3.connect(tmp_path / "cache" / "19.0.sqlite") as db:
+        db.execute(
+            "UPDATE model_fields SET compute = '', attrs_json = json_remove(attrs_json, '$.compute') "
+            "WHERE field_name = 'total'"
+        )
+        # The domain of a later definition was left out when it is a list.
+        db.execute("UPDATE model_fields SET domain = 'old', attrs_json = '{}' WHERE field_name = 'line_ids'")
+        db.execute(
+            "INSERT INTO model_fields(model_name, field_name, source_module, load_rank, field_type) "
+            "VALUES ('item', 'line_ids', 'item_stock', 999, 'One2many')"
+        )
+    _make_revision_1(tmp_path / "cache" / "19.0.sqlite")
+    for versions in ({}, {"from_version": "19.0", "to_version": "18.0"}):
+        answer = diff("item", **versions)
+        assert "`total`: " not in answer and "does not have the compute of**: `total`\n" in answer
+        assert "`line_ids`: " not in answer and "does not have every compute, domain" in answer
+    # What the data does say is compared, and a field without a compute in the other version is not named.
+    assert "- `factor`: compute `none` -> `_compute_factor`; readonly `no` -> `yes`\n" in diff("uom.uom")
+    assert "compute of**" not in diff("uom.uom")
+
+
+def test_a_later_definition_can_take_something_away(diff):
+    assert "- `owner`: related `parent_id.owner` -> `none`; compute `none` -> `_compute_owner`\n" in diff("item")
 
 
 def test_what_is_still_inherited_is_not_removed(diff):
