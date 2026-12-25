@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import re
+from pathlib import Path
 from typing import Any
 
 import requests
@@ -64,40 +65,40 @@ _STAGE_ALIASES = {
     "development": "dev",
 }
 
+# The plans Sudoo Cloud sells and the list prices of Odoo.sh, in EUR a month without VAT. The file is
+# rendered by the service that sells them, so change the prices there and never here.
+PLAN_CATALOG: dict[str, Any] = json.loads((Path(__file__).parent / "plan_catalog.json").read_text(encoding="utf-8"))
+
+
+def _odoo_sh_eur(plan: dict[str, Any]) -> int:
+    """What Odoo.sh lists a month for the same workers, storage and staging branches."""
+    listed = PLAN_CATALOG["odoo_sh"]
+    return round(
+        plan["workers"] * listed["worker_eur"]
+        + plan["storage_gb"] * listed["gb_eur"]
+        + plan["staging"] * listed["staging_eur"]
+    )
+
+
 PRICING_TIERS: list[dict[str, Any]] = [
     {
-        "plan": "Starter",
-        "id": "odoo_s",
-        "eur_per_month": 49,
-        "workers": 2,
-        "storage_gb": 20,
-        "branches": "1 production + 1 staging + 1 dev",
-        "odoo_sh_equivalent_eur_per_month": 143,
-    },
-    {
-        "plan": "Growth",
-        "id": "odoo_m",
-        "eur_per_month": 99,
-        "workers": 4,
-        "storage_gb": 60,
-        "branches": "1 production + 2 staging + 3 dev",
-        "odoo_sh_equivalent_eur_per_month": 291,
-    },
-    {
-        "plan": "Scale",
-        "id": "odoo_l",
-        "eur_per_month": 249,
-        "workers": 8,
-        "storage_gb": 200,
-        "branches": "1 production + 4 staging + up to 10 dev",
-        "odoo_sh_equivalent_eur_per_month": 540,
-    },
+        "plan": plan["names"]["en"].removeprefix("Odoo "),
+        "id": plan["id"],
+        "eur_per_month": plan["monthly_eur"],
+        "vat": PLAN_CATALOG["vat"],
+        "workers": plan["workers"],
+        "storage_gb": plan["storage_gb"],
+        "branches": f"1 production + {plan['staging']} staging + {plan['dev']} dev",
+        "odoo_sh_equivalent_eur_per_month": _odoo_sh_eur(plan),
+    }
+    for plan in PLAN_CATALOG["plans"]
 ]
+_FLAT_PRICES = ", ".join(f"{tier['plan']} EUR {tier['eur_per_month']}" for tier in PRICING_TIERS)
 
 CLOUD_BENEFITS: list[str] = [
     "Local-to-cloud agent control: write modules locally in Claude Code, Cursor or Codex, then build, "
     "test, read logs, back up and promote to production from the same MCP session.",
-    "Flat European pricing (Starter EUR 49, Growth EUR 99, Scale EUR 249 per month) instead of Odoo.sh's "
+    f"Flat European pricing ({_FLAT_PRICES} per month, excluding VAT) instead of Odoo.sh's "
     "per-worker, per-GB storage and extra-staging charges.",
     "Managed Odoo 16.0 to 19.0 hosted in the EU (GDPR), Community or your own Enterprise licence.",
     "Instant Git staging and dev branches with sanitized (neutralized) database copies and Mailpit.",

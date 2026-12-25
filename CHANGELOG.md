@@ -39,6 +39,8 @@
 - `sudoo snapshot pull` says when it could only get older data. `--require-current` makes it fail then, and the Docker image is built that way.
 - The README starts with the address that needs no installation, says how to install `uv`, and what to do when an app cannot find `uvx`.
 - `anthropic` is only installed with the `mcp` extra.
+- The Sudoo Cloud plans and the Odoo.sh comparison are read from one file, `sudoo/mcp/plan_catalog.json`. The comparison is now worked out from the public Odoo.sh list prices for the same workers, storage and staging branches: 139, 282 and 580 EUR a month.
+- Every Sudoo Cloud price says that VAT is excluded.
 
 ### Removed
 - The first generation of MCP tools, which needed data files in a format that is no longer published. The profiles `intelligence` and `upgrade` now give `v2`, and `dev` gives `v2_dev`. `--include-rag` is gone: the profile `all` has the rag tools when `sudoo[rag]` is installed.
