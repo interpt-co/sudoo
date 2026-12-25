@@ -331,7 +331,7 @@ def make_revision_1(path: Path) -> None:
         "modules": ("installs_with_json",),
         "model_fields": ("class_seq",),
         "model_methods": ("class_seq",),
-        "security_access": ("active",),
+        "security_access": ("active", "domain", "changes_json"),
         "security_rules": ("active", "changes_json"),
         "security_groups": ("changes_json",),
         "artifacts": ("changes_json",),

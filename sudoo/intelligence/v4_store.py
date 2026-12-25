@@ -233,7 +233,9 @@ CREATE TABLE IF NOT EXISTS security_access (
     perm_create INTEGER NOT NULL DEFAULT 0,
     perm_unlink INTEGER NOT NULL DEFAULT 0,
     source_module TEXT NOT NULL DEFAULT '',
-    active INTEGER NOT NULL DEFAULT 1
+    active INTEGER NOT NULL DEFAULT 1,
+    domain TEXT NOT NULL DEFAULT '',
+    changes_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_sa_model ON security_access(model_name);
 CREATE INDEX IF NOT EXISTS idx_sa_group ON security_access(group_xml_id);
@@ -812,8 +814,17 @@ class V4SnapshotDB:
     def _rows_where(
         self, table: str, where: str, params: tuple[str, ...], installed: frozenset[str] | None
     ) -> list[dict[str, Any]]:
-        rows = self._conn.execute(f"SELECT * FROM {table} WHERE {where}", params)
-        return [for_modules(dict(r), installed) for r in rows if installed is None or r["source_module"] in installed]
+        found = self._conn.execute(f"SELECT * FROM {table} WHERE {where}", params)
+        rows = [for_modules(dict(r), installed) for r in found if installed is None or r["source_module"] in installed]
+        if table == "security_access" and self.has_joined_access:
+            # A record without a group allows nothing there. It limits everyone, so it is one of the rules.
+            return [row for row in rows if row["group_xml_id"]]
+        return rows
+
+    @property
+    def has_joined_access(self) -> bool:
+        """From Odoo 20.0 access rights and record rules are both `ir.access`."""
+        return float(self.version) >= 20
 
     def model_security(self, model: str, *, installed: frozenset[str] | None = None) -> dict[str, list[dict[str, Any]]]:
         """The access rights and record rules of this model alone, not of models with a similar name."""

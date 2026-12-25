@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -134,8 +135,110 @@ def test_the_joined_access_file_of_odoo_20(source: Source):
     source.module("team", ["sale"], {"security/t.xml": record("sale.own", "ir.access", domain="[(1, '=', 1)]")})
     source.build("20.0").close()
     answer = source.ask("odoo_security", target="order.line", version="20.0")
-    assert "- `sale.own`: model=`order.line` group=`base.group_user` perms=`RW`" in answer
+    assert (
+        "- `sale.own`: model=`order.line` group=`base.group_user` perms=`RW`, **only for the records in** `[(1, '=', 1)]` | changed by: team (domain)"
+        in answer
+    )
     assert "(groups=[\"base.group_user\"], for `RW`): `[(1, '=', 1)]`" in answer
+
+
+def test_a_record_without_a_group_is_a_limit_in_odoo_20(source: Source):
+    rows = (
+        "id,name,model_id,group_id/id,operation,domain\n"
+        "company,Multi-company,order,,crud,\"[('company_id', 'in', company_ids)]\"\n"
+        "all,All orders,order,base.group_user,crud,\n"
+    )
+    model = "from odoo import models\nclass Order(models.Model):\n    _name = 'order'\n"
+    source.module("sale", ["base"], {"models/o.py": model, "security/ir.access.csv": rows})
+    source.build("20.0").close()
+    for tool, arguments in {
+        "odoo_security": {"target": "order"},
+        "odoo_model": {"model": "order", "detail": "security"},
+    }.items():
+        answer = source.ask(tool, version="20.0", **arguments)
+        assert "- `sale.all`: model=`order` group=`base.group_user` perms=`RWCU`\n" in answer
+        assert "`sale.company`: model" not in answer and "group=`ALL`" not in answer
+        assert "- Rule `sale.company` on `order` (GLOBAL, limits everyone, for `RWCU`): `[('company_id', " in answer
+    assert "## Access Rights (`ir.access` with a group, 1)" in source.ask(
+        "odoo_security", target="order", version="20.0"
+    )
+
+
+def test_the_module_check_wants_a_group_in_odoo_20(source: Source, tmp_path: Path):
+    source.build("20.0").close()
+    module = tmp_path / "custom" / "fleet_note"
+    model = "from odoo import models\nclass Note(models.Model):\n    _name = 'fleet.note'\n"
+    row = "id,name,model_id,group_id/id,operation,domain\nnote,Note,fleet.note,{},crud,\n"
+    xml = record("note_more", "ir.access", name="Note", model_id="fleet.note", operation="r", group_id="{}")
+    files = {
+        "__init__.py": "from . import models",
+        "models/__init__.py": "from . import note",
+        "models/note.py": model,
+    }
+    for data, group, warned in (
+        ({"security/ir.access.csv": row}, "", True),
+        ({"security/ir.access.csv": row}, "base.group_user", False),
+        ({"security/more.xml": f"<odoo>{xml}</odoo>"}, "", True),
+    ):
+        shutil.rmtree(module, ignore_errors=True)
+        manifest = repr({"name": "Note", "depends": ["base"], "data": list(data)})
+        for path, text in {**files, **data, "__manifest__.py": manifest}.items():
+            (module / path).parent.mkdir(parents=True, exist_ok=True)
+            (module / path).write_text(text.replace("{}", group) if path in data else text)
+        answer = source.ask("odoo_check_module", module_path=str(module), version="20.0")
+        assert ("New model `fleet.note` has no access rule" in answer) == warned, (data, group)
+
+
+def test_an_access_right_that_another_module_changes(source: Source):
+    columns = "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n"
+    model = "from odoo import models\nclass Job(models.Model):\n    _name = 'job'\n"
+    own = f"{columns}access_job_user,job,model_job,base.group_user,1,1,1,1\n"
+    source.module("hr", ["base"], {"models/j.py": model, "security/ir.model.access.csv": own})
+    less = f"{columns}hr.access_job_user,job,hr.model_job,base.group_user,1,0,0,0\n"
+    source.module("hr_recruitment", ["hr"], {"security/ir.model.access.csv": less})
+    source.build().close()
+    line = "- `hr.access_job_user`: model=`job` group=`base.group_user` perms="
+    answer = source.ask("odoo_security", target="job", version="19.0")
+    assert f"{line}`R` | changed by: hr_recruitment (perm_create, perm_unlink, perm_write)\n" in answer
+    alone = source.ask("odoo_security", target="job", version="19.0", installed_modules=["hr"])
+    assert f"{line}`RWCU`\n" in alone
+
+
+def test_a_group_that_names_the_groups_that_imply_it(source: Source):
+    groups = record("group_system", "res.groups", name="Administrator") + record(
+        "group_no_one",
+        "res.groups",
+        name="Technical",
+        implied_by_ids="eval:[Command.link(ref('base.group_user')), Command.link(ref('group_system'))]",
+    )
+    source.module("base_more", ["base"], {"security/g.xml": groups})
+    more = record("base_more.group_no_one", "res.groups", implied_by_ids="eval:[(3, ref('base_more.group_system'))]")
+    source.module("web", ["base_more"], {"security/g.xml": more})
+    source.build().close()
+    user = source.ask("odoo_security", target="base.group_user", version="19.0", installed_modules=["base_more"])
+    assert "implies=['base_more.group_no_one'])" in user and "| changed by: base_more (implied_ids)" in user
+    assert "implies=[])" in source.ask(
+        "odoo_security", target="base.group_user", version="19.0", installed_modules=["base"]
+    )
+    system = source.ask("odoo_security", target="base_more.group_system", version="19.0")
+    assert "**Administrator** (category=``, implies=[])" in system and "| changed by: web (implied_ids)" in system
+
+
+def test_rules_in_a_csv_file(source: Source):
+    rows = (
+        '"id","model_id/id","name","active","perm_create","perm_unlink","perm_read","perm_write","domain_force","groups/id"\n'
+        '"own_tours","model_tour","own tours","True","True","True","False","True",'
+        "\"[('user_id','=', user.id)]\",\"base.group_user,group_guide\"\n"
+    )
+    model = "from odoo import models\nclass Tour(models.Model):\n    _name = 'tour'\n"
+    files = {"models/t.py": model, "security/ir.rule-tours.csv": rows, "data/tour.csv": "id,name\na,b\n"}
+    source.module("web_tour", ["base"], files)
+    source.build().close()
+    answer = source.ask("odoo_security", target="tour", version="19.0")
+    assert (
+        '- Rule `web_tour.own_tours` on `tour` (groups=["base.group_user","web_tour.group_guide"], for `WCU`): '
+        "`[('user_id','=', user.id)]`" in answer
+    )
 
 
 def test_a_menu_and_an_action_that_are_changed_later(source: Source):

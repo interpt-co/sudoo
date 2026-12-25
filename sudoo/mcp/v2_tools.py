@@ -652,13 +652,15 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             lines.append("")
 
         if sec["acls"]:
-            lines.append(f"## Access Rights (`ir.model.access.csv`, {len(sec['acls'])})")
+            written = "`ir.access` with a group" if db.has_joined_access else "`ir.model.access.csv`"
+            lines.append(f"## Access Rights ({written}, {len(sec['acls'])})")
             lines.append(PERMISSION_LETTERS)
             lines.extend(access_line(acl) for acl in sec["acls"])
             lines.append("")
 
         if sec["rules"]:
-            lines.append(f"## Record Rules (`ir.rule`, {len(sec['rules'])})")
+            written = "`ir.access` with a domain or without a group" if db.has_joined_access else "`ir.rule`"
+            lines.append(f"## Record Rules ({written}, {len(sec['rules'])})")
             lines.append(f"A rule counts for the actions named after `for`. {PERMISSION_LETTERS}")
             lines.extend(rule_line(rule) for rule in sec["rules"])
             lines.append("")

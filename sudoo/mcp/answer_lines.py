@@ -38,18 +38,23 @@ def _changes(row: dict[str, Any]) -> str:
     return f" | changed by: {', '.join(found)}" if found else ""
 
 
+def _one_line(domain: str) -> str:
+    return " ".join(domain.split())
+
+
 def access_line(acl: dict[str, Any]) -> str:
+    some = f", **only for the records in** `{_one_line(acl['domain'])}`" if acl.get("domain") else ""
     return (
         f"- `{acl['xml_id']}`: model=`{acl['model_name']}` group=`{acl['group_xml_id'] or 'ALL'}` "
-        f"perms=`{_permissions(acl)}`{_state(acl)}"
+        f"perms=`{_permissions(acl)}`{some}{_state(acl)}{_changes(acl)}"
     )
 
 
 def rule_line(rule: dict[str, Any]) -> str:
-    scope = "GLOBAL" if rule["is_global"] else f"groups={rule['groups_json']}"
+    scope = "GLOBAL, limits everyone" if rule["is_global"] else f"groups={rule['groups_json']}"
     return (
         f"- Rule `{rule['xml_id']}` on `{rule['model_name']}` ({scope}, for `{_permissions(rule)}`{_state(rule)}): "
-        f"`{rule['domain_force']}` (`{rule['file_path']}`){_changes(rule)}"
+        f"`{_one_line(rule['domain_force'])}` (`{rule['file_path']}`){_changes(rule)}"
     )
 
 

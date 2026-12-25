@@ -112,6 +112,7 @@ def check_access(module: ModuleSource, scope: ModuleScope, vnum: float, report: 
     """Check that the access files load, and that every new model has a row in one of them."""
     data_files = [Path(rel).as_posix() for rel in module.data_files]
     covered: set[str] = set()
+    needs_group = vnum >= 20.0  # a row without one limits everyone there and lets nobody in
     for position, rel in enumerate(data_files):
         path = module.path / rel
         if _csv_model(path) not in _ACCESS_FILES or not path.is_file():
@@ -131,17 +132,14 @@ def check_access(module: ModuleSource, scope: ModuleScope, vnum: float, report: 
         except Exception as exc:
             report.add("critical", "security", rel, 1, f"Invalid CSV: {exc}")
             continue
-        covered.update(row.model for row in rows)
+        covered.update(row.model for row in rows if row.group or not needs_group)
         _check_access_groups(module, scope, rows, rel, data_files[position + 1 :], report)
 
     for src in module.xml_files:
         for rec in src.tree.iter("record") if src.tree is not None else ():
-            if rec.get("model") in _ACCESS_FILES:
-                covered.update(
-                    model_of_ref(f.get("ref") or f.text or "").strip().replace(".", "_")
-                    for f in rec.findall("field")
-                    if f.get("name") == "model_id"
-                )
+            values = {f.get("name"): (f.get("ref") or f.text or "").strip() for f in rec.findall("field")}
+            if rec.get("model") in _ACCESS_FILES and (values.get("group_id") or not needs_group):
+                covered.add(model_of_ref(values.get("model_id", "")).replace(".", "_"))
 
     expected = "security/ir.access.csv" if vnum >= 20.0 else "security/ir.model.access.csv"
     for name in sorted({c.name for c in module.model_classes if c.defines_model and c.kind != "AbstractModel"}):

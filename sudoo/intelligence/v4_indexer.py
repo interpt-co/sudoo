@@ -156,8 +156,8 @@ def _read_data_files(
     for name in dict.fromkeys(manifest["data"]):
         path = addon_dir / name
         file_rel = f"{rel_addon_root}/{name}"
-        if path.name in ("ir.model.access.csv", "ir.access.csv") and path.is_file():
-            records.add_access_file(path, module_name, file_rel)
+        if path.suffix == ".csv" and path.is_file():
+            records.add_csv(path, module_name, file_rel)
         elif path.suffix == ".xml":
             try:
                 root = etree.parse(str(path)).getroot()

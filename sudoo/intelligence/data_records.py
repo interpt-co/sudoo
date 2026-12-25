@@ -32,7 +32,7 @@ ARTIFACT_KINDS: dict[str, str] = {
 }
 _SECURITY_MODELS = {"ir.model.access", "ir.access", "ir.rule", "res.groups", "res.groups.privilege"}
 # Fields with a list of user groups. A change can add to the list or take from it.
-_GROUP_LISTS = {"groups", "implied_ids", "group_ids", "groups_id"}
+_GROUP_LISTS = {"groups", "implied_ids", "implied_by_ids", "group_ids", "groups_id"}
 _PERMISSIONS = ("perm_read", "perm_write", "perm_create", "perm_unlink")
 _COMMANDS = {2: "remove", 3: "remove", 4: "add", 5: "set", 6: "set"}
 _COMMAND_NAMES = {"delete": "remove", "unlink": "remove", "link": "add", "clear": "set", "set": "set"}
@@ -61,18 +61,28 @@ class RecordCollector:
             if xml_id and (model in _SECURITY_MODELS or model in ARTIFACT_KINDS):
                 values = self._menu_values(node, module) if node.tag == "menuitem" else _record_values(node, module)
                 self._add(model, xml_id, module, file_path, values)
+                self._add_implied(qualify_xml_id(xml_id, module), values.get("implied_by_ids", []), module, file_path)
 
-    def add_access_file(self, path: Path, module: str, file_path: str) -> None:
-        """Read `ir.model.access.csv`, or `ir.access.csv` as Odoo 20.0 has it."""
+    def _add_implied(self, group: str, commands: list[list[Any]], module: str, file_path: str) -> None:
+        """From 19.0 a group can also name the groups that imply it, which changes those other groups."""
+        for action, others in commands:
+            for other in others:
+                if ("res.groups", other) in self._records:  # Odoo loads a group before anything points to it
+                    change = {"implied_ids": [["remove" if action == "remove" else "add", [group]]]}
+                    self._add("res.groups", other, module, file_path, change)
+
+    def add_csv(self, path: Path, module: str, file_path: str) -> None:
+        """Read a CSV file. Its name is the model: `ir.model.access.csv`, `ir.rule.csv`, or `ir.access-more.csv`."""
+        model = path.stem.partition("-")[0]
+        if model not in _SECURITY_MODELS and model not in ARTIFACT_KINDS:
+            return
         with path.open(encoding="utf-8", errors="replace", newline="") as lines:
             for row in csv.DictReader(lines):
-                values = {
-                    key.replace("/id", "").replace(":id", ""): (text or "").strip() for key, text in row.items() if key
-                }
+                values = dict(
+                    _csv_value(column, (text or "").strip(), module) for column, text in row.items() if column
+                )
                 if xml_id := values.pop("id", ""):
-                    if values.get("group_id"):
-                        values["group_id"] = qualify_xml_id(values["group_id"], module)
-                    self._add(path.stem, xml_id, module, file_path, values)
+                    self._add(model, xml_id, module, file_path, values)
 
     def _add(self, model: str, xml_id: str, module: str, file_path: str, values: dict[str, Any]) -> None:
         self._records.setdefault((model, qualify_xml_id(xml_id, module)), []).append((module, file_path, values))
@@ -123,7 +133,8 @@ class RecordCollector:
             else:
                 about_model = {"model_name": _model_name(values.get("model_id", ""), names)}
                 if model != "ir.rule":
-                    tables["security_access"].append({**place, **about_model, **access_columns(values)})
+                    row = {**place, "changes_json": changes, **about_model, **access_columns(values)}
+                    tables["security_access"].append(row)
                 if model == "ir.rule" or (
                     model == "ir.access" and (values.get("domain") or not values.get("group_id"))
                 ):
@@ -135,23 +146,35 @@ def merge_values(definitions: Iterable[Definition]) -> dict[str, Any]:
     """The fields of a record after all these definitions."""
     merged: dict[str, Any] = {}
     for _module, _file, values in definitions:
-        for name, value in values.items():
-            merged[name] = _with_commands(merged.get(name, []), value) if name in _GROUP_LISTS else value
+        merged = _with_change(merged, values)
     return merged
+
+
+def _with_change(record: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
+    lists = {name: _with_commands(record.get(name, []), values[name]) for name in values if name in _GROUP_LISTS}
+    return {**record, **values, **lists}
 
 
 def for_modules(row: dict[str, Any], installed: frozenset[str] | None) -> dict[str, Any]:
     """A row of the index as it is when only these modules are installed, with the changes that then count.
 
-    `changes` has the module and the changed fields of every later definition.
+    `changes` has the modules that changed the record of another one, with the fields that are different since then.
     """
     definitions: list[Definition] = [tuple(item) for item in json.loads(row.get("changes_json") or "[]")]
     active = [item for item in definitions if installed is None or item[0] in installed]
-    result = {**row, "changes": [(module, sorted(values)) for module, _file, values in active[1:]]}
+    values: dict[str, Any] = {}
+    changes = []
+    for module, _file, change in active:
+        before, values = values, _with_change(values, change)
+        # Every module has an id of its own for the same model: `model_hr_job` in hr and in hr_recruitment.
+        different = sorted(name for name in change if values[name] != before.get(name) and name != "model_id")
+        if different and module != row["source_module"]:
+            changes.append((module, different))
+    result = {**row, "changes": changes}
     if len(active) < len(definitions):
-        values = merge_values(active)
-        result.update(rule_columns(values) if "domain_force" in row else group_columns(values))
-        result["name"] = values.get("name") or row["name"]
+        is_rule, is_access = "domain_force" in row, "group_xml_id" in row
+        columns = rule_columns if is_rule else access_columns if is_access else group_columns
+        result.update(columns(values), name=values.get("name") or row["name"])
     return result
 
 
@@ -162,6 +185,7 @@ def access_columns(values: dict[str, Any]) -> dict[str, Any]:
         permissions = {name: int(_is_on(values.get(name, "0"))) for name in _PERMISSIONS}
     return {
         "group_xml_id": _target(values.get("group_id")),
+        "domain": values.get("domain", ""),  # only in `ir.access` of Odoo 20.0
         "active": int(_is_on(values.get("active", "1"))),
         **permissions,
     }
@@ -217,6 +241,14 @@ def _record_values(record: etree._Element, module: str) -> dict[str, Any]:
             values[name] = text or " ".join("".join(item.itertext()).split())
     values.pop("", None)
     return values
+
+
+def _csv_value(column: str, text: str, module: str) -> tuple[str, Any]:
+    """The field and the value of a cell. `group_id/id` and `group_id:id` have the external id of another record."""
+    name, _, part = column.replace(":", "/").partition("/")
+    if name in _GROUP_LISTS:
+        return name, [["set", [qualify_xml_id(one.strip(), module) for one in text.split(",") if one.strip()]]]
+    return name, f"ref({qualify_xml_id(text, module)})" if part == "id" and text else text
 
 
 def _commands(code: str, module: str) -> list[list[Any]]:
