@@ -8,4 +8,8 @@ Email **security@interpt.co** with details and reproduction steps. We will ackno
 
 ## Snapshot Integrity
 
-Official Community SQLite v4 snapshots downloaded by `sudoo snapshot pull` are verified against `SHA256SUMS.txt` published alongside each `snapshots-v4` GitHub Release.
+Official Community SQLite v4 snapshots downloaded by `sudoo snapshot pull` are verified against `SHA256SUMS.txt` published alongside each `snapshots-v4` GitHub Release. A download that cannot be verified is refused.
+
+## Network Mode
+
+By default the server talks only to the assistant that started it (`stdio`). Over HTTP (`streamable-http`, `sse`) it listens on `127.0.0.1` and does not start without `SUDOO_MCP_PASSWORD`; every request needs it as `Authorization: Bearer <password>`.

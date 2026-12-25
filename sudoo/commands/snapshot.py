@@ -1,152 +1,37 @@
-"""Snapshot management commands — build and inspect pre-built version snapshots."""
+"""Commands for the data of an Odoo version (a snapshot): build it, download it, look at it."""
 
 from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.markup import escape
 
+from sudoo.exceptions import SnapshotError
+from sudoo.utils.local_data import snapshot_folder, source_folder, sudoo_command, version_folders
 from sudoo.utils.terminal import console, error, info, success, warning
 
 
-def build(
-    version: Annotated[str, typer.Argument(help="Odoo version to snapshot (e.g. '19.0')")],
-    source: Annotated[str, typer.Option("--source", "-s", help="Path to Odoo source root")] = "",
-    output: Annotated[str, typer.Option("--output", "-o", help="Output directory")] = ".cache/snapshots",
-    upgrade_path: Annotated[str, typer.Option("--upgrade-path", "-u", help="Path to upgrade scripts root")] = "",
-) -> None:
-    """Build a version snapshot from Odoo source."""
-    from sudoo.config import get_config
-    from sudoo.intelligence.snapshot import SnapshotBuilder, SnapshotStore
-
-    source_path = Path(source) if source else get_config().odoo_source_path
-    if not source_path or not source_path.is_dir():
-        error(f"Odoo source not found at: {source_path}")
-        raise typer.Exit(1)
-
-    version_path = source_path / version
-    if not version_path.is_dir():
-        error(f"Version directory not found: {version_path}")
-        available = [d.name for d in source_path.iterdir() if d.is_dir() and d.name[0].isdigit()]
-        if available:
-            info(f"Available: {', '.join(sorted(available))}")
-        raise typer.Exit(1)
-
-    up_path = Path(upgrade_path) if upgrade_path else None
-    if up_path and not up_path.is_dir():
-        error(f"Upgrade path not found: {up_path}")
-        raise typer.Exit(1)
-
-    output_dir = Path(output)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    output_file = output_dir / f"{version}.json"
-
-    info(f"Building snapshot for {version} from {version_path}...")
-    if up_path:
-        info(f"Including migration reports from {up_path}")
-
-    builder = SnapshotBuilder()
-    snapshot = builder.build(version_path, version, upgrade_path=up_path)
-
-    store = SnapshotStore()
-    store.save(snapshot, output_file)
-
-    size_mb = output_file.stat().st_size / (1024 * 1024)
-    reports_msg = f", Migration Reports: {len(snapshot.migration_reports)}" if snapshot.migration_reports else ""
-    success(
-        f"Snapshot saved: {output_file} ({size_mb:.1f} MB)\n"
-        f"  Models: {len(snapshot.models)}, Views: {len(snapshot.views)}, "
-        f"Modules: {len(snapshot.modules)}{reports_msg}"
+def _source_of(version: str, source: Path) -> Path:
+    folder = source / version
+    if (folder / "odoo" / "addons").is_dir():
+        return folder
+    raise SnapshotError(
+        f"There is no source of Odoo {version} in {source}: the folder {folder / 'odoo' / 'addons'} is missing. "
+        f"Put Odoo into {folder / 'odoo'} and, with a licence, Enterprise into {folder / 'enterprise'}. "
+        f"Versions in {source}: {', '.join(version_folders(source)) or 'none'}."
     )
-
-
-def build_all(
-    source: Annotated[str, typer.Option("--source", "-s", help="Path to Odoo source root")] = "",
-    output: Annotated[str, typer.Option("--output", "-o", help="Output directory")] = ".cache/snapshots",
-    upgrade_path: Annotated[str, typer.Option("--upgrade-path", "-u", help="Path to upgrade scripts root")] = "",
-) -> None:
-    """Build snapshots for all found versions."""
-    from sudoo.config import get_config
-    from sudoo.intelligence.snapshot import SnapshotBuilder, SnapshotStore
-
-    source_path = Path(source) if source else get_config().odoo_source_path
-    if not source_path or not source_path.is_dir():
-        error(f"Odoo source not found at: {source_path}")
-        raise typer.Exit(1)
-
-    up_path = Path(upgrade_path) if upgrade_path else None
-    if up_path and not up_path.is_dir():
-        error(f"Upgrade path not found: {up_path}")
-        raise typer.Exit(1)
-
-    output_dir = Path(output)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    versions = sorted(d.name for d in source_path.iterdir() if d.is_dir() and d.name[0].isdigit() and "." in d.name)
-
-    if not versions:
-        error(f"No version directories found in {source_path}")
-        raise typer.Exit(1)
-
-    if up_path:
-        info(f"Including migration reports from {up_path}")
-
-    builder = SnapshotBuilder()
-    store = SnapshotStore()
-
-    for version in versions:
-        version_path = source_path / version
-        info(f"Building snapshot for {version}...")
-        try:
-            snapshot = builder.build(version_path, version, upgrade_path=up_path)
-            output_file = output_dir / f"{version}.json"
-            store.save(snapshot, output_file)
-            size_mb = output_file.stat().st_size / (1024 * 1024)
-            reports_msg = f", {len(snapshot.migration_reports)} reports" if snapshot.migration_reports else ""
-            success(
-                f"  {version}: {len(snapshot.models)} models, "
-                f"{len(snapshot.views)} views ({size_mb:.1f} MB){reports_msg}"
-            )
-        except Exception as e:
-            error(f"  {version}: failed — {e}")
-
-    success(f"Built {len(versions)} snapshots in {output_dir}")
-
-
-def info_cmd(
-    path: Annotated[str, typer.Argument(help="Path to a snapshot JSON file")],
-) -> None:
-    """Show info about a snapshot file."""
-    from sudoo.intelligence.snapshot import SnapshotStore
-
-    snapshot_path = Path(path)
-    if not snapshot_path.is_file():
-        error(f"Snapshot file not found: {snapshot_path}")
-        raise typer.Exit(1)
-
-    store = SnapshotStore()
-    try:
-        snapshot = store.load(snapshot_path)
-    except Exception as e:
-        error(f"Failed to load snapshot: {e}")
-        raise typer.Exit(1)
-
-    size_mb = snapshot_path.stat().st_size / (1024 * 1024)
-
-    console.print(f"[bold]Snapshot: {snapshot.version}[/bold]")
-    console.print(f"  File: {snapshot_path} ({size_mb:.1f} MB)")
-    console.print(f"  Models: {len(snapshot.models)}")
-    console.print(f"  Views: {len(snapshot.views)}")
-    console.print(f"  Controllers: {len(snapshot.controllers)}")
-    console.print(f"  Data Records: {len(snapshot.data_records)}")
-    console.print(f"  Modules: {len(snapshot.modules)}")
 
 
 def build_v4(
     versions: Annotated[list[str], typer.Argument(help="Odoo version(s) to index (e.g. 18.0 19.0 20.0)")],
-    source: Annotated[str, typer.Option("--source", "-s", help="Path to Odoo source root")] = "",
+    source: Annotated[
+        str,
+        typer.Option("--source", "-s", help="Folder with one folder per Odoo version (default: ODOO_SOURCE_PATH)"),
+    ] = "",
     output: Annotated[
-        str, typer.Option("--output", "-o", help="Output directory for SQLite v4 files")
-    ] = ".cache/snapshots_v4",
+        str,
+        typer.Option("--output", "-o", help="Folder for the data (default: the one that the server reads)"),
+    ] = "",
     upgrade_util: Annotated[str, typer.Option("--upgrade-util", help="Optional path to upgrade-util/src")] = "",
     community_only: Annotated[
         bool,
@@ -154,13 +39,15 @@ def build_v4(
     ] = False,
 ) -> None:
     """Build full-stack direct-query SQLite v4 snapshots (models, views, RNG, OWL/JS, security, routes, FTS5)."""
-    from sudoo.config import get_config
     from sudoo.intelligence.v4_indexer import build_v4_snapshot
 
-    source_path = Path(source).expanduser() if source else get_config().odoo_source_path
-    if not source_path or not source_path.is_dir():
-        error(f"Odoo source not found at: {source_path}")
-        raise typer.Exit(1)
+    source_path = Path(source).expanduser() if source else source_folder()
+    if source_path is None:
+        raise SnapshotError(
+            "There is no folder with the Odoo source. Name it with --source or ODOO_SOURCE_PATH. It has one folder "
+            "per version, for example 19.0/odoo and, with a licence, 19.0/enterprise."
+        )
+    folders = {version: _source_of(version, source_path) for version in versions}
 
     uu_path = None
     if not community_only:
@@ -168,24 +55,19 @@ def build_v4(
         if cand_uu.is_dir():
             uu_path = cand_uu
 
-    output_dir = Path(output).expanduser()
-    output_dir.mkdir(parents=True, exist_ok=True)
-
+    output_dir = Path(output).expanduser() if output else snapshot_folder()
     edition_label = "Community-only" if community_only else "full"
-    for v in versions:
-        vdir = source_path / v
-        if not vdir.is_dir():
-            error(f"Version directory not found: {vdir}")
-            continue
+    for v, vdir in folders.items():
         out_file = output_dir / f"{v}.sqlite"
         info(f"Building {edition_label} SQLite v4 snapshot for Odoo {v} from {vdir}...")
         stats = build_v4_snapshot(vdir, v, out_file, upgrade_util_dir=uu_path, community_only=community_only)
         size_mb = out_file.stat().st_size / (1024 * 1024)
         success(
-            f"  {v}.sqlite ({size_mb:.1f} MB in {stats['elapsed_s']}s): "
+            f"  {out_file} ({size_mb:.1f} MB in {stats['elapsed_s']}s): "
             f"{stats['models']} models, {stats['views']} views, {stats['js_components']} OWL/JS, "
             f"{stats['security_access']} ACLs, {stats['routes']} routes, {stats['rng_schemas']} RNG schemas"
         )
+    info("An assistant that is open now uses the new data after it is started again.")
 
 
 def pull(
@@ -196,7 +78,7 @@ def pull(
     all_versions: Annotated[bool, typer.Option("--all", help="Download all published Community versions")] = False,
     output: Annotated[
         str,
-        typer.Option("--output", "-o", help="Target snapshot cache directory (default: ~/.cache/sudoo/snapshots_v4)"),
+        typer.Option("--output", "-o", help="Folder for the data (default: the one that the server reads)"),
     ] = "",
     force: Annotated[bool, typer.Option("--force", "-f", help="Re-download even if file already exists")] = False,
     base_url: Annotated[str, typer.Option("--base-url", help="Override release download base URL")] = "",
@@ -206,8 +88,6 @@ def pull(
     ] = False,
 ) -> None:
     """Download pre-built Community SQLite v4 snapshots from GitHub Releases."""
-    import os
-
     from sudoo.intelligence.snapshot_downloader import (
         PUBLISHED_COMMUNITY_VERSIONS,
         download_v4_snapshot,
@@ -215,24 +95,14 @@ def pull(
     from sudoo.intelligence.v4_store import V4_DATA_REVISION, V4SnapshotDB
 
     targets = list(PUBLISHED_COMMUNITY_VERSIONS) if all_versions else (list(versions) if versions else ["18.0", "19.0"])
-    if output:
-        cache_dir = Path(output).expanduser()
-    elif os.environ.get("SUDOO_CACHE_DIR"):
-        cache_dir = Path(os.environ["SUDOO_CACHE_DIR"]).expanduser()
-    else:
-        xdg = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-        cache_dir = xdg / "sudoo" / "snapshots_v4"
+    cache_dir = Path(output).expanduser() if output else snapshot_folder()
 
     for v in targets:
         info(f"Pulling Odoo {v} Community SQLite v4 snapshot -> {cache_dir}...")
-        try:
-            path = download_v4_snapshot(v, cache_dir, base_url=base_url or None, force=force)
-            size_mb = path.stat().st_size / (1024 * 1024)
-            db = V4SnapshotDB(path)
-            db.close()
-        except Exception as exc:  # noqa: BLE001
-            error(f"  Failed for Odoo {v}: {exc}")
-            raise typer.Exit(1)
+        path = download_v4_snapshot(v, cache_dir, base_url=base_url or None, force=force)
+        size_mb = path.stat().st_size / (1024 * 1024)
+        db = V4SnapshotDB(path)
+        db.close()
         if db.data_revision >= V4_DATA_REVISION:
             success(f"  {path.name} ready ({size_mb:.1f} MB)")
             continue
@@ -246,3 +116,34 @@ def pull(
             error(message)
             raise typer.Exit(1)
         warning(f"{message} It works, but some answers about views are less exact.")
+
+
+def info_cmd(
+    path: Annotated[
+        Path | None, typer.Argument(help="A .sqlite file. Without it: all data that the server has.")
+    ] = None,
+) -> None:
+    """Show which Odoo versions there is data for, and what is in it."""
+    files = [path] if path else sorted(snapshot_folder().glob("*.sqlite"))
+    if not files:
+        info(f"There is no data in {snapshot_folder()} yet. `{sudoo_command()} snapshot pull 19.0` downloads some.")
+    for file in files:
+        _show(file)
+
+
+def _show(path: Path) -> None:
+    import sqlite3
+
+    from sudoo.intelligence.v4_store import V4_DATA_REVISION, V4SnapshotDB
+
+    try:
+        db = V4SnapshotDB(path)
+    except (sqlite3.Error, ValueError) as exc:
+        raise SnapshotError(f"{path} is not a snapshot that this version of sudoo can read ({exc}).") from exc
+    size_mb = path.stat().st_size / (1024 * 1024)
+    age = "current data" if db.data_revision >= V4_DATA_REVISION else f"older data, `{db.update_command}` renews it"
+    edition = "Community" if db.is_community else "Community and Enterprise"
+    console.print(f"[bold]Odoo {escape(db.version)}[/bold] ({edition}, {escape(age)})")
+    console.print(f"  File: {escape(str(path))} ({size_mb:.1f} MB, built {db.built_at[:10]})")
+    console.print(f"  {', '.join(f'{count} {what}' for what, count in db.stats().items())}")
+    db.close()

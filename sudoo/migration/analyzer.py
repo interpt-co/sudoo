@@ -39,8 +39,10 @@ class MigrationReport:
         console.print(f"\n[bold]Migration Analysis: {self.module_name}[/bold]")
         console.print(f"[dim]{self.from_version} -> {self.to_version}[/dim]\n")
 
+        # The list is short, so an empty report is not a proof.
+        advice = f"Your assistant finds more with the tool odoo_check_module, for version {self.to_version}."
         if not self.impacts:
-            console.print("[green]No migration impacts detected.[/green]")
+            console.print(f"Nothing in this module is in the list of known changes. {advice}")
             return
 
         # Group by severity
@@ -65,15 +67,16 @@ class MigrationReport:
 
         auto_fixable = sum(1 for i in self.impacts if i.auto_fixable)
         console.print(f"\n[dim]Total: {len(self.impacts)} impacts ({auto_fixable} auto-fixable)[/dim]")
+        console.print(f"These are the changes that are in the list of known changes. {advice}")
 
 
 def _print_impact(console, impact: MigrationImpact) -> None:
     """Print a single impact."""
     prefix = "[auto]" if impact.auto_fixable else "[manual]"
     location = f" ({impact.file}:{impact.line})" if impact.file else ""
-    console.print(f"  {prefix} [{impact.category}] {impact.description}{location}")
+    console.print(f"  {prefix} [{impact.category}] {impact.description}{location}", markup=False)
     if impact.fix_description:
-        console.print(f"    Fix: {impact.fix_description}")
+        console.print(f"    Fix: {impact.fix_description}", markup=False)
 
 
 class MigrationAnalyzer:

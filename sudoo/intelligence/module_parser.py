@@ -205,7 +205,7 @@ def parse_manifest(module_path: Path) -> ManifestData:
     if not manifest_file.is_file():
         raise SudooError(f"No manifest found in {module_path}")
 
-    source = manifest_file.read_text()
+    source = manifest_file.read_text(errors="replace")
     try:
         tree = ast.parse(source)
     except SyntaxError as e:
@@ -224,12 +224,12 @@ def _dict_node_to_manifest(node: ast.Dict) -> ManifestData:
     manifest = ManifestData()
 
     for key, value in zip(node.keys, node.values):
-        if not isinstance(key, (ast.Constant, ast.Str)):
+        if not isinstance(key, ast.Constant):
             continue
-        key_str = key.value if isinstance(key, ast.Constant) else key.s
+        key_str = key.value
 
-        if isinstance(value, (ast.Constant, ast.Str)):
-            val = value.value if isinstance(value, ast.Constant) else value.s
+        if isinstance(value, ast.Constant):
+            val = value.value
             if key_str == "name":
                 manifest.name = str(val)
             elif key_str == "version":
@@ -254,21 +254,14 @@ def _dict_node_to_manifest(node: ast.Dict) -> ManifestData:
         elif isinstance(value, ast.List):
             items = []
             for elt in value.elts:
-                if isinstance(elt, (ast.Constant, ast.Str)):
-                    items.append(elt.value if isinstance(elt, ast.Constant) else elt.s)
+                if isinstance(elt, ast.Constant):
+                    items.append(elt.value)
             if key_str == "depends":
                 manifest.depends = items
             elif key_str == "data":
                 manifest.data = items
             elif key_str == "demo":
                 manifest.demo = items
-
-        elif isinstance(value, ast.NameConstant if hasattr(ast, "NameConstant") else ast.Constant):
-            val = value.value
-            if key_str == "installable":
-                manifest.installable = bool(val)
-            elif key_str == "auto_install":
-                manifest.auto_install = bool(val)
 
     return manifest
 
@@ -327,20 +320,20 @@ def _parse_class_as_model(node: ast.ClassDef, source_file: str) -> ModelDef | No
                 if not isinstance(target, ast.Name):
                     continue
 
-                if target.id == "_name" and isinstance(item.value, (ast.Constant, ast.Str)):
-                    model_name = item.value.value if isinstance(item.value, ast.Constant) else item.value.s
+                if target.id == "_name" and isinstance(item.value, ast.Constant):
+                    model_name = item.value.value
 
-                elif target.id == "_description" and isinstance(item.value, (ast.Constant, ast.Str)):
-                    description = item.value.value if isinstance(item.value, ast.Constant) else item.value.s
+                elif target.id == "_description" and isinstance(item.value, ast.Constant):
+                    description = item.value.value
 
                 elif target.id == "_inherit":
-                    if isinstance(item.value, (ast.Constant, ast.Str)):
-                        val = item.value.value if isinstance(item.value, ast.Constant) else item.value.s
+                    if isinstance(item.value, ast.Constant):
+                        val = item.value.value
                         inherit = [val]
                     elif isinstance(item.value, ast.List):
                         for elt in item.value.elts:
-                            if isinstance(elt, (ast.Constant, ast.Str)):
-                                inherit.append(elt.value if isinstance(elt, ast.Constant) else elt.s)
+                            if isinstance(elt, ast.Constant):
+                                inherit.append(elt.value)
 
                 elif target.id == "_inherits" and isinstance(item.value, ast.Dict):
                     inherits = _parse_inherits_dict(item.value)
@@ -384,9 +377,7 @@ def _parse_field_call(field_name: str, call: ast.Call) -> FieldDef | None:
     attrs: dict = {}
 
     for kw in call.keywords:
-        if kw.arg and isinstance(kw.value, (ast.Constant, ast.Str)):
-            attrs[kw.arg] = kw.value.value if isinstance(kw.value, ast.Constant) else kw.value.s
-        elif kw.arg and isinstance(kw.value, (ast.NameConstant if hasattr(ast, "NameConstant") else ast.Constant)):
+        if kw.arg and isinstance(kw.value, ast.Constant):
             attrs[kw.arg] = kw.value.value
         elif kw.arg in ("compute", "inverse", "domain"):
             attrs[kw.arg] = ast.unparse(kw.value)  # not a text but code: `domain=[("type", "=", "bank")]`
@@ -396,8 +387,8 @@ def _parse_field_call(field_name: str, call: ast.Call) -> FieldDef | None:
     string = ""
     selection_keys: list[str] = []
     relational_types = {"Many2one", "One2many", "Many2many"}
-    if call.args and isinstance(call.args[0], (ast.Constant, ast.Str)):
-        first_arg = call.args[0].value if isinstance(call.args[0], ast.Constant) else call.args[0].s
+    if call.args and isinstance(call.args[0], ast.Constant):
+        first_arg = call.args[0].value
         if field_type in relational_types:
             comodel_name = comodel_name or first_arg
         elif field_type != "Selection":
@@ -452,9 +443,9 @@ def _parse_inherits_dict(node: ast.Dict) -> dict[str, str]:
     """Parse _inherits = {"res.partner": "partner_id"} into {model: field} dict."""
     result: dict[str, str] = {}
     for key, value in zip(node.keys, node.values):
-        if isinstance(key, (ast.Constant, ast.Str)) and isinstance(value, (ast.Constant, ast.Str)):
-            k = key.value if isinstance(key, ast.Constant) else key.s
-            v = value.value if isinstance(value, ast.Constant) else value.s
+        if isinstance(key, ast.Constant) and isinstance(value, ast.Constant):
+            k = key.value
+            v = value.value
             if isinstance(k, str) and isinstance(v, str):
                 result[k] = v
     return result
@@ -472,8 +463,8 @@ def _extract_decorator_args(func_node: ast.FunctionDef, decorator_name: str) -> 
         if isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute):
             if dec.func.attr == decorator_name:
                 for arg in dec.args:
-                    if isinstance(arg, (ast.Constant, ast.Str)):
-                        val = arg.value if isinstance(arg, ast.Constant) else arg.s
+                    if isinstance(arg, ast.Constant):
+                        val = arg.value
                         if isinstance(val, str):
                             args.append(val)
     return args
@@ -629,8 +620,6 @@ def _ast_to_str(node) -> str:
         return ""
     if isinstance(node, ast.Constant):
         return repr(node.value)
-    if isinstance(node, ast.Str):
-        return repr(node.s)
     if isinstance(node, ast.Name):
         return node.id
     if isinstance(node, ast.Attribute):
@@ -881,7 +870,7 @@ def parse_security(module_path: Path) -> list[SecurityRule]:
         return []
 
     rules: list[SecurityRule] = []
-    lines = csv_file.read_text().strip().split("\n")
+    lines = csv_file.read_text(errors="replace").strip().split("\n")
 
     for line in lines[1:]:  # Skip header
         parts = line.split(",")
@@ -937,8 +926,8 @@ def parse_controllers(module_path: Path) -> dict[str, ControllerDef]:
                 if isinstance(item, ast.Assign):
                     for target in item.targets:
                         if isinstance(target, ast.Name) and target.id == "_inherit":
-                            if isinstance(item.value, (ast.Constant, ast.Str)):
-                                inherit = item.value.value if isinstance(item.value, ast.Constant) else item.value.s
+                            if isinstance(item.value, ast.Constant):
+                                inherit = item.value.value
 
             routes: dict[str, RouteDef] = {}
 
@@ -994,27 +983,27 @@ def _extract_route_patterns(route_call: ast.Call) -> list[str]:
     """Extract URL patterns from @http.route('/path', ...)."""
     patterns: list[str] = []
     for arg in route_call.args:
-        if isinstance(arg, (ast.Constant, ast.Str)):
-            val = arg.value if isinstance(arg, ast.Constant) else arg.s
+        if isinstance(arg, ast.Constant):
+            val = arg.value
             if isinstance(val, str):
                 patterns.append(val)
         elif isinstance(arg, ast.List):
             for elt in arg.elts:
-                if isinstance(elt, (ast.Constant, ast.Str)):
-                    val = elt.value if isinstance(elt, ast.Constant) else elt.s
+                if isinstance(elt, ast.Constant):
+                    val = elt.value
                     if isinstance(val, str):
                         patterns.append(val)
     # Also check 'route' keyword arg
     for kw in route_call.keywords:
         if kw.arg == "route":
-            if isinstance(kw.value, (ast.Constant, ast.Str)):
-                val = kw.value.value if isinstance(kw.value, ast.Constant) else kw.value.s
+            if isinstance(kw.value, ast.Constant):
+                val = kw.value.value
                 if isinstance(val, str):
                     patterns.append(val)
             elif isinstance(kw.value, ast.List):
                 for elt in kw.value.elts:
-                    if isinstance(elt, (ast.Constant, ast.Str)):
-                        val = elt.value if isinstance(elt, ast.Constant) else elt.s
+                    if isinstance(elt, ast.Constant):
+                        val = elt.value
                         if isinstance(val, str):
                             patterns.append(val)
     return patterns
@@ -1026,21 +1015,21 @@ def _extract_route_kwargs(route_call: ast.Call) -> dict:
     for kw in route_call.keywords:
         if not kw.arg:
             continue
-        if kw.arg == "auth" and isinstance(kw.value, (ast.Constant, ast.Str)):
-            result["auth"] = kw.value.value if isinstance(kw.value, ast.Constant) else kw.value.s
+        if kw.arg == "auth" and isinstance(kw.value, ast.Constant):
+            result["auth"] = kw.value.value
         elif kw.arg == "methods" and isinstance(kw.value, ast.List):
             methods = []
             for elt in kw.value.elts:
-                if isinstance(elt, (ast.Constant, ast.Str)):
-                    val = elt.value if isinstance(elt, ast.Constant) else elt.s
+                if isinstance(elt, ast.Constant):
+                    val = elt.value
                     if isinstance(val, str):
                         methods.append(val)
             result["methods"] = methods
         elif kw.arg == "website":
-            if isinstance(kw.value, (ast.Constant, ast.NameConstant if hasattr(ast, "NameConstant") else ast.Constant)):
+            if isinstance(kw.value, ast.Constant):
                 result["website"] = bool(kw.value.value)
         elif kw.arg == "csrf":
-            if isinstance(kw.value, (ast.Constant, ast.NameConstant if hasattr(ast, "NameConstant") else ast.Constant)):
+            if isinstance(kw.value, ast.Constant):
                 result["csrf"] = bool(kw.value.value)
     return result
 

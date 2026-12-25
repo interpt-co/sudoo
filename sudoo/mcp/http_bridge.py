@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re
 import time
 from collections.abc import AsyncIterator
@@ -42,9 +41,10 @@ from sudoo.knowledge.playbooks import render_guide
 from sudoo.mcp.check_process import TooMuch, check_apart
 from sudoo.mcp.request_facts import detect_field, detect_model, place_for_field, screen_to_extend
 from sudoo.mcp.sent_modules import Checked, RefusedFiles
-from sudoo.mcp.server import SUPPORTED_VERSIONS, TOOL_PROFILES
+from sudoo.mcp.server import TOOL_PROFILES
 from sudoo.mcp.upgrade_plan import build_plan
 from sudoo.mcp.v2_tools import _V4_REG, V2_SUPPORTED_VERSIONS, V4Registry, register_v2_tools
+from sudoo.utils.local_data import snapshot_folder
 
 logger = logging.getLogger(__name__)
 
@@ -137,23 +137,10 @@ def _refusal(tool_name: str, schema: dict[str, Any], exc: ValidationError) -> di
     }
 
 
-def _resolve_v4_cache_dir(cache_dir: Path | None = None) -> Path:
-    if cache_dir is not None:
-        return cache_dir.expanduser()
-    env_dir = os.environ.get("SUDOO_CACHE_DIR", "").strip()
-    if env_dir:
-        return Path(env_dir).expanduser()
-    xdg = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    v4_dir = xdg / "sudoo" / "snapshots_v4"
-    if v4_dir.is_dir():
-        return v4_dir
-    return xdg / "sudoo" / "snapshots"
-
-
 def _available_v4_versions(cache_dir: Path) -> list[str]:
     if not cache_dir.is_dir():
         return []
-    return sorted(p.stem for p in cache_dir.glob("*.sqlite") if p.stem in SUPPORTED_VERSIONS)
+    return sorted(p.stem for p in cache_dir.glob("*.sqlite") if p.stem in V2_SUPPORTED_VERSIONS)
 
 
 def _norm_lang(raw: str) -> str:
@@ -219,7 +206,7 @@ _UNCLEAR = {
 def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
     """Build the FastAPI app bridging interpt Cloud Odoo Studio to sudoo-mcp v2."""
     app = FastAPI(title="sudoo-mcp HTTP bridge", version="2.0.0")
-    resolved_cache = _resolve_v4_cache_dir(cache_dir)
+    resolved_cache = cache_dir.expanduser() if cache_dir else snapshot_folder()
     kb = KnowledgeLoader()
     dbs: dict[str, V4SnapshotDB] = {}
 

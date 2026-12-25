@@ -41,10 +41,6 @@ class SudooConfig:
     system_odoo: bool = False  # Use system-installed odoo binary (no repos/venv)
     system_addons_path: str = ""  # Comma-separated addons paths for system mode
 
-    # LLM settings
-    anthropic_api_key: str = ""
-    llm_model: str = "claude-sonnet-4-5-20250929"
-
     # Knowledge base
     kb_path: Path = field(default_factory=lambda: SUDOO_CONFIG_DIR / "knowledge")
     odoo_source_path: Path = field(default_factory=lambda: Path("~/odoo").expanduser())
@@ -82,11 +78,6 @@ class SudooConfig:
         parser = ConfigParser()
         parser.read(config_file)
 
-        # Read anthropic API key from env var first, then config
-        api_key = os.environ.get("ANTHROPIC_API_KEY", "")
-        if not api_key:
-            api_key = parser.get("llm", "anthropic_api_key", fallback="")
-
         return cls(
             repos_path=Path(parser.get("paths", "odoo", fallback="~/odoo")).expanduser(),
             dump_path=Path(parser.get("paths", "dumps", fallback="~/odoo/dumps")).expanduser(),
@@ -100,8 +91,6 @@ class SudooConfig:
             default_port=parser.getint("odoo", "port", fallback=8069),
             system_odoo=parser.getboolean("odoo", "system_odoo", fallback=False),
             system_addons_path=parser.get("odoo", "addons_path", fallback=""),
-            anthropic_api_key=api_key,
-            llm_model=parser.get("llm", "model", fallback="claude-sonnet-4-5-20250929"),
             kb_path=Path(parser.get("knowledge", "path", fallback=str(SUDOO_CONFIG_DIR / "knowledge"))).expanduser(),
             odoo_source_path=Path(parser.get("knowledge", "odoo_source", fallback="~/odoo")).expanduser(),
             migration_util=parser.get("migration", "util", fallback="custom"),
@@ -143,11 +132,6 @@ class SudooConfig:
         if self.system_addons_path:
             odoo_section["addons_path"] = self.system_addons_path
         parser["odoo"] = odoo_section
-
-        parser["llm"] = {
-            "anthropic_api_key": self.anthropic_api_key,
-            "model": self.llm_model,
-        }
 
         parser["knowledge"] = {
             "path": str(self.kb_path),
