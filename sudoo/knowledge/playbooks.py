@@ -92,7 +92,7 @@ GOTCHA_RULES: tuple[GotchaRule, ...] = (
         severity="warning",
         topics=("orm", "migrations"),
         min_version="19.0",
-        keywords=("_sql_constraints", "Constraint", "UniqueIndex", "unique", "check"),
+        keywords=("_sql_constraints", "sql_constraints", "Constraint", "UniqueIndex", "unique", "check"),
         summary="Odoo 19.0+ replaces class-level _sql_constraints tuples with declarative models.Constraint / models.UniqueIndex / models.Index attributes.",
         wrong="_sql_constraints = [('code_uniq', 'unique(code)', 'Code must be unique!')]",
         right="_code_uniq = models.Constraint('unique (code)', 'Code must be unique!')",
@@ -596,8 +596,12 @@ TOPIC_ALIASES: dict[str, str] = {
 
 
 def resolve_topic(topic: str) -> str:
+    """The topic of a word, also when it is in the plural (`domains`) or in the singular (`controller`)."""
     key = topic.strip().lower()
-    return TOPIC_ALIASES.get(key, key)
+    for word in (key, key.removesuffix("s"), f"{key}s"):
+        if word in TOPIC_PLAYBOOKS or word in TOPIC_ALIASES:
+            return TOPIC_ALIASES.get(word, word)
+    return key
 
 
 # These keywords are also words in the names of models (`loyalty.card`, `ir.model.fields`), functions or fields that
@@ -649,7 +653,9 @@ def _has_keyword(text: str, keyword: str, models: tuple[str, ...]) -> bool:
     There the spelling counts: `fields.Domain` is the class, `mail.alias.domain` a model. And when the rule is about
     some models, the field of another model (`res.partner.category_id`) is not meant.
     """
-    if _stands_alone(text, keyword):
+    # People write "sql constraints" and "patches". But "groups" are user groups, and the rules are about grouping.
+    words = [keyword, f"{keyword}s", f"{keyword}es"] if keyword.isalpha() and keyword != "group" else [keyword]
+    if any(_stands_alone(text, word) for word in words):
         return True
     if "." in keyword or keyword in _COMMON_WORDS:
         return False

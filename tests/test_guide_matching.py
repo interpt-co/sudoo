@@ -32,6 +32,8 @@ def _ids(version: str = "19.0", **about) -> set[str]:
         "res.partner.category_id",
         "account.move.line.tax_ids",
         "res.partner.search",
+        # User groups are not about grouping records.
+        "security groups",
     ],
 )
 def test_a_warning_needs_a_word_that_means_the_same(query):
@@ -72,6 +74,29 @@ def test_a_warning_comes_with_its_word_or_model():
     assert "orm_sale_order_line_19" in _ids(query="//field[@name='order_line']/list/field[@name='tax_id']")
     assert "orm_stock_picking_move_ids_19" in _ids(query="stock.view_picking_form")
     assert "perf_no_nplus1" in _ids(query="avoid N+1")
+
+
+@pytest.mark.parametrize(
+    ("query", "warning"),
+    [
+        ("sql constraints", "orm_models_constraint_19"),
+        ("sql_constraints", "orm_models_constraint_19"),
+        ("migrate the SQL constraints", "orm_models_constraint_19"),
+        ("how do I write domains", "orm_fields_domain_19_20"),
+        ("widgets", "owl_field_registry_descriptor"),
+        ("OWL patches", "owl_patch_two_args"),
+        ("controllers and routes", "ctrl_jsonrpc_19"),
+        ("aggregates", "orm_private_read_group"),
+    ],
+)
+def test_a_warning_comes_with_the_plural_of_its_word(query, warning):
+    assert warning in _ids(query=query)
+
+
+def test_a_topic_is_known_in_the_singular_and_the_plural():
+    for word, topic in (("crons", "cron"), ("domains", "orm"), ("Widgets", "owl"), ("controller", "controllers")):
+        assert resolve_topic(word) == topic
+    assert resolve_topic("sql constraints") == "sql constraints"
 
 
 def test_a_warning_about_another_model_is_left_out():
