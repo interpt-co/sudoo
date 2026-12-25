@@ -414,7 +414,7 @@ def test_class_that_does_not_say_which_model_it_changes(odoo19, tmp_path):
 
 def test_renamed_field_gets_the_new_name(odoo19, tmp_path):
     def files(name: str) -> dict[str, str]:
-        related = f'taxes = fields.Many2many("account.tax", related="order_line.{name}")'
+        related = f'taxes = fields.Many2many(related="order_line.{name}")'
         changes = order_form(
             f"<xpath expr=\"//field[@name='order_line']//field[@name='{name}']\"/>",
             f'<field name="{name}" position="after"/>',
