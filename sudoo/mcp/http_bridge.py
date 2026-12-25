@@ -30,6 +30,7 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from sudoo.exceptions import KnowledgeError
 from sudoo.intelligence.deep_diff import DeepDiffEngine
 from sudoo.intelligence.sqlite_store import SQLiteSnapshotStore
 from sudoo.intelligence.v4_store import V4SnapshotDB
@@ -364,7 +365,7 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
         return {"ok": True, "tool": tool_name, "result": text, "elapsed_ms": elapsed_ms}
 
     @app.post("/v1/analyze")
-    def analyze(body: AnalyzeRequest) -> dict[str, Any]:
+    def analyze(body: AnalyzeRequest) -> Any:
         t0 = time.perf_counter()
         module_name = body.primary_module
         has_modules = body.has_named_modules
@@ -378,7 +379,10 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
 
         if is_upgrade:
             t_kb = time.perf_counter()
-            changes = kb.load(from_ver, to_ver)
+            try:
+                changes = kb.load(from_ver, to_ver)
+            except KnowledgeError as exc:
+                return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
             kb_ms = max(1, int((time.perf_counter() - t_kb) * 1000))
 
             core_model_lbl = {
@@ -505,6 +509,16 @@ def create_http_bridge_app(cache_dir: Path | None = None) -> FastAPI:
                     "it": f"Aggiorna il pattern XML `{old_v}` -> `{new_v}` per la compatibilità con Odoo {to_ver}.",
                 }.get(lang, f"Update XML view pattern ({old_v} -> {new_v}) for Odoo {to_ver}.")
 
+            if changes.gap_note:
+                missing = ", ".join(f"{old} -> {new}" for old, new in changes.missing_steps)
+                plan_items.append(
+                    {
+                        "severity": "warning",
+                        "title": f"No change list for {missing}",
+                        "detail": changes.gap_note,
+                        "locations": [],
+                    }
+                )
             for r in changes.field_renames:
                 plan_items.append(
                     {

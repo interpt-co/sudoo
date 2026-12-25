@@ -13,7 +13,7 @@ Odoo Studio creates customizations stored directly in the database. These are th
 | Server actions | `ir_actions_server` | Via `ir_model_data` |
 | Automated actions | `base_automation` | Via `ir_model_data` |
 | Window actions | `ir_act_window` | Via `ir_model_data` |
-| Record rules | `ir_rule` | Via `ir_model_data` |
+| Record rules | `ir_rule`, `ir_access` from 20.0 | Via `ir_model_data` |
 | Filters | `ir_filters` | Via `ir_model_data` |
 | Custom models | `ir_model` | `x_studio.*` or `state='manual'` |
 | Mail templates | `mail_template` | Via `ir_model_data` |

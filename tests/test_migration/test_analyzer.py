@@ -135,3 +135,32 @@ class TestMigrationAnalyzer:
         assert report.to_version == "18.0"
         assert report.module_info is not None
         assert report.knowledge is not None
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "told"),
+    [
+        ("16.0", "17.0", {"attrs / states"}),
+        ("17.0", "18.0", {"<tree>"}),
+        ("18.0", "19.0", {'<group expand="0" string="Group By"> in <search>'}),
+        ("16.0", "19.0", {"attrs / states", "<tree>", '<group expand="0" string="Group By"> in <search>'}),
+    ],
+)
+def test_a_view_is_only_asked_to_change_what_the_new_version_refuses(sample_module_for_migration, old, new, told):
+    (sample_module_for_migration / "views" / "sale_views.xml").write_text("""<odoo>
+    <record id="view_tree" model="ir.ui.view">
+        <field name="model">sale.order</field>
+        <field name="arch" type="xml">
+            <tree decoration-bf="amount_total"><field name="name" attrs="{'invisible': [('state', '=', 'done')]}"/></tree>
+        </field>
+    </record>
+    <record id="view_search" model="ir.ui.view">
+        <field name="model">sale.order</field>
+        <field name="arch" type="xml"><search><group expand="0" string="Group By"/></search></field>
+    </record>
+</odoo>""")
+    impacts = MigrationAnalyzer().analyze(sample_module_for_migration, old, new).impacts
+    found = {
+        i.description.split("still has ")[1].split(", now it is")[0] for i in impacts if i.category == "view_change"
+    }
+    assert found == told

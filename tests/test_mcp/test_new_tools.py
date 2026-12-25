@@ -300,7 +300,7 @@ class TestTraceFieldUsage:
         snap.get_model("sale.order")
         # partner_id has a domain, but we're checking if OTHER fields reference partner_id in their domains
         # In this fixture, partner_id itself has a domain but no other fields reference partner_id in domains
-        # This is still valid — the trace_field_usage tool collects all ref types
+        # This is still valid - the trace_field_usage tool collects all ref types
 
     def test_field_not_found(self, app_context):
         snap = app_context.get_snapshot("19.0")
@@ -419,11 +419,11 @@ class TestNewFormatters:
         from sudoo.mcp.formatters import format_field_usage
 
         refs = {
-            "depends": ["`_compute_amounts()` — @api.depends('partner_id')"],
+            "depends": ["`_compute_amounts()` - @api.depends('partner_id')"],
             "related": [],
             "views": ["`sale.view_order_form` (form)"],
             "domains": [],
-            "method_refs": ["`action_confirm()` — self.partner_id"],
+            "method_refs": ["`action_confirm()` - self.partner_id"],
         }
         result = format_field_usage("sale.order", "partner_id", refs, "19.0")
         assert "partner_id" in result
@@ -437,8 +437,10 @@ class TestNewFormatters:
         assert "sale" in result
         assert "base" in result
 
-    def test_format_version_conventions_none(self):
+    def test_format_version_conventions(self):
+        from sudoo.knowledge.loader import KnowledgeLoader
         from sudoo.mcp.formatters import format_version_conventions
 
-        result = format_version_conventions("19.0", None)
-        assert "No convention data" in result
+        result = format_version_conventions("19.0", KnowledgeLoader().load("18.0", "19.0"))
+        assert "models.Constraint" in result
+        assert "`sale.order.line.tax_id` → `tax_ids`" in result

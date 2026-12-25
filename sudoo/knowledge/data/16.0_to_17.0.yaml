@@ -1,82 +1,234 @@
+# What changed from Odoo 16.0 to 17.0. CONTRIBUTING.md explains the format and how the entries are checked.
 version:
   from: "16.0"
   to: "17.0"
 
+changes:
+  - id: views_inline_modifiers_17
+    title: "Write invisible, readonly and required as Python expressions: attrs and states are gone since 17.0"
+    severity: critical
+    topics: [views, migrations]
+    keywords: [attrs, states, invisible, readonly, required]
+    code: ["attrs=", "states="]
+    view: {type: attribute_removal, old: "attrs / states", new: "invisible, readonly, required and column_invisible with a Python expression", xpath: "//*[@attrs or @states]"}
+    summary: "Odoo 17.0 removed attrs='{...}' and states='...' from views and refuses a view that still has them. The condition is a Python expression on the attribute itself. A list column is hidden with column_invisible."
+    do: "Write conditions as Python expressions on `invisible`, `readonly`, `required` and `column_invisible`, never with `attrs=` or `states=`."
+    before: "Write conditions with `attrs=\"{'invisible': [('state', '!=', 'draft')]}\"`, and `states=\"draft\"` on buttons. An expression such as `invisible=\"state != 'draft'\"` only works from Odoo 17.0."
+    wrong: |-
+      <field name='note' attrs="{'invisible': [('flag', '=', False)]}"/>
+      <button name='action_ok' states='draft,sent'/>
+    right: |-
+      <field name='note' invisible="not flag"/>
+      <button name='action_ok' invisible="state not in ('draft', 'sent')"/>
+
+  - id: orm_field_states_17
+    title: "states= on a field in Python does nothing since 17.0"
+    severity: warning
+    topics: [orm, views, migrations]
+    keywords: ["fields.states"]
+    code: ["states={"]
+    summary: "Odoo 17.0 ignores states={'draft': [('readonly', False)]} on a field and only writes a warning in the log. A field that was read-only outside of draft can then always be changed, or never."
+    do: "Move `states={...}` from the field definition to the views, as `readonly=\"state != 'draft'\"`."
+    before: "`states={'draft': [('readonly', False)]}` on a field makes it read-only in every other state."
+    wrong: "partner_id = fields.Many2one('res.partner', readonly=True, states={'draft': [('readonly', False)]})"
+    right: |-
+      partner_id = fields.Many2one('res.partner')
+      # view: <field name="partner_id" readonly="state != 'draft'"/>
+
+  - id: orm_private_read_group
+    title: "_read_group() takes (domain, groupby, aggregates) and returns tuples since 17.0"
+    severity: warning
+    topics: [orm, performance, migrations]
+    keywords: [read_group, _read_group, aggregate, group]
+    summary: "Since 17.0 _read_group(domain, groupby=[...], aggregates=[...]) returns a list of tuples. A many2one in a tuple is a recordset, not an (id, name) pair. A call with the arguments of 16.0 fails. The old read_group() still returns dicts in 17.0 to 19.0, and is deprecated in 19.0."
+    do: "Count and sum with `_read_group(domain, groupby=[...], aggregates=[...])`. It returns tuples with recordsets."
+    before: "Count and sum with `read_group(domain, ['amount:sum'], ['partner_id'])`. It returns a list of dicts, with the many2one as an (id, name) pair and the number of records in `partner_id_count`. `_read_group()` takes the same arguments here."
+    wrong: |-
+      rows = self.read_group(domain, ['amount:sum'], ['partner_id'])
+      for r in rows:
+          out[r['partner_id'][0]] = r['amount']
+    right: |-
+      rows = self._read_group(domain, groupby=['partner_id'], aggregates=['amount:sum'])
+      out = {partner.id: total for partner, total in rows if partner}
+
+  - id: orm_display_name_17
+    title: "Odoo no longer calls name_get(): override _compute_display_name() (17.0+)"
+    severity: critical
+    topics: [orm, migrations]
+    keywords: [name_get, display_name]
+    code: ["name_get"]
+    summary: "Since 17.0 the name of a record comes from the computed field display_name. An override of name_get() is never called, so the records show their plain name. 18.0 removed the method."
+    do: "Set the name of a record in `_compute_display_name()`, not in `name_get()`."
+    before: "Override `name_get()` to change the name of a record. `_compute_display_name()` calls it."
+    wrong: |-
+      def name_get(self):
+          return [(rec.id, f"[{rec.code}] {rec.name}") for rec in self]
+    right: |-
+      @api.depends('code', 'name')
+      def _compute_display_name(self):
+          for rec in self:
+              rec.display_name = f"[{rec.code}] {rec.name}"
+
+  - id: orm_flush_invalidate_17
+    title: "flush(), invalidate_cache(), recompute() and refresh() were removed in 17.0"
+    severity: critical
+    topics: [orm, performance, migrations]
+    keywords: [flush, invalidate_cache, recompute, refresh]
+    code: ["self.flush(", ".invalidate_cache(", ".recompute(", "self.refresh(", ".get_xml_id(", ".fields_get_keys("]
+    summary: "17.0 removed flush(), invalidate_cache(), recompute(), refresh(), get_xml_id() and fields_get_keys(). The replacements already exist in 16.0."
+    do: "Use `flush_model()`, `flush_recordset()` or `self.env.flush_all()`, `invalidate_model()`, `invalidate_recordset()` or `self.env.invalidate_all()`, and `get_external_id()`."
+    wrong: |-
+      self.flush(['state'])
+      self.invalidate_cache()
+    right: |-
+      self.flush_model(['state'])
+      self.env.invalidate_all()
+
+  - id: data_shortcut_tags_17
+    title: "The tags <report> and <act_window> were removed from data files in 17.0"
+    severity: critical
+    topics: [reports, views, migrations]
+    keywords: [report, act_window]
+    code: ["<report", "<act_window"]
+    summary: "A data file with a <report> or <act_window> tag no longer loads in 17.0. Both were short forms of a record."
+    do: "Write reports and window actions as `<record model=\"ir.actions.report\">` and `<record model=\"ir.actions.act_window\">`."
+    wrong: "<report id=\"action_report_x\" model=\"my.model\" string=\"X\" report_type=\"qweb-pdf\" name=\"my_module.report_x\"/>"
+    right: |-
+      <record id="action_report_x" model="ir.actions.report">
+        <field name="name">X</field>
+        <field name="model">my.model</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">my_module.report_x</field>
+      </record>
+
+  - id: owl_patch_two_args
+    title: "patch() takes two arguments since Odoo 17.0, without a name"
+    severity: critical
+    topics: [owl, migrations]
+    keywords: [patch, FormController, ListController, prototype]
+    code: [".prototype, '", ".prototype, \""]
+    summary: "Since 17.0 it is patch(objToPatch, extension), and the original is called with super. With a name as the second argument Odoo throws an error and the screen does not load."
+    do: "Patch with two arguments, `patch(Target.prototype, { ... })`, and call the original with `super.method(...)`."
+    before: "`patch()` needs a unique name as its second argument, `patch(Target.prototype, 'my_module.Target', { ... })`, and the original is called with `this._super(...arguments)`."
+    wrong: "patch(FormController.prototype, 'my_module.FormPatch', { setup() { this._super(...arguments); } });"
+    right: |-
+      patch(FormController.prototype, {
+          setup() {
+              super.setup(...arguments);
+          },
+      });
+
+  - id: owl_field_registry_descriptor
+    title: "Register OWL field widgets as an object with component and supportedTypes (17.0+)"
+    severity: critical
+    topics: [owl, migrations]
+    keywords: [fields, registry, standardFieldProps, widget]
+    summary: "Since 17.0 registry.category('fields').add(name, descriptor) expects { component: MyComp, supportedTypes: [...], extractProps } and not the component class itself. The component takes standardFieldProps, and reads and writes the value through this.props.record."
+    do: "Register field widgets as `{ component, supportedTypes, extractProps? }` in `registry.category('fields')`. Read the value from `this.props.record.data[this.props.name]` and write it with `this.props.record.update({ [this.props.name]: value })`."
+    before: "Register the component class itself in `registry.category('fields')`, with `supportedTypes` and `extractProps` as static properties of the class. The value is `this.props.value`, and `this.props.update(value)` writes it."
+    wrong: "registry.category('fields').add('my_widget', MyFieldComponent);"
+    right: |-
+      export const myField = {
+          component: MyFieldComponent,
+          supportedTypes: ['integer', 'float'],
+      };
+      registry.category('fields').add('my_widget', myField);
+
+  - id: owl_legacy_widgets_17
+    title: "The old widget system of the backend was removed in 17.0"
+    severity: critical
+    topics: [owl, migrations]
+    keywords: [LegacyComponent, "web.Widget", "odoo.define"]
+    code: [LegacyComponent, "require('web.", "require(\"web.", "from 'web.", "from \"web."]
+    summary: "17.0 removed the widgets, views and field registries of the old web client, and LegacyComponent with them. A file that still asks for web.Widget, web.AbstractField or web.FormView stops the assets."
+    do: "Write every part of a screen as an OWL component with `import`, never with `odoo.define` and `require('web...')`."
+    wrong: |-
+      odoo.define('my_module.widget', function (require) {
+          const Widget = require('web.Widget');
+      });
+    right: |-
+      /** @odoo-module **/
+      import { Component } from "@odoo/owl";
+      import { registry } from "@web/core/registry";
+
+  - id: tests_savepoint_case_17
+    title: "SavepointCase was removed in 17.0"
+    severity: critical
+    topics: [tests, migrations]
+    keywords: [SavepointCase]
+    code: [SavepointCase]
+    summary: "SavepointCase was an old name of TransactionCase and no longer exists, so the import fails."
+    do: "Derive tests from `TransactionCase`. It rolls back after every test method."
+    wrong: "class TestX(SavepointCase):"
+    right: "class TestX(TransactionCase):"
+
+  - id: stock_quantity_done_17
+    title: "Stock moves have one quantity: quantity_done became quantity in 17.0"
+    severity: critical
+    topics: [orm, views, migrations]
+    models: [stock.move, stock.move.line]
+    keywords: [quantity_done, reserved_availability, qty_done, reserved_uom_qty]
+    summary: "17.0 has one field, quantity, on stock.move and stock.move.line. It holds the reserved quantity as soon as the transfer is reserved, and the done quantity when it is validated. picked says that a line was really picked. product_uom_qty is still the demand."
+    do: "Write the done quantity to `quantity` and set `picked = True`. Do not read `quantity` as done before the move has the state `done`."
+    before: "The done quantity is `quantity_done` on stock.move and `qty_done` on stock.move.line, the reserved one is `reserved_availability` and `reserved_uom_qty`."
+    wrong: "move.quantity_done = move.product_uom_qty"
+    right: |-
+      move.quantity = move.product_uom_qty
+      move.picked = True
+
 field_renames:
-  - model: "account.move"
-    old: "invoice_partner_bank_id"
-    new: "partner_bank_id"
-    note: "Simplified bank account field name on account.move"
-  - model: "stock.move"
-    old: "reserved_availability"
-    new: "quantity"
-    note: "stock.move.quantity replaces reserved_availability and quantity_done in 17.0 (product_uom_qty remains demand)"
+  - {model: stock.move, old: quantity_done, new: quantity, note: "Also the reserved quantity before the move is done, see picked"}
+  - {model: stock.move.line, old: qty_done, new: quantity, note: "Also the reserved quantity before the move is done, see picked"}
+  - {model: [mrp.production, mrp.workorder], old: date_planned_start, new: date_start}
+  - {model: [mrp.production, mrp.workorder], old: date_planned_finished, new: date_finished}
+  - {model: project.task, old: planned_hours, new: allocated_hours}
+  - {model: product.template, old: pos_categ_id, new: pos_categ_ids, note: "A product can have several point of sale categories"}
+  - {model: mail.template, old: report_template, new: report_template_ids, note: "A template can attach several reports"}
+  - {model: mail.compose.message, old: res_id, new: res_ids, note: "A text with the list of ids"}
+  - {model: account.payment.term.line, old: days, new: nb_days, note: "With delay_type for the end of the month"}
+  - {model: account.tax.group, old: property_tax_payable_account_id, new: tax_payable_account_id}
+  - {model: account.tax.group, old: property_tax_receivable_account_id, new: tax_receivable_account_id}
+  - {model: account.tax.group, old: property_advance_tax_payment_account_id, new: advance_tax_payment_account_id}
 
 field_removals:
-  - model: "stock.move"
-    field: "quantity_done"
-    note: "Unified into stock.move.quantity in 17.0"
+  - {model: stock.move, field: reserved_availability, note: "`quantity` holds the reserved quantity until the move is done"}
+  - {model: stock.move.line, field: [reserved_uom_qty, reserved_qty], note: "`quantity` holds the reserved quantity until the move is done"}
+  - {model: project.task, field: [kanban_state, is_blocked], note: "Use the new field `state`"}
+  - {model: project.task, field: display_project_id, note: "Use `project_id` and `display_in_project`"}
+  - {model: hr.employee, field: address_home_id, note: "Use the private address fields such as `private_street`"}
+  - {model: product.template, field: produce_delay, note: "The lead time is on the bill of materials"}
+  - {model: hr.expense, field: unit_amount, note: "Use `price_unit`"}
+  - {model: sale.order.line, field: price_reduce, note: "Use `price_reduce_taxexcl` or compute it from `price_unit` and `discount`"}
 
-field_value_changes: []
+model_renames:
+  - {old: mail.channel, new: discuss.channel}
+  - {old: mail.channel.member, new: discuss.channel.member}
+  - {old: mail.channel.rtc.session, new: discuss.channel.rtc.session}
+  - {old: mailing.contact.subscription, new: mailing.subscription}
+  - {old: restaurant.printer, new: pos.printer}
+  - {old: note.note, new: project.task, note: "Notes are to-dos of the module project_todo"}
 
-model_renames: []
+model_removals:
+  - {model: [note.stage, note.tag], note: "Notes are to-dos of the module project_todo"}
+  - {model: [stock.immediate.transfer, stock.immediate.transfer.line, mrp.immediate.production, mrp.immediate.production.line], note: "Odoo validates without this window"}
+  - {model: [repair.line, repair.fee], note: "Parts are stock.move records in `move_ids`, and a repair is invoiced through a sales order"}
+  - {model: [account.account.template, account.tax.template, account.fiscal.position.template, account.group.template, account.reconcile.model.template], note: "A chart of accounts is Python code with CSV files, see `template_*.py` in the localisation modules"}
+  - {model: account.invoice.send, note: "Use account.move.send"}
+  - {model: ir.server.object.lines, note: "A server action writes one value with `update_path` and `value`"}
+  - {model: sms.api, note: "Use the class SmsApi from odoo.addons.sms.tools.sms_api"}
 
 module_merges:
-  - old: "sale_subscription"
-    new: "sale"
-    note: "sale_subscription merged into sale module. sale.subscription model becomes sale.order with is_subscription=True"
-  - old: "pad"
-    new: "note_pad"
-    note: "pad module removed/replaced"
-  - old: "sale_stock_margin"
-    new: "sale_margin"
-    note: "Merged into sale_margin"
+  - {old: [website_event_questions, website_event_crm_questions], new: website_event}
+  - {old: website_sale_delivery, new: website_sale}
+  - {old: loyalty_delivery, new: sale_loyalty_delivery}
+  - {old: note, new: project_todo}
+  - {old: pos_daily_sales_reports, new: point_of_sale}
+  - {old: purchase_price_diff, new: purchase_stock}
+  - {old: account_payment_invoice_online_payment_patch, new: account_payment}
+  - {old: [l10n_de_skr03, l10n_de_skr04], new: l10n_de}
+  - {old: [l10n_in_upi, l10n_in_tcs_tds], new: l10n_in}
+  - {old: l10n_it_edi_pa, new: l10n_it_edi}
+  - {old: l10n_pl_jpk, new: l10n_pl}
 
-view_changes:
-  - type: "attribute_removal"
-    old: "attrs"
-    new: "invisible / readonly / required inline Python expressions"
-  - type: "attribute_removal"
-    old: "states"
-    new: "invisible='state not in (...)'"
-  - type: "attribute_change"
-    old: "decoration-bf"
-    new: "decoration-bf (kept; check Bootstrap 5 utility classes)"
-
-method_renames: []
-
-js_changes:
-  - type: "framework_change"
-    old: "LegacyComponent"
-    new: "Component (OWL 2)"
-    module: "web"
-
-field_attribute_changes: []
-selection_changes: []
-method_signature_changes: []
-controller_changes: []
-view_arch_changes: []
-
-gotchas:
-  - severity: critical
-    area: views
-    description: "attrs and states attributes are completely removed from XML views in Odoo 17.0. Any view using attrs=\"{'invisible': ...}\" or states=\"draft\" will raise a ValidationError on install/upgrade."
-    migration: "Rewrite attrs and states into direct Python expressions on invisible, readonly, required, and column_invisible attributes."
-    since: "17.0"
-  - severity: critical
-    area: stock
-    description: "stock.move.quantity_done and stock.move.reserved_availability were unified into stock.move.quantity in 17.0. Note: product_uom_qty still represents initial demand."
-    migration: "Replace references to move.quantity_done and move.reserved_availability with move.quantity. Check stock_move_line.quantity vs qty_done."
-    models: ["stock.move", "stock.move.line"]
-    since: "17.0"
-  - severity: critical
-    area: sale_subscription
-    description: "sale_subscription model merged into sale.order. All subscription data, fields, and logic moved to sale.order with is_subscription flag."
-    migration: "Update custom references from sale.subscription to sale.order and filter on is_subscription=True."
-    models: ["sale.subscription", "sale.order"]
-    since: "17.0"
-  - severity: warning
-    area: web
-    description: "Legacy web components fully removed. All frontend code must use OWL 2 components. The LegacyComponent adapter is gone."
-    migration: "Rewrite custom JS using the legacy widget/component framework to OWL 2 components registered in the web registry."
-    since: "17.0"
+module_removals:
+  - module: [account_sequence, association, l10n_ae_pos, l10n_generic_coa, l10n_hr_euro, l10n_latam_account_sequence, l10n_lu_peppol_id, l10n_multilang, l10n_pl_sale_stock, pos_cache, pos_epson_printer_restaurant, sale_quotation_builder, spreadsheet_dashboard_sale_expense, web_kanban_gauge, website_payment_paypal, website_sale_delivery_mondialrelay, website_sale_digital, website_sale_loyalty_delivery, website_sale_stock_product_configurator]

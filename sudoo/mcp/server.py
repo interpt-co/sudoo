@@ -21,6 +21,7 @@ from sudoo.intelligence.deep_diff import DeepDiffEngine
 from sudoo.intelligence.snapshot import SnapshotBuilder, SnapshotStore, VersionSnapshot
 from sudoo.intelligence.sqlite_store import SQLiteSnapshotStore
 from sudoo.intelligence.summarizer import BusinessSummarizer
+from sudoo.knowledge.loader import KnowledgeLoader, VersionChanges
 from sudoo.mcp.cloud_tools import CLOUD_TOOL_NAMES
 from sudoo.mcp.formatters import (
     format_business_summary,
@@ -326,6 +327,36 @@ async def analyze_module(
 # ---------------------------------------------------------------------------
 
 
+def _changed_dependencies(depends: list[str], knowledge: VersionChanges, to_version: str) -> list[dict]:
+    """What to do about modules in `depends` that Odoo merged or dropped."""
+    merged = {m.old: m for m in knowledge.module_merges}
+    gone = {m.module: m for m in knowledge.module_removals}
+    actions = []
+    for module in depends:
+        if module in merged:
+            new = merged[module].new
+            summary = f"Dependency `{module}` was merged into `{new}` before {to_version}"
+            action = f"Replace `{module}` with `{new}` in the depends list."
+        elif module in gone:
+            summary = f"Dependency `{module}` does not exist in {to_version} any more"
+            action = (
+                f"{gone[module].note or 'Look for another module that does the same'}. Take it out of the depends list."
+            )
+        else:
+            continue
+        actions.append(
+            {
+                "severity": "critical",
+                "category": "dependency_merged" if module in merged else "dependency_missing",
+                "summary": summary,
+                "locations": ["__manifest__.py"],
+                "action": action,
+                "script_hint": "code-only",
+            }
+        )
+    return actions
+
+
 @mcp.tool()
 async def get_migration_plan(
     ctx: Context,
@@ -409,6 +440,10 @@ async def get_migration_plan(
                 "script_hint": script_hint_map.get(impact.category, "none"),
             }
         )
+
+    knowledge = report.knowledge
+    gaps = [knowledge.gap_note] if knowledge.gap_note else []  # what this plan could not look at
+    actions.extend(_changed_dependencies(report.module_info.manifest.depends, knowledge, tv))
 
     # Augment with deep snapshot diffs for inherited models
     try:
@@ -610,48 +645,24 @@ async def get_migration_plan(
                     }
                 )
 
-        # Check module dependencies against known module merges
-        if module_info.manifest and module_info.manifest.depends:
-            try:
-                from sudoo.knowledge.loader import KnowledgeLoader
+        told = {a["summary"].split("`")[1] for a in actions if a["category"].startswith("dependency_")}
+        for dep in report.module_info.manifest.depends:
+            if dep in old_snap.modules and dep not in new_snap.modules and dep not in told:
+                actions.append(
+                    {
+                        "severity": "critical",
+                        "category": "dependency_missing",
+                        "summary": f"Dependency `{dep}` is in {fv} but not in {tv}",
+                        "locations": ["__manifest__.py"],
+                        "action": f"Find out what replaced `{dep}` and change the depends list.",
+                        "script_hint": "code-only",
+                    }
+                )
 
-                knowledge = KnowledgeLoader().load(fv, tv)
-                merge_map = {m.old: m for m in knowledge.module_merges}
-                for dep in module_info.manifest.depends:
-                    if dep in merge_map:
-                        merge = merge_map[dep]
-                        actions.append(
-                            {
-                                "severity": "critical",
-                                "category": "dependency_merged",
-                                "summary": f"Dependency `{dep}` was merged into `{merge.new}` in {tv}",
-                                "locations": ["__manifest__.py"],
-                                "action": f"Replace `{dep}` with `{merge.new}` in depends list. {merge.note}",
-                                "script_hint": "code-only",
-                            }
-                        )
-                    elif dep not in new_snap.modules and dep not in ("base",):
-                        # Module not found in target version at all
-                        actions.append(
-                            {
-                                "severity": "warning",
-                                "category": "dependency_missing",
-                                "summary": f"Dependency `{dep}` not found in {tv} snapshot",
-                                "locations": ["__manifest__.py"],
-                                "action": f"Verify `{dep}` exists in {tv} or find its replacement. "
-                                f"Note: enterprise modules may be absent from community-only snapshots.",
-                                "script_hint": "code-only",
-                            }
-                        )
-            except Exception:
-                pass
+    except Exception as e:
+        gaps.append(f"The models and views of {fv} and {tv} could not be compared with your module ({e}).")
 
-    except Exception:
-        # Snapshots unavailable or diff failed - knowledge-base results are sufficient
-        pass
-
-    module_name = report.module_name
-    return format_migration_plan(module_name, fv, tv, actions)
+    return format_migration_plan(report.module_name, fv, tv, actions, gaps)
 
 
 # ---------------------------------------------------------------------------
@@ -1464,20 +1475,13 @@ async def analyze_studio(
             to_snap = app.get_snapshot(tv)
             version_diff = app.diff_engine.diff(from_snap, to_snap)
 
-            # Load knowledge base (optional)
-            knowledge = None
-            try:
-                from sudoo.knowledge.loader import KnowledgeLoader
+            knowledge = KnowledgeLoader().load(fv, tv)
+            report = StudioAnalyzer().analyze(studio, from_snap, to_snap, version_diff, knowledge)
+            return format_studio_analysis(report) + (
+                f"\n\n**Not complete:** {knowledge.gap_note}" if knowledge.gap_note else ""
+            )
 
-                knowledge = KnowledgeLoader().load(fv, tv)
-            except Exception:
-                pass
-
-            analyzer = StudioAnalyzer()
-            return analyzer.analyze(studio, from_snap, to_snap, version_diff, knowledge)
-
-        report = await asyncio.to_thread(_run)
-        return format_studio_analysis(report)
+        return await asyncio.to_thread(_run)
     except FileNotFoundError as e:
         return str(e)
     except Exception as e:
@@ -2374,9 +2378,8 @@ async def query_version_changes(
         from_version: Source Odoo version (e.g. "18.0").
         to_version: Target Odoo version (e.g. "19.0").
         model: Optional model name to filter changes for.
-        category: Optional category filter (field_renames, field_removals, model_renames,
-                  method_renames, view_changes, field_attribute_changes, selection_changes,
-                  method_signature_changes, controller_changes, js_changes, view_arch_changes).
+        category: Optional category filter (rules, field_renames, field_removals, field_value_changes,
+                  model_renames, model_removals, module_merges, module_removals, view_changes).
 
     Returns:
         Markdown list of known changes.
@@ -2392,8 +2395,6 @@ async def query_version_changes(
         return str(e)
 
     try:
-        from sudoo.knowledge.loader import KnowledgeLoader
-
         knowledge = await asyncio.to_thread(KnowledgeLoader().load, fv, tv)
     except Exception as e:
         return f"Error loading knowledge base: {e}"
@@ -2432,22 +2433,10 @@ async def get_version_conventions(
     except ValueError as e:
         return str(e)
 
-    # Load knowledge from the previous version to this one
-    major = int(v.split(".")[0])
-    if major <= 14:
-        return f"No convention data available for {v}."
-
-    prev = f"{major - 1}.0"
-
-    try:
-        from sudoo.knowledge.loader import KnowledgeLoader
-
-        knowledge = await asyncio.to_thread(KnowledgeLoader().load, prev, v)
-    except Exception:
-        knowledge = None
-
     from sudoo.mcp.formatters import format_version_conventions
 
+    major = int(v.split(".")[0])
+    knowledge = await asyncio.to_thread(KnowledgeLoader().load, f"{major - 1}.0", v)
     return format_version_conventions(v, knowledge)
 
 
@@ -2806,7 +2795,7 @@ async def check_deprecations(
         ]
 
         if not matches:
-            lines.append("No deprecated API usage detected. The module appears compatible.")
+            lines.append(f"Nothing found. That does not cover removed code: run odoo_check_module for {tv} as well.")
         else:
             lines.append(f"**{len(matches)} deprecated API(s) used:**")
             lines.append("")

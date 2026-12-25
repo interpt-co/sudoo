@@ -1,73 +1,298 @@
+# What changed from Odoo 18.0 to 19.0. CONTRIBUTING.md explains the format and how the entries are checked.
 version:
   from: "18.0"
   to: "19.0"
 
+changes:
+  - id: orm_models_constraint_19
+    title: "_sql_constraints is ignored since 19.0: use models.Constraint"
+    severity: critical
+    topics: [orm, migrations]
+    keywords: [_sql_constraints, sql_constraints, Constraint, UniqueIndex, unique, check]
+    code: [_sql_constraints]
+    summary: "Odoo 19.0+ ignores _sql_constraints. It only writes a line in the log, the constraint is not created in the database and duplicate or invalid records are accepted. Declare models.Constraint / models.UniqueIndex / models.Index attributes instead."
+    do: "Declare unique and check rules as class attributes with `models.Constraint('unique (code)', 'message')`."
+    before: "Declare unique and check rules in the list `_sql_constraints`. `models.Constraint` only exists from Odoo 19.0."
+    wrong: "_sql_constraints = [('code_uniq', 'unique(code)', 'Code must be unique!')]"
+    right: "_code_uniq = models.Constraint('unique (code)', 'Code must be unique!')"
+
+  - id: orm_fields_domain_19_20
+    title: "Combine domains with odoo.fields.Domain, odoo.osv.expression is deprecated since 19.0"
+    severity: warning
+    topics: [orm, migrations, security]
+    until: "19.0"
+    keywords: [osv, expression, expression.AND, expression.OR, domain, Domain]
+    code: ["odoo.osv", "odoo.osv.expression"]
+    summary: "odoo.fields.Domain replaces odoo.osv.expression. The old import still works in 19.0 with warnings, and the package odoo.osv is gone in 20.0."
+    do: "Combine domains with `Domain` from `odoo.fields`, not with `odoo.osv.expression`."
+    before: "Combine domains with `expression.AND` and `expression.OR` from `odoo.osv`. The class `odoo.fields.Domain` only exists from Odoo 19.0."
+    wrong: |-
+      from odoo.osv import expression
+      dom = expression.AND([d1, expression.OR([d2, d3])])
+    right: |-
+      from odoo.fields import Domain
+      dom = Domain.AND([d1, Domain.OR([d2, d3]), ~Domain('partner_id', 'in', excluded_ids)])
+
+  - id: orm_env_shortcuts_19
+    title: "self._cr, self._uid and self._context are deprecated since 19.0"
+    severity: tip
+    topics: [orm, migrations]
+    keywords: [_cr, _uid, _context]
+    code: ["self._cr", "self._uid", "self._context"]
+    summary: "The short forms still work in 19.0 and 20.0 and write a deprecation warning."
+    do: "Use `self.env.cr`, `self.env.uid` and `self.env.context`."
+    wrong: "self._cr.execute(query)"
+    right: "self.env.cr.execute(query)"
+
+  - id: orm_api_returns_19
+    title: "@api.returns was removed in 19.0"
+    severity: critical
+    topics: [orm, migrations]
+    keywords: [api.returns]
+    code: ["api.returns"]
+    summary: "The decorator no longer exists, so a module that uses it does not load. An override of copy(), message_post() or another method works without it."
+    do: "Delete the line `@api.returns(...)`."
+    wrong: |-
+      @api.returns('self', lambda value: value.id)
+      def copy(self, default=None):
+    right: "def copy(self, default=None):"
+
+  - id: orm_registry_19
+    title: "odoo.registry() was removed in 19.0"
+    severity: critical
+    topics: [orm, migrations]
+    keywords: ["odoo.registry", Registry]
+    code: ["odoo.registry(", "from odoo import registry", "import registry"]
+    summary: "from odoo import registry fails since 19.0."
+    do: "Import `Registry` from `odoo.modules.registry`."
+    wrong: |-
+      import odoo
+      with odoo.registry(self.env.cr.dbname).cursor() as cr:
+    right: |-
+      from odoo.modules.registry import Registry
+      with Registry(self.env.cr.dbname).cursor() as cr:
+
+  - id: orm_sale_order_line_19
+    title: "sale.order.line renamed tax_id -> tax_ids, product_uom -> product_uom_id & removed packaging (19.0+)"
+    severity: critical
+    topics: [orm, views, migrations]
+    models: [sale.order.line, sale.order]
+    keywords: [tax_id, tax_ids, product_uom, product_uom_id, product_packaging_id]
+    summary: "In Odoo 19.0+, sale.order.line renamed tax_id -> tax_ids and product_uom -> product_uom_id, and removed product_packaging_id / product_packaging_qty (unified into UoM)."
+    do: "Use `tax_ids` and `product_uom_id` on sale.order.line."
+    before: "The fields of sale.order.line are `tax_id` and `product_uom`. The names `tax_ids` and `product_uom_id` only exist from Odoo 19.0."
+    wrong: |-
+      @api.depends('tax_id', 'product_uom')
+      # XML: //field[@name='order_line']/list/field[@name='tax_id']
+    right: |-
+      @api.depends('tax_ids', 'product_uom_id')
+      # XML: //field[@name='order_line']/list/field[@name='tax_ids']
+
+  - id: orm_stock_picking_move_ids_19
+    title: "stock.picking removed move_ids_without_package -> use move_ids (19.0+)"
+    severity: critical
+    topics: [orm, views, migrations]
+    models: [stock.picking, stock.move]
+    keywords: [move_ids_without_package, move_ids, view_picking_form]
+    summary: "In Odoo 19.0+, move_ids_without_package was removed from stock.picking and stock.view_picking_form. Always target move_ids in both Python and XML xpaths."
+    do: "Use `move_ids` on stock.picking, in Python and in the XPath of a view."
+    before: "The lines in stock.view_picking_form are the field `move_ids_without_package`."
+    wrong: '<xpath expr="//field[@name=''move_ids_without_package'']/list/..." position="after">'
+    right: '<xpath expr="//field[@name=''move_ids'']/list/..." position="after">'
+
+  - id: orm_uom_category_19
+    title: "Units of measure have no category since 19.0"
+    severity: critical
+    topics: [orm, migrations]
+    models: [uom.uom, uom.category, product.packaging]
+    keywords: [uom.category, uom_type, factor_inv, product.packaging, uom_po_id]
+    code: ["uom.category"]
+    summary: "19.0 removed uom.category and product.packaging. A unit points to a smaller one with relative_uom_id and relative_factor, and a packaging is a unit as well (uom_ids on the product). Products have one unit for sales and purchase, uom_po_id is gone."
+    do: "Create a unit or a packaging as `uom.uom` with `relative_uom_id` and `relative_factor`."
+    before: "A unit needs a `category_id` and a `uom_type` (reference, bigger or smaller), and packagings are `product.packaging`."
+    wrong: "env['uom.uom'].create({'name': 'Box of 6', 'category_id': categ.id, 'uom_type': 'bigger', 'factor_inv': 6})"
+    right: "env['uom.uom'].create({'name': 'Box of 6', 'relative_uom_id': env.ref('uom.product_uom_unit').id, 'relative_factor': 6})"
+
+  - id: hr_contract_19
+    title: "Contracts are versions of the employee since 19.0"
+    severity: critical
+    topics: [orm, migrations]
+    models: [hr.employee, hr.contract, hr.version]
+    keywords: [hr.contract, hr.version, contract_id]
+    summary: "19.0 removed the module hr_contract. The dates, the wage and the job of a contract are fields of hr.version, and hr.employee shows those of the current version."
+    do: "Read contract data from the employee or from `employee.version_id` (model hr.version), and depend on `hr`."
+    before: "Contracts are records of `hr.contract` in the module hr_contract."
+    wrong: "employee.contract_id.wage"
+    right: "employee.version_id.wage"
+
+  - id: views_kanban_card_19
+    title: "Kanban views need t-name='card': t-name='kanban-box' was removed in 19.0"
+    severity: critical
+    topics: [views, migrations]
+    keywords: [kanban, kanban-box, card, t-name]
+    code: [kanban-box]
+    view: {type: element_change, old: "<t t-name=\"kanban-box\">", new: "<t t-name=\"card\">", xpath: "//t[@t-name='kanban-box'] | //xpath[contains(@expr, 'kanban-box')]"}
+    summary: "Odoo 19.0 only knows <t t-name='card'> (with <main>/<footer/>). A view with kanban-box installs, but the screen stops with Missing 'card' template when somebody opens it."
+    do: "Use `<t t-name=\"card\">` in every kanban view, never `kanban-box`."
+    wrong: '<templates><t t-name="kanban-box"><div class="oe_kanban_global_click">...</div></t></templates>'
+    right: '<templates><t t-name="card"><field name="name" class="fw-bold"/><field name="state"/></t></templates>'
+
+  - id: views_search_group_19
+    title: "Search view <group> forbids expand and string attributes in Odoo 19.0+ (RelaxNG error!)"
+    severity: critical
+    topics: [views, migrations]
+    keywords: [search, group, expand, "Group By", filter]
+    code: ["expand="]
+    view: {type: attribute_removal, old: "<group expand=\"0\" string=\"Group By\"> in <search>", new: "bare <group> inside <search>", xpath: "//group[@expand] | //search//group[@string]"}
+    summary: "In Odoo 19.0+/20.0+, search_view.rng REJECTS <group expand='0' string='Group By'> and even <group string='Group By'>! Use a bare <group> tag with no expand or string attributes inside <search>."
+    do: "Put the filters for grouping in a bare `<group>` inside `<search>`, without `expand` and `string`."
+    before: "Put the filters for grouping in `<group expand=\"0\" string=\"Group By\">` inside `<search>`."
+    wrong: |-
+      <search>
+        <field name="name"/>
+        <group expand="0" string="Group By">
+          <filter name="group_state" string="State" context="{'group_by': 'state'}"/>
+        </group>
+      </search>
+    right: |-
+      <search>
+        <field name="name"/>
+        <group>
+          <filter name="group_state" string="State" context="{'group_by': 'state'}"/>
+        </group>
+      </search>
+
+  - id: sec_res_groups_privilege_19
+    title: "res.groups removed category_id (use res.groups.privilege + privilege_id) & renamed users -> user_ids (19.0+)"
+    severity: critical
+    topics: [security, migrations, tests, reports]
+    models: [res.groups, res.groups.privilege, res.users, ir.actions.report]
+    keywords: [category_id, privilege_id, res.groups, users, user_ids, groups_id, group_ids]
+    code: [groups_id, "category_id\" ref=\"base.module_category_"]
+    summary: "In Odoo 19.0+: (1) res.groups.category_id was REMOVED -> create a res.groups.privilege record (with category_id) and reference it via privilege_id on res.groups; (2) res.groups.users was renamed to user_ids; (3) res.users.groups_id was renamed to group_ids; (4) groups_id was also renamed to group_ids on menus (ir.ui.menu), views (ir.ui.view), window actions, server actions, scheduled actions and reports."
+    do: "Link `res.groups` to a `res.groups.privilege` with `privilege_id`. The fields are `user_ids` on groups and `group_ids` on users, menus, views, actions and reports."
+    before: "Put `category_id` on `res.groups`. The fields are `users` on groups and `groups_id` on users, menus, views, actions and reports. `res.groups.privilege` and `group_ids` only exist from Odoo 19.0."
+    wrong: |-
+      <record id='grp_x' model='res.groups'>
+        <field name='category_id' ref='base.module_category_services'/>
+        <field name='users' eval='[(4, ref("base.user_admin"))]'/>
+      </record>
+      # Python: env['res.users'].create({'groups_id': [(6, 0, [grp.id])]})
+    right: |-
+      <record id='priv_x' model='res.groups.privilege'>
+        <field name='name'>My App</field>
+        <field name='category_id' ref='base.module_category_services'/>
+      </record>
+      <record id='grp_x' model='res.groups'>
+        <field name='name'>User</field>
+        <field name='privilege_id' ref='priv_x'/>
+        <field name='user_ids' eval='[(4, ref("base.user_admin"))]'/>
+      </record>
+      # Python: env['res.users'].create({'group_ids': [(6, 0, [grp.id])]})
+
+  - id: ctrl_jsonrpc_19
+    title: "Use type='jsonrpc' instead of deprecated type='json' on @http.route (19.0+)"
+    severity: warning
+    topics: [controllers, security, migrations]
+    keywords: [http.route, jsonrpc, "type='json'", controller]
+    code: ["type='json'", "type=\"json\""]
+    summary: "In Odoo 19.0+, JSON-RPC controller routes use type='jsonrpc' (type='json' emits deprecation warnings). Always specify auth='user' (or 'public'/'none' intentionally)."
+    do: "Use `type='jsonrpc'` for routes that are called with JSON-RPC."
+    before: "Use `type='json'` for routes that are called with JSON-RPC. The name `jsonrpc` only works from Odoo 19.0."
+    wrong: "@http.route('/my/api', type='json', auth='user')"
+    right: "@http.route('/my/api', type='jsonrpc', auth='user')"
+
+  - id: web_public_interactions_19
+    title: "Website scripts are Interactions, publicWidget is on its way out (19.0+)"
+    severity: warning
+    topics: [owl, assets, migrations]
+    until: "19.0"
+    keywords: [publicWidget, public_widget, Interaction]
+    summary: "19.0 rewrote nearly all website scripts from publicWidget to the class Interaction of @web/public/interaction. publicWidget still loads in 19.0 and is gone in 20.0."
+    do: "Write website scripts as an `Interaction` in `registry.category(\"public.interactions\")`."
+    before: "Write website scripts with `publicWidget.Widget.extend({ selector: ... })`, imported from `@web/legacy/js/public/public_widget` (in 16.0 from `web.public.widget`). The class Interaction only exists from Odoo 19.0."
+    wrong: "publicWidget.registry.Share = publicWidget.Widget.extend({ selector: '.s_share' });"
+    right: |-
+      import { Interaction } from "@web/public/interaction";
+      import { registry } from "@web/core/registry";
+      export class Share extends Interaction {
+          static selector = ".s_share";
+          dynamicContent = { a: { "t-on-click": this.onClick } };
+          onClick(ev) {}
+      }
+      registry.category("public.interactions").add("my_module.share", Share);
+
 field_renames:
-  - model: "sale.order.line"
-    old: "product_uom"
-    new: "product_uom_id"
-    note: "Standardized Many2one _id suffix on sale.order.line UoM field"
-  - model: "sale.order.line"
-    old: "tax_id"
-    new: "tax_ids"
-    note: "Standardized Many2many _ids suffix on sale.order.line taxes field"
-  - model: "stock.lot"
-    old: "last_delivery_partner_id"
-    new: "partner_ids"
-    note: "Replaced single partner field with partner_ids relation"
+  - {model: sale.order.line, old: tax_id, new: tax_ids}
+  - {model: [sale.order.line, purchase.order.line, product.supplierinfo, sale.report, purchase.report, project.milestone], old: product_uom, new: product_uom_id}
+  - {model: purchase.order.line, old: taxes_id, new: tax_ids}
+  - {model: purchase.order, old: notes, new: note}
+  - {model: [res.users, ir.ui.menu, ir.ui.view, ir.actions.act_window, ir.actions.server, ir.actions.report, website.page.properties], old: groups_id, new: group_ids}
+  - {model: res.groups, old: users, new: user_ids, note: "all_user_ids also holds the users that have the group through another one"}
+  - {model: res.groups, old: trans_implied_ids, new: all_implied_ids}
+  - {model: account.account, old: deprecated, new: active, note: "The other way round: deprecated=True is active=False"}
+  - {model: stock.lot, old: last_delivery_partner_id, new: partner_ids, note: "All partners that received the lot, not only the last one"}
+  - {model: stock.move, old: name, new: inventory_name, note: "Only for stock corrections. The text on a delivery is description_picking"}
+  - {model: [stock.move, stock.picking, purchase.order], old: group_id, new: reference_ids, note: "The model procurement.group is gone, see stock.reference"}
+  - {model: mrp.production, old: lot_producing_id, new: lot_producing_ids}
+  - {model: sale.order, old: available_product_document_ids, new: available_quotation_document_ids}
+  - {model: sale.order.line, old: route_id, new: route_ids}
 
 field_removals:
-  - model: "sale.order.line"
-    field: "product_packaging_id"
-    note: "Product packaging unified into UoM in Odoo 19.0; compute from product_uom_id instead"
-  - model: "sale.order.line"
-    field: "product_packaging_qty"
-    note: "Product packaging unified into UoM in Odoo 19.0; compute from product_uom_qty and product_uom_id"
+  - {model: res.groups, field: category_id, note: "Define a `res.groups.privilege` record (with `category_id`) and point to it with `<field name=\"privilege_id\" ref=\"...\"/>` on `res.groups`"}
+  - {model: stock.picking, field: move_ids_without_package, note: "Use `move_ids`"}
+  - {model: [sale.order.line, purchase.order.line], field: [product_packaging_id, product_packaging_qty], note: "A packaging is a unit of measure now, the line has it in `product_uom_id`"}
+  - {model: product.template, field: uom_po_id, note: "Products have one unit, `uom_id`. A vendor can have another one in product.supplierinfo"}
+  - {model: uom.uom, field: [category_id, uom_type, factor_inv], note: "Use `relative_uom_id` and `relative_factor`"}
+  - {model: res.partner, field: mobile, note: "Use `phone`"}
+  - {model: res.partner, field: title}
+  - {model: hr.employee, field: [contract_id, contract_ids], note: "Use `version_id` and `version_ids` (model hr.version)"}
+  - {model: sale.order, field: procurement_group_id, note: "Use `stock_reference_ids`, or the transfers in `picking_ids`"}
+  - {model: hr.expense, field: sheet_id, note: "An expense is approved and posted by itself, without a report"}
+  - {model: product.product, field: [stock_valuation_layer_ids, value_svl, quantity_svl], note: "Use `total_value` and `avg_cost`"}
 
-field_value_changes: []
+model_renames:
+  - {old: stock.quant.package, new: stock.package}
+  - {old: hr.contract, new: hr.version}
+  - {old: hr.candidate, new: hr.applicant, note: "The name, the email and the skills are on the applicant itself"}
+  - {old: bus.presence, new: mail.presence}
+  - {old: mail.wizard.invite, new: mail.followers.edit}
 
-model_renames: []
+model_removals:
+  - {model: uom.category, note: "Use `relative_uom_id` on uom.uom"}
+  - {model: product.packaging, note: "A packaging is a unit of measure, in `uom_ids` of the product"}
+  - {model: procurement.group, note: "Moves that belong together share a stock.reference, in `reference_ids`"}
+  - {model: [stock.valuation.layer, stock.valuation.layer.revaluation], note: "The value is on stock.move, corrections are product.value"}
+  - {model: stock.package_level, note: "Use the packages of the move lines"}
+  - {model: res.partner.title}
+  - {model: hr.expense.sheet, note: "An expense is approved and posted by itself, without a report"}
+  - {model: hr.employee.base, note: "Inherit hr.employee"}
+  - {model: [sale.order.option, sale.order.template.option], note: "Optional products are lines below a section with `is_optional`"}
+  - {model: account.fiscal.position.tax, note: "A tax has `fiscal_position_ids` and `original_tax_ids`"}
+  - {model: [mail.resend.message, mail.resend.partner, sms.resend]}
+  - {model: sale.order.cancel}
+  - {model: [stock.change.product.qty, stock.track.confirmation]}
 
-view_changes:
-  - type: "element_change"
-    old: "<t t-name=\"kanban-box\">"
-    new: "<t t-name=\"card\">"
-    note: "Rename QWeb kanban template from t-name='kanban-box' to t-name='card' and remove legacy oe_kanban_global_click wrappers."
-  - type: "attribute_removal"
-    old: "<group expand=\"0\" string=\"Group By\"> in <search>"
-    new: "bare <group> inside <search> (strict 19.0 RelaxNG)"
-    note: "Remove expand='0' and string='Group By' attributes from <group> inside <search> views so Odoo 19.0 RelaxNG validation passes."
+module_merges:
+  - {old: account_edi_ubl_cii_tax_extension, new: account_edi_ubl_cii}
+  - {old: auth_totp_mail_enforce, new: auth_totp_mail}
+  - {old: hr_contract, new: hr}
+  - {old: hr_holidays_contract, new: hr_holidays}
+  - {old: hr_work_entry_contract, new: hr_work_entry}
+  - {old: l10n_ec_website_sale, new: l10n_ec_sale}
+  - {old: l10n_id_efaktur, new: l10n_id_efaktur_coretax}
+  - {old: l10n_in_edi_ewaybill, new: l10n_in_ewaybill}
+  - {old: [l10n_in_gstin_status, l10n_in_withholding, l10n_in_withholding_payment], new: l10n_in}
+  - {old: [l10n_it_edi_ndd, l10n_it_edi_ndd_account_dn, l10n_it_edi_withholding], new: l10n_it_edi}
+  - {old: l10n_jo_edi_extended, new: l10n_jo_edi}
+  - {old: l10n_my_edi_extended, new: l10n_my_edi}
+  - {old: l10n_pl_taxable_supply_date, new: l10n_pl}
+  - {old: l10n_ro_efactura_synchronize, new: l10n_ro_edi}
+  - {old: payment_razorpay_oauth, new: payment_razorpay}
+  - {old: [pos_epson_printer, pos_self_order_epson_printer], new: point_of_sale}
+  - {old: pos_viva_wallet, new: pos_viva_com}
+  - {old: sale_async_emails, new: sale}
+  - {old: web_editor, new: html_editor}
 
-method_renames: []
-
-js_changes: []
-
-field_attribute_changes: []
-selection_changes: []
-method_signature_changes: []
-controller_changes: []
-view_arch_changes: []
-
-gotchas:
-  - severity: critical
-    area: sale
-    description: "sale.order.line.product_uom was renamed to product_uom_id and sale.order.line.tax_id was renamed to tax_ids in Odoo 19.0."
-    migration: "Update @api.depends, Python references, domains, XML views, and QWeb reports from product_uom -> product_uom_id and tax_id -> tax_ids."
-    models: ["sale.order.line"]
-    since: "19.0"
-  - severity: critical
-    area: sale
-    description: "product_packaging_id and product_packaging_qty were removed from sale.order.line as packaging was merged into UoM in Odoo 19.0."
-    migration: "Migrate packaging logic to product_uom_id / product_uom_qty and add a post-migrate.py script to recompute dependent stored fields."
-    models: ["sale.order.line", "product.uom"]
-    since: "19.0"
-  - severity: warning
-    area: views
-    description: "Odoo 19.0 enforces strict RelaxNG view schemas: kanban templates must use t-name='card' and <search> <group> tags must omit expand/string attributes."
-    migration: "Replace <t t-name='kanban-box'> with <t t-name='card'> and strip expand/string attributes from <group> inside <search> views."
-    since: "19.0"
-  - severity: info
-    area: general
-    description: "Always verify model diffs against the compiled 18.0 -> 19.0 AST SQLite snapshot using diff_model and get_migration_plan before editing code."
-    migration: "Run get_migration_plan and validate_module (warm odoo-ls) on a neutralized staging branch before promotion."
-    since: "19.0"
+module_removals:
+  - module: [account_peppol_selfbilling, hw_drivers, hw_escpos, hw_posbox_homepage, l10n_es_modelo130, l10n_in_ewaybill_port, l10n_in_purchase, l10n_it_edi_website_sale, l10n_mx_hr, l10n_pe_website_sale, l10n_uy_website_sale, membership, pos_paytm, pos_six, product_images, website_event_jitsi, website_event_meet, website_event_meet_quiz, website_jitsi, website_membership, website_payment_authorize]

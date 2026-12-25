@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from sudoo.intelligence.db_introspect import StudioCustomizations
     from sudoo.intelligence.deep_diff import (
         FieldAttrDiff,
@@ -17,9 +19,10 @@ if TYPE_CHECKING:
     from sudoo.intelligence.snapshot import ModelSnapshot
     from sudoo.intelligence.studio_analyzer import StudioAnalysisReport
     from sudoo.intelligence.summarizer import BusinessSummary, CompoundSummary
+    from sudoo.knowledge.loader import VersionChanges
     from sudoo.migration.analyzer import MigrationReport
 
-# ORM fields that every model has — omit from output to reduce noise
+# ORM fields that every model has - omit from output to reduce noise
 TRIVIAL_FIELDS = frozenset(
     {
         "id",
@@ -61,8 +64,13 @@ def format_migration_report(report: MigrationReport) -> str:
         "",
     ]
 
+    if report.knowledge and report.knowledge.gap_note:
+        lines.extend([f"**Not complete:** {report.knowledge.gap_note}", ""])
     if not report.impacts:
-        lines.append("No migration impacts detected.")
+        lines.append(
+            "No migration impacts detected in the change list. "
+            f"Run odoo_check_module for {report.to_version} as well, it reads all code."
+        )
         return "\n".join(lines)
 
     # Group by severity
@@ -265,7 +273,7 @@ def format_field_diff(
     if old_field is None and new_field is None:
         return "\n".join(lines + ["Field not found in either version."])
 
-    # Both exist — show diff
+    # Both exist - show diff
     lines.append(
         f"**Type**: `{old_field.field_type}`"
         + (f" → `{new_field.field_type}`" if old_field.field_type != new_field.field_type else "")
@@ -446,12 +454,12 @@ def format_module_info(info: ModuleInfo) -> str:
     """Format a ModuleInfo as concise markdown."""
     lines = [f"# Module: `{info.name}`", ""]
 
-    # Module type — critical context for what's allowed
+    # Module type - critical context for what's allowed
     if info.module_type == "saas":
         lines.append("**Type**: SaaS module")
         lines.append(
             "> This is a **SaaS module** intended for Odoo's cloud/SaaS environment. "
-            "Clients have no infrastructure access, so **no Python code is allowed** — "
+            "Clients have no infrastructure access, so **no Python code is allowed** - "
             "only static content stored in the database: XML views, CSV data, and "
             "frontend static assets (JS, CSS, SCSS, images). "
             "The module still requires an empty `__init__.py` to be recognized as a Python package."
@@ -1146,7 +1154,9 @@ def format_module_deps(
 # ---------------------------------------------------------------------------
 
 
-def format_version_changes(knowledge, from_version: str, to_version: str, model: str = "", category: str = "") -> str:
+def format_version_changes(
+    knowledge: VersionChanges, from_version: str, to_version: str, model: str = "", category: str = ""
+) -> str:
     """Format knowledge base version changes."""
     lines = [f"# Known Changes: {from_version} → {to_version}", ""]
 
@@ -1165,22 +1175,31 @@ def format_version_changes(knowledge, from_version: str, to_version: str, model:
             return
         filtered = items
         if model:
-            filtered = [i for i in items if hasattr(i, "model") and model in getattr(i, "model", "")]
+            filtered = [
+                i for i in items if model in (*getattr(i, "models", ()), getattr(i, "model", ""), getattr(i, "old", ""))
+            ]
         if filtered:
             sections.append((name, [formatter(i) for i in filtered]))
 
-    _add_section("Model Renames", "model_renames", knowledge.model_renames, lambda r: f"`{r.old}` → `{r.new}`")
+    def _noted(text: str, note: str) -> str:
+        return f"{text} ({note})" if note else text
+
+    _add_section("Changed Rules", "rules", knowledge.rules, lambda r: f"[{r.severity}] {r.title}. {r.do}")
+    _add_section(
+        "Model Renames", "model_renames", knowledge.model_renames, lambda r: _noted(f"`{r.old}` → `{r.new}`", r.note)
+    )
+    _add_section("Model Removals", "model_removals", knowledge.model_removals, lambda r: _noted(f"`{r.model}`", r.note))
     _add_section(
         "Field Renames",
         "field_renames",
         knowledge.field_renames,
-        lambda r: f"`{r.model}.{r.old}` → `{r.new}`" + (f" ({r.note})" if r.note else ""),
+        lambda r: _noted(f"`{r.model}.{r.old}` → `{r.new}`", r.note),
     )
     _add_section(
         "Field Removals",
         "field_removals",
         knowledge.field_removals,
-        lambda r: f"`{r.model}.{r.field}`" + (f" ({r.note})" if r.note else ""),
+        lambda r: _noted(f"`{r.model}.{r.field}`", r.note),
     )
     _add_section(
         "Field Value Changes",
@@ -1189,25 +1208,7 @@ def format_version_changes(knowledge, from_version: str, to_version: str, model:
         lambda r: f"`{r.model}.{r.field}`: '{r.old_value}' → '{r.new_value}'",
     )
     _add_section(
-        "Field Attribute Changes",
-        "field_attribute_changes",
-        knowledge.field_attribute_changes,
-        lambda r: f"`{r.model}.{r.field}.{r.attribute}`: '{r.old_value}' → '{r.new_value}'",
-    )
-    _add_section(
-        "Selection Changes",
-        "selection_changes",
-        knowledge.selection_changes,
-        lambda r: f"`{r.model}.{r.field}`: +{r.added_keys} -{r.removed_keys}",
-    )
-    _add_section(
         "Method Renames", "method_renames", knowledge.method_renames, lambda r: f"`{r.model}.{r.old}()` → `{r.new}()`"
-    )
-    _add_section(
-        "Method Signature Changes",
-        "method_signature_changes",
-        knowledge.method_signature_changes,
-        lambda r: f"`{r.model}.{r.method}()`: +params={r.params_added} -params={r.params_removed}",
     )
     _add_section(
         "View Changes",
@@ -1216,26 +1217,25 @@ def format_version_changes(knowledge, from_version: str, to_version: str, model:
         lambda r: f"[{r.type}] {r.old} → {r.new}" if r.old else f"[{r.type}] {r.element}: {r.attribute}",
     )
     _add_section(
-        "View Arch Changes",
-        "view_arch_changes",
-        knowledge.view_arch_changes,
-        lambda r: f"[{r.change_type}] `{r.xml_id}`: {r.description}",
+        "Modules Merged Into Another One",
+        "module_merges",
+        knowledge.module_merges,
+        lambda r: _noted(f"`{r.old}` → `{r.new}`", r.note),
     )
     _add_section(
-        "Controller Changes",
-        "controller_changes",
-        knowledge.controller_changes,
-        lambda r: f"`{r.controller}.{r.method}`",
-    )
-    _add_section(
-        "JS/OWL Changes",
-        "js_changes",
-        knowledge.js_changes,
-        lambda r: f"[{r.type}] {r.old} → {r.new}" if r.old else f"[{r.type}] {r.module}",
+        "Modules That Are Gone",
+        "module_removals",
+        knowledge.module_removals,
+        lambda r: _noted(f"`{r.module}`", r.note),
     )
 
+    if knowledge.gap_note:
+        lines.extend([f"**Not complete:** {knowledge.gap_note}", ""])
     if not sections:
-        lines.append("No known changes found" + (f" for model `{model}`" if model else "") + ".")
+        lines.append(
+            "Nothing in the change list" + (f" for the model `{model}`" if model else "") + ". "
+            "The list has the changes that break most modules, not every change. odoo_diff compares everything."
+        )
         return "\n".join(lines)
 
     for name, items in sections:
@@ -1254,65 +1254,20 @@ def format_version_changes(knowledge, from_version: str, to_version: str, model:
 # ---------------------------------------------------------------------------
 
 
-def format_version_conventions(version: str, knowledge=None) -> str:
-    """Format version-specific conventions."""
+def format_version_conventions(version: str, knowledge: VersionChanges) -> str:
+    """What to write in this version, as far as it changed with it."""
     lines = [f"# Conventions for Odoo {version}", ""]
-
-    if knowledge is None:
-        lines.append("No convention data available for this version.")
-        return "\n".join(lines)
-
-    # Extract deprecated patterns from the knowledge base
-    if knowledge.view_changes:
-        lines.append("## View Changes")
-        for vc in knowledge.view_changes:
-            if vc.old and vc.new:
-                lines.append(f"- **{vc.type}**: `{vc.old}` → `{vc.new}`")
-            elif vc.element:
-                lines.append(f"- **{vc.type}**: `{vc.element}` — attribute `{vc.attribute}` removed")
-        lines.append("")
-
-    if knowledge.field_renames:
-        lines.append("## Renamed Fields (use new names)")
-        for fr in knowledge.field_renames[:30]:
-            lines.append(f"- `{fr.model}.{fr.old}` → `{fr.new}`")
-        lines.append("")
-
-    if knowledge.method_renames:
-        lines.append("## Renamed Methods (use new names)")
-        for mr in knowledge.method_renames:
-            lines.append(f"- `{mr.model}.{mr.old}()` → `{mr.new}()`")
-        lines.append("")
-
-    if knowledge.method_signature_changes:
-        lines.append("## Changed Method Signatures")
-        for msc in knowledge.method_signature_changes:
-            parts = []
-            if msc.params_added:
-                parts.append(f"new params: {msc.params_added}")
-            if msc.params_removed:
-                parts.append(f"removed params: {msc.params_removed}")
-            lines.append(f"- `{msc.model}.{msc.method}()`: {', '.join(parts)}")
-        lines.append("")
-
-    if knowledge.model_renames:
-        lines.append("## Renamed Models")
-        for mr in knowledge.model_renames:
-            lines.append(f"- `{mr.old}` → `{mr.new}`")
-        lines.append("")
-
-    if knowledge.js_changes:
-        lines.append("## JS/OWL Changes")
-        for jc in knowledge.js_changes:
-            if jc.type == "asset_bundle_move":
-                lines.append(f"- **{jc.module}**: moved from `{jc.from_bundle}` to `{jc.to_bundle}`")
-            elif jc.old and jc.new:
-                lines.append(f"- [{jc.type}] `{jc.old}` → `{jc.new}`")
-        lines.append("")
-
-    if len(lines) <= 2:
-        lines.append("No specific conventions extracted for this version transition.")
-
+    if knowledge.gap_note:
+        lines.extend([f"**Not complete:** {knowledge.gap_note}", ""])
+    sections = {
+        f"New since {knowledge.from_version}": [r.do for r in knowledge.rules],
+        "Renamed Fields (use new names)": [f"`{r.model}.{r.old}` → `{r.new}`" for r in knowledge.field_renames],
+        "Renamed Models": [f"`{r.old}` → `{r.new}`" for r in knowledge.model_renames],
+    }
+    for title, items in sections.items():
+        if items:
+            lines.extend([f"## {title}", *(f"- {item}" for item in items), ""])
+    lines.append(f"Read `odoo_guide(topic, '{version}')` for everything that holds in {version}.")
     return "\n".join(lines)
 
 
@@ -1469,12 +1424,16 @@ def format_migration_plan(
     from_version: str,
     to_version: str,
     actions: list[dict],
+    gaps: Sequence[str] = (),
 ) -> str:
     """Format migration action plan as markdown.
 
-    Each action dict: severity, category, summary, locations (list[str]), action, script_hint
+    Each action dict: severity, category, summary, locations (list[str]), action, script_hint.
+    `gaps` says what the plan could not look at.
     """
     lines = [f"# Migration Plan: `{module_name}` ({from_version} → {to_version})", ""]
+    if gaps:
+        lines.extend(["**This plan is not complete:**", "", *(f"- {gap}" for gap in gaps), ""])
 
     by_severity: dict[str, list[dict]] = {"critical": [], "warning": [], "info": []}
     for a in actions:
@@ -1493,7 +1452,7 @@ def format_migration_plan(
         lines.append("")
         for a in items:
             idx += 1
-            lines.append(f"{idx}. **{a['category']}** — {a['summary']}")
+            lines.append(f"{idx}. **{a['category']}** - {a['summary']}")
             if a.get("locations"):
                 for loc in a["locations"]:
                     lines.append(f"   - Found in: `{loc}`")
@@ -1503,7 +1462,11 @@ def format_migration_plan(
             lines.append("")
 
     if idx == 0:
-        lines.append("No migration actions detected. The module appears compatible.")
+        where = " in the part that could be checked" if gaps else ""
+        lines.append(
+            f"No migration actions detected{where}. "
+            f"Run odoo_check_module for {to_version} before you upgrade, it reads all code of the module."
+        )
         lines.append("")
 
     lines.append("---")
