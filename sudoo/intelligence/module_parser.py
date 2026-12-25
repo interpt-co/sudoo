@@ -931,17 +931,6 @@ def parse_controllers(module_path: Path) -> dict[str, ControllerDef]:
             if not isinstance(node, ast.ClassDef):
                 continue
 
-            # Check if class inherits from http.Controller or Controller
-            is_controller = False
-            for base in node.bases:
-                base_str = _ast_to_str(base)
-                if "Controller" in base_str:
-                    is_controller = True
-                    break
-
-            if not is_controller:
-                continue
-
             # Extract _inherit if present
             inherit = ""
             for item in node.body:
@@ -957,7 +946,7 @@ def parse_controllers(module_path: Path) -> dict[str, ControllerDef]:
                 if not isinstance(item, ast.FunctionDef):
                     continue
 
-                # Check if method has @http.route or @route decorator
+                # A method with @http.route or @route makes the class a controller, whatever its base is called
                 route_dec = _find_route_decorator(item)
                 if not route_dec:
                     continue
@@ -974,7 +963,7 @@ def parse_controllers(module_path: Path) -> dict[str, ControllerDef]:
                     name=item.name,
                     route=route_patterns,
                     methods=route_kwargs.get("methods", []),
-                    auth=route_kwargs.get("auth", "user"),
+                    auth=route_kwargs.get("auth", "user" if route_patterns else "inherited"),
                     website=route_kwargs.get("website", False),
                     csrf=route_kwargs.get("csrf", True),
                     parameters=parameters,

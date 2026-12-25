@@ -60,6 +60,23 @@ def record_line(record: dict[str, Any], *, whole: bool = False) -> str:
     )
 
 
+def route_line(route: dict[str, Any]) -> str:
+    about = [
+        f"type=`{route['route_type']}`" if route["route_type"] else "type inherited",
+        f"auth=`{route['auth']}`" if route["auth"] else "auth inherited",
+        f"csrf={bool(route['csrf'])}",
+    ]
+    methods = json.loads(route["methods_json"] or "[]")
+    if methods:
+        about.append(f"methods={methods}")
+    changed = f", changes the handler of `{route['overrides']}`" if route.get("overrides") else ""
+    return (
+        f"- `{route['route_pattern'] or 'address inherited'}` -> "
+        f"`{route['controller_class']}.{route['method_name']}{route['signature']}` "
+        f"({', '.join(about)}{changed}) (`{route['file_path']}:{route['line_no']}`)"
+    )
+
+
 def component_line(component: dict[str, Any]) -> str:
     services, hooks = json.loads(component["services_json"] or "[]"), json.loads(component["hooks_json"] or "[]")
     props = json.loads(component["props_json"] or "[]")

@@ -31,6 +31,7 @@
 - `odoo_search_source` searches text with special characters as it is (`def action_confirm(`, `-> str`), says when an expression is not valid, the search failed or lines were left out, works when the source folder is a link, and names the real reason when there is no source folder. Other answers name it only where it can be used.
 - User groups, record rules, actions and menus keep what the original module says when another module changes a part of them, and the answer names who changed what. With `installed_modules` only the changes of these modules count.
 - `odoo_security` and `odoo_model` say for which actions a record rule counts, know access rights that are written as XML records, and mark the ones that are switched off.
+- Routes of controllers that extend another controller are found, for example `/shop` and `/my/orders`. A handler that only changes another one shows the address, type and access that it keeps.
 - `odoo_frontend` lists all settings (props) of a component, says which can be left out, reads all three ways to write them (16.0 to 20.0), and no longer mixes in the next class of the file.
 
 ### Added

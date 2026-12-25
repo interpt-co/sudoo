@@ -157,3 +157,90 @@ def test_a_menu_and_an_action_that_are_changed_later(source: Source):
     answer = source.ask("odoo_artifacts", version="19.0", kind="action_window", model="order")
     assert "`sale.action_orders` (model=`order`): name=Orders, res_model=order, view_mode=kanban,list" in answer
     assert "| changed by: team (view_mode)" in answer
+
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+
+PORTAL = """from odoo import http
+class CustomerPortal(http.Controller):
+    @http.route(['/my', '/my/home'], type='http', auth='user', website=True)
+    def home(self): ...
+"""
+SHOP = """from odoo import http
+from odoo.addons.payment.controllers import portal as payment_portal
+from odoo.addons.shop import const
+from odoo.http import route
+
+class Shop(payment_portal.PaymentPortal):
+    _done_url = '/shop/done'
+
+    @route(['/shop', f'{const.PREFIX}/page/<int:page>'], type='http', auth='public', methods=['GET'], csrf=False)
+    def shop(self, page=0): ...
+
+    @route()
+    def home(self): ...
+
+    @route(_done_url, auth='none')
+    def done(self): ...
+"""
+
+
+def test_handlers_of_a_controller_that_changes_another_one(source: Source):
+    source.module("portal", ["base"], {"controllers/portal.py": PORTAL})
+    # The class in between is imported and has no route of its own.
+    payment = "from odoo.addons.portal.controllers.portal import CustomerPortal\nclass PaymentPortal(CustomerPortal):\n    pass\n"
+    source.module("payment", ["portal"], {"controllers/portal.py": payment})
+    source.module("shop", ["payment"], {"const.py": "PREFIX = '/shop'\n", "controllers/main.py": SHOP})
+    source.build().close()
+
+    answer = source.ask("odoo_artifacts", version="19.0", kind="route", query="/shop")
+    first = next(line for line in answer.splitlines() if line.startswith("- "))
+    assert first.startswith(
+        "- `/shop` -> `Shop.shop(self, page=0)` (type=`http`, auth=`public`, csrf=False, methods=['GET'])"
+    )
+    assert (
+        "`/shop/page/<int:page>`" in answer and "`/shop/done` -> `Shop.done(self)` (type=`http`, auth=`none`" in answer
+    )
+    home = source.ask("odoo_artifacts", version="19.0", kind="route", query="/my/home")
+    assert "`CustomerPortal.home(self)` (type=`http`, auth=`user`" in home
+    assert (
+        "`Shop.home(self)` (type=`http`, auth=`user`, csrf=True, changes the handler of `portal.CustomerPortal`)"
+        in home
+    )
+
+
+def test_a_handler_that_changes_one_of_a_class_beside_it(source: Source):
+    """Odoo joins all classes that extend the same controller, whichever file they import it from."""
+    source.module("portal", ["base"], {"controllers/portal.py": PORTAL})
+    orders = "from odoo.addons.portal.controllers.portal import CustomerPortal\nfrom odoo.http import route\nclass Orders(CustomerPortal):\n    @route('/my/orders', auth='public')\n    def orders(self): ...\n"
+    source.module("sale", ["portal"], {"controllers/portal.py": orders})
+    more = "from odoo.addons.sale.controllers.portal import CustomerPortal\nfrom odoo.http import route\nclass More(CustomerPortal):\n    @route()\n    def orders(self): ...\n"
+    source.module("subscription", ["sale"], {"controllers/portal.py": more})
+    source.build().close()
+    answer = source.ask("odoo_artifacts", version="19.0", kind="route", query="/my/orders")
+    assert (
+        "- `/my/orders` -> `More.orders(self)` (type=`http`, auth=`public`, csrf=True, changes the handler of `sale.Orders`)"
+        in answer
+    )
+
+
+def test_a_handler_of_a_class_that_is_not_in_the_index(source: Source):
+    code = "from odoo.addons.helpdesk.controllers.portal import Tickets\nfrom odoo.http import route\nclass Mine(Tickets):\n    @route(auth='public')\n    def ticket(self): ...\n"
+    source.module("mine", ["base"], {"controller/main.py": code})
+    source.build().close()
+    answer = source.ask("odoo_artifacts", version="19.0", kind="route", query="ticket")
+    assert (
+        "- `address inherited` -> `Mine.ticket(self)` (type inherited, auth=`public`, csrf=True, changes the handler of `helpdesk.Tickets`)"
+        in answer
+    )
+
+
+def test_routes_say_when_there_are_more(source: Source):
+    many = "".join(f"    @http.route('/api/{n:02}')\n    def a{n}(self): ...\n" for n in range(30))
+    source.module("api", ["base"], {"controllers/a.py": f"from odoo import http\nclass Api(http.Controller):\n{many}"})
+    source.build().close()
+    answer = source.ask("odoo_artifacts", version="19.0", kind="route", query="/api")
+    assert "## HTTP Routes (the first 20)" in answer and "there are more" in answer and answer.count("- `/api/") == 20
+    assert "## HTTP Routes (30)" in source.ask("odoo_artifacts", version="19.0", kind="route", query="/api", limit=30)

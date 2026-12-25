@@ -121,7 +121,7 @@ claude mcp add sudoo -- uvx --from sudoo sudoo-mcp
 | `odoo_view` | Resolve full inherited XML view architecture (`inherit_id` chain) and live-test XPath expressions + RelaxNG validity |
 | `odoo_frontend` | Inspect OWL 2 components, `registry.category(...)` entries, JS services, `patch()` targets, static QWeb templates, and manifest `assets` bundles |
 | `odoo_security` | Inspect `ir.model.access`, `ir.rule`, `res.groups`, `res.groups.privilege` (19.0+), and unified `ir.access.csv` (20.0+) |
-| `odoo_artifacts` | Search `ir.actions.*`, `ir.ui.menu`, `ir.cron`, `mail.template`, `ir.sequence`, and XMLIDs |
+| `odoo_artifacts` | Search HTTP routes (with the handler that a route changes), `ir.actions.*`, `ir.ui.menu`, `ir.cron`, `mail.template`, `ir.sequence`, and XMLIDs |
 | `odoo_diff` | Compare a model or a view between any two Odoo versions (e.g. `18.0 -> 19.0`, `19.0 -> 20.0`): what was removed or is new, what changed about each field, method signatures, and curated breaking changes |
 | `odoo_check_module` | Deep static + snapshot validation on a custom module folder: `__init__.py` imports, manifest, AST/ORM pitfalls, RelaxNG, live XPath, security, OWL/JS, and migrations |
 | `odoo_read_source` | Bounded source-file reader (line range) when you need exact reference implementation from a local `ODOO_SOURCE_PATH` checkout |

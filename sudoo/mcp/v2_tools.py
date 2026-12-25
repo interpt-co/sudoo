@@ -29,6 +29,7 @@ from sudoo.mcp.answer_lines import (
     component_line,
     group_line,
     record_line,
+    route_line,
     rule_line,
 )
 from sudoo.mcp.answer_parts import first_few, in_parts, listing
@@ -225,14 +226,6 @@ def _unknown_module(db: V4SnapshotDB, module: str | None) -> str:
 def _count(found: int, limit: int, total: int) -> str:
     shown = min(found, limit)
     return str(total) if shown == total else f"{shown} of {total}"
-
-
-def _route_line(route: dict[str, Any]) -> str:
-    return (
-        f"- `{route['route_pattern']}` -> `{route['controller_class']}.{route['method_name']}{route['signature']}` "
-        f"(type=`{route['route_type']}`, auth=`{route['auth']}`, csrf={bool(route['csrf'])}) "
-        f"(`{route['file_path']}:{route['line_no']}`)"
-    )
 
 
 def _upgrade_util_line(function: dict[str, Any]) -> str:
@@ -723,7 +716,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             else:
                 line: Callable[[dict[str, Any]], str]
                 if kind == "route":
-                    title, line = "HTTP Routes", _route_line
+                    title, line = "HTTP Routes", route_line
                     rows = db.query_routes(query=query, module=module, limit=shown + 1)
                 elif kind == "upgrade_util":
                     title, line = "`odoo.upgrade.util` Functions", _upgrade_util_line

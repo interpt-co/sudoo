@@ -283,7 +283,8 @@ CREATE TABLE IF NOT EXISTS routes (
     signature TEXT NOT NULL DEFAULT '',
     source_module TEXT NOT NULL DEFAULT '',
     file_path TEXT NOT NULL DEFAULT '',
-    line_no INTEGER NOT NULL DEFAULT 0
+    line_no INTEGER NOT NULL DEFAULT 0,
+    overrides TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_routes_pattern ON routes(route_pattern);
 CREATE INDEX IF NOT EXISTS idx_routes_mod ON routes(source_module);
@@ -933,8 +934,10 @@ class V4SnapshotDB:
         if module:
             where.append("source_module = ?")
             params.append(module)
-        params.append(limit)
-        rows = self._conn.execute(f"SELECT * FROM routes WHERE {' AND '.join(where)} LIMIT ?", params).fetchall()
+        # The address itself comes first, then the ones that start with it.
+        order = "ORDER BY route_pattern = ? DESC, route_pattern LIKE ? DESC, length(route_pattern), id"
+        params.extend([query.strip(), f"{query.strip()}%", limit])
+        rows = self._conn.execute(f"SELECT * FROM routes WHERE {' AND '.join(where)} {order} LIMIT ?", params)
         return [dict(r) for r in rows]
 
     def query_artifacts(

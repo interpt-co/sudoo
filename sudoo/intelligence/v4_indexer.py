@@ -33,15 +33,15 @@ from sudoo.intelligence.module_parser import (
     _ast_to_str,
     _detect_super_calls,
     _extract_method_calls,
-    _extract_route_patterns,
     _extract_self_field_refs,
-    _find_route_decorator,
     _get_method_source,
     _parse_all_decorators,
     _parse_field_call,
     _parse_inherits_dict,
     _parse_parameters,
 )
+from sudoo.intelligence.python_files import Names, module_python_files
+from sudoo.intelligence.route_index import RouteCollector
 from sudoo.intelligence.v4_store import V4_DATA_REVISION, V4_DDL, V4_SCHEMA_VERSION
 from sudoo.intelligence.view_records import VIEW_COLUMNS, ViewCollector
 from sudoo.utils.paths import ODOO_MANIFEST_NAMES
@@ -327,69 +327,6 @@ def _parse_addon_models(
     return models_meta, field_rows, method_rows, constraint_rows
 
 
-def _parse_addon_routes(addon_dir: Path, rel_addon_root: str, module_name: str) -> list[tuple]:
-    ctrl_dir = addon_dir / "controllers"
-    if not ctrl_dir.is_dir():
-        return []
-    rows: list[tuple] = []
-    for py_file in sorted(ctrl_dir.glob("**/*.py")):
-        if py_file.name == "__init__.py":
-            continue
-        try:
-            src = py_file.read_text(encoding="utf-8", errors="replace")
-            tree = ast.parse(src)
-        except Exception:
-            continue
-        file_rel = f"{rel_addon_root}/{py_file.relative_to(addon_dir)}"
-        for node in tree.body:
-            if not isinstance(node, ast.ClassDef):
-                continue
-            if not any("Controller" in _ast_to_str(b) for b in node.bases):
-                continue
-            for item in node.body:
-                if not isinstance(item, ast.FunctionDef):
-                    continue
-                rdec = _find_route_decorator(item)
-                if rdec is None:
-                    continue
-                patterns = _extract_route_patterns(rdec)
-                rtype = "http"
-                auth = "user"
-                methods: list[str] = []
-                csrf = 1
-                website = 0
-                for kw in rdec.keywords:
-                    if kw.arg == "type" and isinstance(kw.value, ast.Constant):
-                        rtype = str(kw.value.value)
-                    elif kw.arg == "auth" and isinstance(kw.value, ast.Constant):
-                        auth = str(kw.value.value)
-                    elif kw.arg == "methods" and isinstance(kw.value, (ast.List, ast.Tuple)):
-                        methods = [str(e.value) for e in kw.value.elts if isinstance(e, ast.Constant)]
-                    elif kw.arg == "csrf" and isinstance(kw.value, ast.Constant):
-                        csrf = 1 if kw.value.value else 0
-                    elif kw.arg == "website" and isinstance(kw.value, ast.Constant):
-                        website = 1 if kw.value.value else 0
-                sig = _format_signature(item)
-                for pat in patterns or [""]:
-                    rows.append(
-                        (
-                            pat,
-                            node.name,
-                            item.name,
-                            rtype,
-                            auth,
-                            _cj(methods),
-                            csrf,
-                            website,
-                            sig,
-                            module_name,
-                            file_rel,
-                            item.lineno,
-                        )
-                    )
-    return rows
-
-
 # ---------------------------------------------------------------------------
 # XML Views, Templates, Security (ACL / ir.rule / res.groups / privilege) & Artifacts
 # ---------------------------------------------------------------------------
@@ -614,6 +551,7 @@ def build_v4_snapshot(
     load_ranks = _load_order({m: info[2] for m, info in addon_entries.items()}, version)
     logger.info("Building v4 snapshot for Odoo %s: %d addons discovered", version, len(addon_entries))
 
+    names = Names()
     # Aggregated model registry
     models_agg: dict[str, dict[str, Any]] = {}
     model_parents: list[tuple[str, str, str]] = []
@@ -622,7 +560,7 @@ def build_v4_snapshot(
     all_constraints: list[tuple] = []
     views = ViewCollector()
     records = RecordCollector(version)
-    all_routes: list[tuple] = []
+    routes = RouteCollector(names, _format_signature)
     all_comps: list[tuple] = []
     all_regs: list[tuple] = []
     all_patches: list[tuple] = []
@@ -684,7 +622,9 @@ def build_v4_snapshot(
         all_constraints.extend(c_rows)
 
         # Routes
-        all_routes.extend(_parse_addon_routes(addon_dir, rel_root, mod_name))
+        for file in module_python_files(addon_dir):
+            names.add(file)
+            routes.add_file(file, f"{rel_root}/{file.path.relative_to(addon_dir)}")
 
         # Views, security, artifacts
         _read_data_files(addon_dir, rel_root, mod_name, rank, mf, views, records)
@@ -698,6 +638,7 @@ def build_v4_snapshot(
         all_bundles.extend(bu_r)
 
     record_rows = records.rows(models_agg)
+    route_rows = routes.rows()
     rng_rows = _collect_rng_schemas(version_root)
     uu_rows = _parse_upgrade_util(upgrade_util_dir)
 
@@ -741,15 +682,11 @@ def build_v4_snapshot(
         cur.executemany(
             f"INSERT INTO views({', '.join(VIEW_COLUMNS)}) VALUES ({', '.join('?' * len(VIEW_COLUMNS))})", view_rows
         )
-        for table, rows in record_rows.items():
+        for table, rows in (("routes", route_rows), *record_rows.items()):
             if rows:
                 columns = ", ".join(rows[0])
                 values = ", ".join(f":{column}" for column in rows[0])
                 cur.executemany(f"INSERT OR REPLACE INTO {table}({columns}) VALUES ({values})", rows)
-        cur.executemany(
-            "INSERT INTO routes(route_pattern,controller_class,method_name,route_type,auth,methods_json,csrf,website,signature,source_module,file_path,line_no) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            all_routes,
-        )
         cur.executemany(
             "INSERT INTO js_components(name,extends,template,props_json,services_json,hooks_json,imports_json,source_module,file_path,line_no) VALUES (?,?,?,?,?,?,?,?,?,?)",
             all_comps,
@@ -821,10 +758,10 @@ def build_v4_snapshot(
             fts_rows.append(("js_registry", r[1], r[0], r[3], r[2], r[4]))
         for r in cur.execute("SELECT xml_id, name, privilege_xml_id, source_module, file_path FROM security_groups"):
             fts_rows.append(("security_group", r[0], r[2], r[3], r[1], r[4]))
-        for r in cur.execute(
-            "SELECT route_pattern, controller_class, method_name, route_type, auth, source_module, file_path FROM routes"
-        ):
-            fts_rows.append(("route", r[0], f"{r[1]}.{r[2]}", r[5], f"type={r[3]} auth={r[4]}", r[6]))
+        for r in route_rows:
+            summary = f"type={r['route_type'] or 'inherited'} auth={r['auth'] or 'inherited'}"
+            symbol, owner = r["route_pattern"] or r["method_name"], f"{r['controller_class']}.{r['method_name']}"
+            fts_rows.append(("route", symbol, owner, r["source_module"], summary, r["file_path"]))
         for r in cur.execute("SELECT xml_id, kind, model_name, name, source_module, file_path FROM artifacts"):
             fts_rows.append((r[1], r[0], r[2], r[4], r[3], r[5]))
         for r in cur.execute("SELECT name, submodule, signature, docstring, file_path FROM upgrade_util"):
@@ -854,7 +791,7 @@ def build_v4_snapshot(
         "qweb_templates": len(all_qweb),
         "asset_bundles": len(all_bundles),
         **{table: len(rows) for table, rows in record_rows.items()},
-        "routes": len(all_routes),
+        "routes": len(route_rows),
         "rng_schemas": len(rng_rows),
         "upgrade_util": len(uu_rows),
         "elapsed_s": round(elapsed, 1),

@@ -223,6 +223,21 @@ class TestParseControllers:
         assert "action_id" in param_names
         assert "context" in param_names
 
+    def test_a_class_that_extends_a_controller_of_another_module(self, module_with_controllers):
+        from sudoo.intelligence.module_parser import parse_controllers
+
+        (module_with_controllers / "controllers" / "portal.py").write_text(
+            "from odoo.addons.portal.controllers import portal\n"
+            "class CustomerPortal(portal.CustomerPortal):\n"
+            "    @http.route()\n"
+            "    def home(self): ...\n"
+            "class NoRoutes(portal.CustomerPortal): ...\n"
+        )
+        controllers = parse_controllers(module_with_controllers)
+        # The access of the original counts, so none is made up.
+        assert controllers["CustomerPortal"].routes["home"].auth == "inherited"
+        assert "NoRoutes" not in controllers
+
     def test_no_controllers_dir(self, temp_dir):
         from sudoo.intelligence.module_parser import parse_controllers
 
