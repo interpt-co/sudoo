@@ -8,6 +8,7 @@ import pytest
 
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.intelligence.v4_validator import check_custom_module
+from sudoo.knowledge.playbooks import GOTCHA_RULES, changed_by
 from tests.odoo_tree import make_revision_1, make_snapshot, odoo_file, page, view, write_module
 
 HEADER = "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n"
@@ -56,7 +57,7 @@ def test_search_view_is_checked_with_the_official_format(odoo19, tmp_path):
     bad = view("search", '<search><field name="name"/><group string="Group By"><filter name="a"/></group></search>')
     [message] = found(check(odoo19, tmp_path / "bad", {"views/v.xml": odoo_file(bad)}))
     assert "official format" in message
-    assert "use a bare `<group>`" in message
+    assert "in a bare `<group>`" in message
 
 
 def test_change_that_breaks_the_official_format_of_a_standard_view(odoo19, tmp_path):
@@ -632,6 +633,36 @@ def test_osv_and_sql_constraints_follow_the_version(tmp_path, version, critical,
         assert all(word in message for word, message in zip(words, messages))
     if version == "19.0":
         assert "the constraint is not created" in found(report)[0]
+
+
+# Code that one version still takes and a later one does not, by the fact in the change lists it belongs to.
+OLD_FORMS = {
+    "orm_osv_removed_20": {"models/a.py": "from odoo.osv import expression\n"},
+    "orm_read_group_20": {"models/a.py": model("def go(self): return self.read_group([], [], ['name'])")},
+    "orm_models_constraint_19": {"models/a.py": OLD_CODE},
+    "ctrl_jsonrpc_19": {
+        "controllers/a.py": "from odoo import http\nclass A(http.Controller):\n    @http.route('/a', type='json')\n    def a(self): pass\n"
+    },
+    "views_list_not_tree_18": {"views/v.xml": odoo_file(view("v", '<tree><field name="name"/></tree>'))},
+    "views_inline_modifiers_17": {
+        "views/v.xml": odoo_file(
+            order_form('<sheet position="attributes"><attribute name="attrs">{}</attribute></sheet>')
+        )
+    },
+    "views_kanban_card_19": {"views/v.xml": odoo_file(view("v", '<kanban><t t-name="kanban-box"/></kanban>'))},
+    "sec_ir_access_20": {"security/ir.model.access.csv": "id,name,model_id/id,group_id/id\n"},
+    "owl_patch_two_args": {"static/src/a.js": 'patch(Form.prototype, "my_module.form", {});'},
+    "owl_field_registry_descriptor": {"static/src/a.js": 'registry.category("fields").add("x", MyField);'},
+}
+
+
+@pytest.mark.parametrize("version", ["16.0", "17.0", "18.0", "19.0", "20.0"])
+def test_old_forms_are_reported_from_the_version_and_with_the_words_of_the_guide(tmp_path, version):
+    db = make_snapshot(tmp_path, version)
+    for fact, files in OLD_FORMS.items():
+        [advice] = [rule.do for rule in GOTCHA_RULES if rule.id == fact]
+        told = [f for f in check(db, tmp_path / fact, files).findings if advice in f.fix]
+        assert len(told) == (changed_by(fact, float(version)) is not None), fact
 
 
 ONE_RECORD = "def create(self, vals): return super().create({**vals, 'name': vals['name'].strip()})"

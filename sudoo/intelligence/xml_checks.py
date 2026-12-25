@@ -11,6 +11,7 @@ from sudoo.intelligence.module_scope import ModuleScope
 from sudoo.intelligence.module_source import ModuleSource
 from sudoo.intelligence.view_checks import ViewChecker
 from sudoo.intelligence.view_records import view_nodes
+from sudoo.knowledge.playbooks import changed_by
 from sudoo.knowledge.renamed_fields import renamed_field_hint
 
 _OWN_HELPER = re.compile(r"\bself\.(_\w+)\(")
@@ -50,7 +51,7 @@ def _read_by_create(model: str, name: str, scope: ModuleScope) -> bool:
 
 def _is_replaced(model: str, vnum: float) -> bool:
     """Odoo 20.0 has one model for access rights and record rules in the place of these two."""
-    return vnum >= 20.0 and model in ("ir.rule", "ir.model.access")
+    return model in ("ir.rule", "ir.model.access") and changed_by("sec_ir_access_20", vnum) is not None
 
 
 def _report_unknown_model(
@@ -80,9 +81,7 @@ def _check_record(
             rel,
             rec.sourceline,
             f"`{model}` model was REMOVED in Odoo 20.0 (record `{rid}` will crash with KeyError: '{model}'!).",
-            "Unified into `ir.access` (`security/ir.access.csv` with columns `id,name,model_id,group_id/id,operation,domain`). "
-            "Empty `group_id/id` = global restriction (e.g. multi-company); non-empty `group_id/id` = group permission with "
-            "optional `domain`.",
+            changed_by("sec_ir_access_20", vnum).do,
         )
         return
 
@@ -99,7 +98,8 @@ def _check_record(
     category = "security" if model.startswith("res.") else "view"
     for fe in rec.findall("field"):
         name = fe.get("name") or ""
-        if model == "ir.actions.act_window" and name == "view_mode" and vnum >= 18.0:
+        lists = changed_by("views_list_not_tree_18", vnum)
+        if model == "ir.actions.act_window" and name == "view_mode" and lists:
             if "tree" in (fe.text or "").split(","):
                 report.add(
                     "critical",
@@ -107,7 +107,7 @@ def _check_record(
                     rel,
                     fe.sourceline,
                     f"Action `{rid}` uses `tree` in `view_mode` (`{fe.text}`).",
-                    "Replace `tree` with `list` in `view_mode`.",
+                    lists.do,
                 )
         opened = (fe.text or "").strip() if (model, name) == ("ir.actions.act_window", "res_model") else ""
         if opened and scope.model(opened) is None:

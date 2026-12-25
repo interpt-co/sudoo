@@ -1,45 +1,29 @@
-"""Fields that Odoo renamed or removed, with what to use instead.
+"""What to use instead of a field that Odoo renamed or removed.
 
-A plain comparison with the snapshot says that a field is gone. This table says what to do about it,
-and it holds for every Odoo of that version, also when the snapshot does not know the model.
+A plain comparison with the snapshot says that a field is gone. The change lists say what to do about it, also when
+the snapshot does not know the model.
 """
 
 from __future__ import annotations
 
-_GROUPS_ID_MODELS = (
-    "ir.ui.menu",
-    "ir.ui.view",
-    "ir.actions.act_window",
-    "ir.actions.server",
-    "ir.actions.report",
-    "ir.cron",
-    "res.users",
-    "website.page",
-)
+from functools import lru_cache
 
-# (model, field): (first version without it, what to do)
-_RENAMED: dict[tuple[str, str], tuple[float, str]] = {
-    ("sale.order.line", "tax_id"): (19.0, "Renamed to `tax_ids` in Odoo 19.0."),
-    ("sale.order.line", "product_uom"): (19.0, "Renamed to `product_uom_id` in Odoo 19.0."),
-    ("sale.order.line", "product_packaging_id"): (19.0, "Removed in Odoo 19.0 (unified into UoM)."),
-    ("stock.picking", "move_ids_without_package"): (19.0, "Removed in Odoo 19.0; use `move_ids`."),
-    ("res.groups", "category_id"): (
-        19.0,
-        "Removed in Odoo 19.0. Define a `res.groups.privilege` record (with `category_id`) and point to it with "
-        '`<field name="privilege_id" ref="..."/>` on `res.groups`.',
-    ),
-    ("res.groups", "users"): (19.0, "Renamed to `user_ids` in Odoo 19.0."),
-    ("ir.cron", "numbercall"): (18.0, "Removed in Odoo 18.0. Delete this line, a scheduled action now always repeats."),
-    ("ir.cron", "doall"): (18.0, "Removed in Odoo 18.0. Delete this line."),
-    ("product.template", "detailed_type"): (
-        18.0,
-        "Merged into `type` ('consu', 'service', 'combo') + `is_storable` in Odoo 18.0.",
-    ),
-    **{(model, "groups_id"): (19.0, "Renamed to `group_ids` in Odoo 19.0.") for model in _GROUPS_ID_MODELS},
-}
+from sudoo.knowledge.loader import KnowledgeLoader
+
+_FIRST_LIST = 16
+
+
+@lru_cache(maxsize=8)
+def _hints(major: int) -> dict[tuple[str, str], str]:
+    if major <= _FIRST_LIST:
+        return {}
+    changes = KnowledgeLoader().load(f"{_FIRST_LIST}.0", f"{major}.0")
+    hints = {(r.model, r.field): f"{r.note}." for r in changes.field_removals if r.note}
+    for r in changes.field_renames:
+        hints[r.model, r.old] = f"Use `{r.new}`.{f' {r.note}.' if r.note else ''}"
+    return hints
 
 
 def renamed_field_hint(model: str, field: str, vnum: float) -> str:
     """What to use instead of a field that this Odoo version no longer has, or ""."""
-    since, hint = _RENAMED.get((model, field), (float("inf"), ""))
-    return hint if vnum >= since else ""
+    return _hints(int(vnum)).get((model, field), "")

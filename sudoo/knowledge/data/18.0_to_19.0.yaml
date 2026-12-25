@@ -227,7 +227,7 @@ field_renames:
   - {model: [sale.order.line, purchase.order.line, product.supplierinfo, sale.report, purchase.report, project.milestone], old: product_uom, new: product_uom_id}
   - {model: purchase.order.line, old: taxes_id, new: tax_ids}
   - {model: purchase.order, old: notes, new: note}
-  - {model: [res.users, ir.ui.menu, ir.ui.view, ir.actions.act_window, ir.actions.server, ir.actions.report, website.page.properties], old: groups_id, new: group_ids}
+  - {model: [res.users, ir.ui.menu, ir.ui.view, ir.actions.act_window, ir.actions.server, ir.actions.report, ir.cron, website.page, website.page.properties], old: groups_id, new: group_ids}
   - {model: res.groups, old: users, new: user_ids, note: "all_user_ids also holds the users that have the group through another one"}
   - {model: res.groups, old: trans_implied_ids, new: all_implied_ids}
   - {model: account.account, old: deprecated, new: active, note: "The other way round: deprecated=True is active=False"}

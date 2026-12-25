@@ -53,6 +53,8 @@
   "ir.attachment:datas": [ "16.0", "17.0", "18.0", "19.0" ],
   "ir.attachment:raw": [ "16.0", "17.0", "18.0", "19.0", "20.0" ],
   "ir.cron:doall": [ "16.0", "17.0" ],
+  "ir.cron:group_ids": [ "19.0", "20.0" ],
+  "ir.cron:groups_id": [ "16.0", "17.0", "18.0" ],
   "ir.cron:numbercall": [ "16.0", "17.0" ],
   "ir.ui.menu:group_ids": [ "19.0", "20.0" ],
   "ir.ui.menu:groups_id": [ "16.0", "17.0", "18.0" ],
@@ -225,6 +227,8 @@
   "uom.uom:uom_type": [ "16.0", "17.0", "18.0" ],
   "website.page.properties:group_ids": [ "19.0", "20.0" ],
   "website.page.properties:groups_id": [ "18.0" ],
+  "website.page:group_ids": [ "19.0", "20.0" ],
+  "website.page:groups_id": [ "16.0", "17.0", "18.0" ],
   "website:social_discord": [ "19.0" ],
   "website:social_facebook": [ "16.0", "17.0", "18.0", "19.0" ],
   "website:social_github": [ "16.0", "17.0", "18.0", "19.0" ],
@@ -383,6 +387,7 @@
   "uom.uom": [ "16.0", "17.0", "18.0", "19.0", "20.0" ],
   "utm.source.mixin": [ "16.0", "17.0", "18.0", "19.0" ],
   "website": [ "16.0", "17.0", "18.0", "19.0", "20.0" ],
+  "website.page": [ "16.0", "17.0", "18.0", "19.0", "20.0" ],
   "website.page.properties": [ "18.0", "19.0", "20.0" ]
  },
  "modules": {

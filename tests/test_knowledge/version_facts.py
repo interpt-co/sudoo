@@ -58,7 +58,7 @@ def collect(folder: Path) -> dict[str, dict[str, list[str]]]:
     }
     for version in VERSIONS:
         db = sqlite3.connect(f"file:{folder / f'{version}.sqlite'}?mode=ro", uri=True)
-        if db.execute("SELECT 1 FROM modules WHERE edition != 'community'").fetchone():
+        if db.execute("SELECT 1 FROM modules WHERE edition = 'enterprise'").fetchone():
             sys.exit(
                 f"{folder} has Enterprise data. Pull the Community snapshots into another folder and name it here."
             )

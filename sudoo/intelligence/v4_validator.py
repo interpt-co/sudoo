@@ -21,7 +21,7 @@ from sudoo.intelligence.module_source import (
 )
 from sudoo.intelligence.v4_store import V4SnapshotDB
 from sudoo.intelligence.xml_checks import check_xml_files
-from sudoo.knowledge.playbooks import _ver_num
+from sudoo.knowledge.playbooks import _ver_num, changed_by
 
 _RE_THREE_ARG_PATCH = re.compile(r"\bpatch\(\s*[^,]+,\s*['\"][^'\"]+['\"]\s*,")
 _RE_FIELD_REG_ADD = re.compile(
@@ -137,14 +137,14 @@ def _check_package_inits(module: ModuleSource, report: ModuleCheckReport) -> Non
 
 def _check_python_files(module: ModuleSource, scope: ModuleScope, vnum: float, report: ModuleCheckReport) -> None:
     imported = _imported_files(module)
+    read_group = changed_by("orm_read_group_20", vnum) or changed_by("orm_private_read_group", vnum)
     own_field = any("groups_id" in cls.fields for cls in module.model_classes)
     for src in module.python_files:
         rel = src.rel
         if src.tree is None:
             report.add("critical", "python", rel, src.line, src.error)
             continue
-        if vnum >= 19.0:
-            _check_osv_imports(src.tree, rel, vnum, report)
+        _check_osv_imports(src.tree, rel, vnum, report)
 
         is_controller_file = "controllers/" in rel
         is_test_file = "tests/" in rel
@@ -173,8 +173,8 @@ def _check_python_files(module: ModuleSource, scope: ModuleScope, vnum: float, r
                 if item.name == "create" and cls:
                     _check_create(item, dec_strs, cls.name, rel, vnum, report)
 
-                # Controller route type='json' in 19.0+
-                if is_controller_file and vnum >= 19.0:
+                jsonrpc = changed_by("ctrl_jsonrpc_19", vnum)
+                if is_controller_file and jsonrpc:
                     for d in dec_strs:
                         if "route(" in d and ("type='json'" in d or 'type="json"' in d):
                             report.add(
@@ -182,21 +182,21 @@ def _check_python_files(module: ModuleSource, scope: ModuleScope, vnum: float, r
                                 "python",
                                 rel,
                                 item.lineno,
-                                "Controller `@http.route` uses deprecated `type='json'` in Odoo 19.0+.",
-                                "Use `type='jsonrpc'`.",
+                                "Controller `@http.route` uses deprecated `type='json'`.",
+                                jsonrpc.do,
                             )
 
                 # Inspect AST calls inside method
                 for sub in ast.walk(item):
                     if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
-                        if sub.func.attr == "read_group" and vnum >= 17.0:
+                        if sub.func.attr == "read_group" and read_group:
                             report.add(
                                 "warning",
                                 "python",
                                 rel,
                                 sub.lineno,
-                                "Call to deprecated `.read_group()`.",
-                                "Use `._read_group(domain, groupby=[...], aggregates=[...])` (returns tuples).",
+                                f"Call to `.read_group()`: {read_group.title}.",
+                                read_group.do,
                             )
                         if sub.func.attr == "sudo" and is_controller_file:
                             report.add(
@@ -223,21 +223,25 @@ def _check_python_files(module: ModuleSource, scope: ModuleScope, vnum: float, r
                                         "Batch outside the loop with `_read_group(..., groupby=[...], aggregates=[...])`.",
                                     )
 
-        # Cross-cutting 19.0+ test/model pitfall: res.users groups_id -> group_ids
-        if vnum >= 19.0 and ("'groups_id'" in src.text or '"groups_id"' in src.text):
+        # Cross-cutting test/model pitfall: res.users groups_id -> group_ids
+        groups = changed_by("sec_res_groups_privilege_19", vnum)
+        if groups and ("'groups_id'" in src.text or '"groups_id"' in src.text):
             if ("res.users" in src.text or is_test_file) and not own_field:
                 report.add(
                     "critical",
                     "security",
                     rel,
                     1,
-                    "`groups_id` on `res.users` was REMOVED in Odoo 19.0+.",
+                    f"`groups_id` on `res.users` was REMOVED in Odoo {groups.min_version}.",
                     "Use `group_ids` instead of `groups_id`.",
                 )
 
 
 def _check_osv_imports(tree: ast.Module, rel: str, vnum: float, report: ModuleCheckReport) -> None:
     """`odoo.osv` is the normal import up to 18.0, where `odoo.fields.Domain` does not exist yet."""
+    rule = changed_by("orm_osv_removed_20", vnum) or changed_by("orm_fields_domain_19_20", vnum)
+    if rule is None:
+        return
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names = [alias.name for alias in node.names]
@@ -247,15 +251,7 @@ def _check_osv_imports(tree: ast.Module, rel: str, vnum: float, report: ModuleCh
             continue
         for name in names:
             if name == "odoo.osv" or name.startswith("odoo.osv."):
-                removed = vnum >= 20.0
-                report.add(
-                    "critical" if removed else "warning",
-                    "python",
-                    rel,
-                    node.lineno,
-                    f"Import of '{name}': {'REMOVED in Odoo 20.0' if removed else 'deprecated since Odoo 19.0'}.",
-                    "Use `from odoo.fields import Domain` (Domain.AND, Domain.OR, ~Domain(...)).",
-                )
+                report.add(rule.severity, "python", rel, node.lineno, f"Import of '{name}': {rule.title}.", rule.do)
 
 
 def _check_create(
@@ -304,21 +300,14 @@ def _reads_one_record(method: ast.FunctionDef) -> bool:
 
 
 def _check_sql_constraints(node: ast.ClassDef, rel: str, vnum: float, report: ModuleCheckReport) -> None:
-    if vnum < 19.0:
+    rule = changed_by("orm_models_constraint_19", vnum)
+    if rule is None:
         return
     for item in node.body:
         if isinstance(item, ast.Assign) and any(
             isinstance(t, ast.Name) and t.id == "_sql_constraints" for t in item.targets
         ):
-            report.add(
-                "critical",
-                "python",
-                rel,
-                item.lineno,
-                "`_sql_constraints` is no longer supported since Odoo 19.0: Odoo ignores it, the constraint is not "
-                "created and duplicate or invalid records are accepted.",
-                "Use `_my_uniq = models.Constraint('unique (...)', 'Message')`.",
-            )
+            report.add(rule.severity, "python", rel, item.lineno, rule.summary, rule.do)
 
 
 def _check_model_names(cls: ModelClass, rel: str, scope: ModuleScope, report: ModuleCheckReport) -> None:
@@ -388,31 +377,23 @@ def _check_frontend_files(module_path: Path, vnum: float, report: ModuleCheckRep
     static_src = module_path / "static" / "src"
     if not static_src.is_dir():
         return
+    patch, widget = changed_by("owl_patch_two_args", vnum), changed_by("owl_field_registry_descriptor", vnum)
 
     for js_file in sorted(static_src.glob("**/*.js")):
         rel = str(js_file.relative_to(module_path))
         txt = js_file.read_text(encoding="utf-8", errors="replace")
-        if vnum >= 17.0:
-            for m in _RE_THREE_ARG_PATCH.finditer(txt):
-                ln = txt[: m.start()].count("\n") + 1
-                report.add(
-                    "critical",
-                    "owl_js",
-                    rel,
-                    ln,
-                    "Legacy 3-argument `patch(target, 'name', {...})` used (removed in Odoo 17.0+).",
-                    "Use 2-argument `patch(Target.prototype, { ... })` with `super.method(...)`.",
-                )
-            for m in _RE_FIELD_REG_ADD.finditer(txt):
-                ln = txt[: m.start()].count("\n") + 1
-                report.add(
-                    "warning",
-                    "owl_js",
-                    rel,
-                    ln,
-                    f"Field widget `{m.group(1)}` registers class `{m.group(2)}` directly instead of a descriptor object.",
-                    "Pass `{ component: MyWidget, supportedTypes: [...] }` to `registry.category('fields').add(...)`.",
-                )
+        for m in _RE_THREE_ARG_PATCH.finditer(txt) if patch else ():
+            ln = txt[: m.start()].count("\n") + 1
+            text = "Legacy 3-argument `patch(target, 'name', {...})` used."
+            report.add(patch.severity, "owl_js", rel, ln, text, patch.do)
+        for m in _RE_FIELD_REG_ADD.finditer(txt) if widget else ():
+            if re.search(rf"\bconst {m.group(2)}\b", txt):
+                continue  # Odoo itself has such an object with the name of a class
+            ln = txt[: m.start()].count("\n") + 1
+            text = (
+                f"Field widget `{m.group(1)}` registers class `{m.group(2)}` directly instead of a descriptor object."
+            )
+            report.add(widget.severity, "owl_js", rel, ln, text, widget.do)
 
     for xml_file in sorted(static_src.glob("**/*.xml")):
         rel = str(xml_file.relative_to(module_path))

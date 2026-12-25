@@ -10,6 +10,7 @@ from pathlib import Path
 from sudoo.intelligence.check_report import ModuleCheckReport
 from sudoo.intelligence.module_scope import ModuleScope
 from sudoo.intelligence.module_source import DATA_ROOT_TAGS, ModuleSource, model_of_ref, qualify
+from sudoo.knowledge.playbooks import changed_by
 
 _ACCESS_FILES = ("ir.model.access", "ir.access")
 
@@ -111,20 +112,20 @@ def _read_access_csv(path: Path, module: str) -> list[AccessRow]:
 def check_access(module: ModuleSource, scope: ModuleScope, vnum: float, report: ModuleCheckReport) -> None:
     """Check that the access files load, and that every new model has a row in one of them."""
     data_files = [Path(rel).as_posix() for rel in module.data_files]
+    one_list = changed_by("sec_ir_access_20", vnum)
     covered: set[str] = set()
     for position, rel in enumerate(data_files):
         path = module.path / rel
         if _csv_model(path) not in _ACCESS_FILES or not path.is_file():
             continue
-        if vnum >= 20.0 and _csv_model(path) == "ir.model.access":
+        if one_list and _csv_model(path) == "ir.model.access":
             report.add(
                 "critical",
                 "security",
                 rel,
                 1,
                 "`ir.model.access` was REMOVED in Odoo 20.0 and replaced by unified `ir.access` (`security/ir.access.csv`).",
-                "Replace `security/ir.model.access.csv` and `<record model='ir.rule'>` with `security/ir.access.csv` "
-                "(`id,name,model_id,group_id/id,operation,domain`).",
+                one_list.do,
             )
         try:
             rows = _read_access_csv(path, module.name)
@@ -143,7 +144,7 @@ def check_access(module: ModuleSource, scope: ModuleScope, vnum: float, report: 
                     if f.get("name") == "model_id"
                 )
 
-    expected = "security/ir.access.csv" if vnum >= 20.0 else "security/ir.model.access.csv"
+    expected = "security/ir.access.csv" if one_list else "security/ir.model.access.csv"
     for name in sorted({c.name for c in module.model_classes if c.defines_model and c.kind != "AbstractModel"}):
         if name.replace(".", "_") not in covered:
             report.add(
