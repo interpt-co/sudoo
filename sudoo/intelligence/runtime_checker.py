@@ -11,6 +11,7 @@ from sudoo.intelligence.db_introspect import (
     parse_domain_expression,
     parse_python_code_refs,
 )
+from sudoo.intelligence.view_inheritance import find_nodes
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +166,7 @@ class RuntimeChecker:
                     continue
 
                 try:
-                    result = parent_root.xpath(expr)
+                    result = find_nodes(parent_root, expr)
                     if not result:
                         report.issues.append(
                             RuntimeIssue(
@@ -179,7 +180,7 @@ class RuntimeChecker:
                                 fix_suggestion="Update the xpath to match the current parent view structure, or deactivate this view",
                             )
                         )
-                except etree.XPathEvalError:
+                except etree.XPathError:
                     report.issues.append(
                         RuntimeIssue(
                             category="broken_view",

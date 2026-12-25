@@ -6,7 +6,6 @@ every MCP query in milliseconds using indexed SQL + FTS5 + recursive view resolu
 
 from __future__ import annotations
 
-import copy
 import json
 import logging
 import re
@@ -16,9 +15,17 @@ from typing import Any
 
 from lxml import etree
 
+from sudoo.intelligence.view_inheritance import combine_views, find_nodes, format_arch
+
 logger = logging.getLogger(__name__)
 
+# The table layout. A released sudoo opens only files with its own number, so columns may be added under
+# the same number, but a change that an older sudoo cannot read needs a new one.
 V4_SCHEMA_VERSION = 4
+# How complete the content is. Raise it when snapshots must be built and published again. Files of an
+# older revision still work and are replaced as soon as the new ones are published.
+# 2: views know their mode, whether they are active, their name and their creation order, and are not cut.
+V4_DATA_REVISION = 2
 
 V4_DDL = """
 PRAGMA journal_mode = WAL;
@@ -125,7 +132,11 @@ CREATE TABLE IF NOT EXISTS views (
     file_path TEXT NOT NULL DEFAULT '',
     line_no INTEGER NOT NULL DEFAULT 0,
     arch TEXT NOT NULL DEFAULT '',
-    field_refs_json TEXT NOT NULL DEFAULT '[]'
+    field_refs_json TEXT NOT NULL DEFAULT '[]',
+    name TEXT NOT NULL DEFAULT '',
+    mode TEXT NOT NULL DEFAULT 'primary',
+    active INTEGER NOT NULL DEFAULT 1,
+    seq INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_views_model ON views(model, view_type);
 CREATE INDEX IF NOT EXISTS idx_views_inherit ON views(inherit_id);
@@ -297,6 +308,18 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fts_index USING fts5(
 """
 
 
+# Gives the views of a revision 1 file the columns of revision 2. A <template> carries its mode and its
+# state in its own opening tag. For other views the file does not say it, so they count as normal changes.
+_REVISION_1_VIEWS = """
+CREATE TEMP VIEW views AS
+SELECT v.*, '' AS name, rowid AS seq,
+    CASE WHEN inherit_id = '' OR (view_type = 'qweb' AND substr(arch, 1, instr(arch, '>')) LIKE '% primary="True"%')
+        THEN 'primary' ELSE 'extension' END AS mode,
+    NOT (view_type = 'qweb' AND substr(arch, 1, instr(arch, '>')) LIKE '% active="False"%') AS active
+FROM main.views AS v
+"""
+
+
 def _sanitize_fts_query(raw: str) -> str:
     """Turn arbitrary user/agent search text into a safe FTS5 MATCH expression."""
     tokens = re.findall(r"[A-Za-z0-9_.]+", raw or "")
@@ -321,6 +344,10 @@ class V4SnapshotDB:
             raise ValueError(f"Expected SQLite v4 schema (got v{sv}) at {path}")
         self.version: str = meta.get("odoo_version", path.stem)
         self.source_root: str = meta.get("source_root", "")
+        self.data_revision = int(meta.get("data_revision", "1"))
+        if self.data_revision < 2:
+            self._conn.execute("PRAGMA temp_store = MEMORY")  # the container has a read-only disk
+            self._conn.execute(_REVISION_1_VIEWS)
         self.built_at: str = meta.get("built_at", "")
         self._depends_cache: dict[str, list[str]] | None = None
         self._rng_cache: dict[str, etree.RelaxNG] = {}
@@ -501,6 +528,17 @@ class V4SnapshotDB:
     # Views & Live XPath Validation
     # ------------------------------------------------------------------
 
+    @property
+    def outdated_note(self) -> str:
+        """What to add to an answer about a screen when this file is older than the program, else ""."""
+        if self.data_revision >= V4_DATA_REVISION:
+            return ""
+        return (
+            f"The local Odoo {self.version} data is an older edition: long templates are cut, and changes of separate "
+            "copies of a screen can be mixed into the original, so check a surprising result in the Odoo source. "
+            f"`sudoo snapshot pull {self.version}` gets the current data (or build it again with `sudoo snapshot build-v4`)."
+        )
+
     def find_views_for_model(
         self,
         model_name: str,
@@ -508,18 +546,16 @@ class V4SnapshotDB:
         *,
         installed: frozenset[str] | None = None,
     ) -> list[dict[str, Any]]:
-        if view_type:
-            rows = self._conn.execute(
-                "SELECT xml_id, model, view_type, inherit_id, priority, source_module, file_path, line_no "
-                "FROM views WHERE model = ? AND view_type = ? ORDER BY (inherit_id != ''), priority ASC, load_rank ASC",
-                (model_name, view_type),
-            ).fetchall()
-        else:
-            rows = self._conn.execute(
-                "SELECT xml_id, model, view_type, inherit_id, priority, source_module, file_path, line_no "
-                "FROM views WHERE model = ? ORDER BY view_type, (inherit_id != ''), priority ASC, load_rank ASC",
-                (model_name,),
-            ).fetchall()
+        """The views of a model. Within a type the one that Odoo opens by default comes first."""
+        # Odoo renamed the list screen from "tree" to "list" in 18.0. Both words mean the same here.
+        types = ["list", "tree"] if view_type in ("list", "tree") else [view_type] if view_type else []
+        of_type = f"AND view_type IN ({', '.join('?' * len(types))}) " if types else ""
+        rows = self._conn.execute(
+            "SELECT xml_id, model, view_type, inherit_id, mode, active, priority, source_module, file_path, line_no "
+            f"FROM views WHERE model = ? {of_type}"
+            "ORDER BY view_type, mode = 'primary' DESC, active DESC, priority, name, seq",
+            (model_name, *types),
+        ).fetchall()
         return [dict(r) for r in rows if installed is None or r["source_module"] in installed]
 
     def get_view_row(self, xml_id: str) -> dict[str, Any] | None:
@@ -530,6 +566,26 @@ class V4SnapshotDB:
         row = self._conn.execute("SELECT * FROM views WHERE bare_id = ? LIMIT 1", (xml_id,)).fetchone()
         return dict(row) if row is not None else None
 
+    def get_view_changes(self, xml_id: str) -> list[dict[str, Any]]:
+        """The views that change this one directly, in the order Odoo applies them."""
+        rows = self._conn.execute("SELECT * FROM views WHERE inherit_id = ? ORDER BY priority, seq", (xml_id,))
+        return [dict(r) for r in rows]
+
+    def _view_lineage(self, view: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """The screen a view belongs to, and what this screen is made of: the original view, then every copy of it."""
+        screen: dict[str, Any] | None = None
+        lineage: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        current: dict[str, Any] | None = view
+        while current is not None and current["xml_id"] not in seen:
+            seen.add(current["xml_id"])
+            parent = self.get_view_row(current["inherit_id"]) if current["inherit_id"] else None
+            if current["mode"] == "primary" or parent is None:
+                screen = screen or current
+                lineage.insert(0, current)
+            current = parent
+        return screen or view, lineage or [view]
+
     def resolve_view(
         self,
         target: str,
@@ -537,83 +593,50 @@ class V4SnapshotDB:
         view_type: str | None = None,
         installed: frozenset[str] | None = None,
     ) -> dict[str, Any] | None:
-        """Resolve either an xml_id or a (model, view_type) to its full inherited arch."""
-        base = self.get_view_row(target)
-        if base is None:
-            # Treat target as a model name and pick primary root view
+        """Build the full screen for an xml_id or a (model, view_type), with every change that Odoo applies to it."""
+        view = self.get_view_row(target)
+        if view is None:
+            # Treat target as a model name and take the view that Odoo opens by default
             candidates = self.find_views_for_model(target, view_type or "form", installed=installed)
-            roots = [c for c in candidates if not c["inherit_id"]]
-            pick = roots[0] if roots else (candidates[0] if candidates else None)
-            if pick is None:
-                return None
-            base = self.get_view_row(pick["xml_id"])
-            if base is None:
-                return None
-
-        # Walk up to true base view if caller passed an inherited view
-        while base and base["inherit_id"]:
-            parent = self.get_view_row(base["inherit_id"])
-            if parent is None or parent["xml_id"] == base["xml_id"]:
-                break
-            base = parent
-
-        if installed is not None and base["source_module"] not in installed:
+            view = self.get_view_row(candidates[0]["xml_id"]) if candidates else None
+        if view is None:
+            return None
+        screen, lineage = self._view_lineage(view)
+        if installed is not None and any(v["source_module"] not in installed for v in lineage):
             return None
 
-        # Collect all descendants via BFS on inherit_id
-        chain: list[dict[str, Any]] = [base]
-        seen = {base["xml_id"]}
-        frontier = [base["xml_id"], base["bare_id"]]
-        while frontier:
-            cur_id = frontier.pop(0)
-            if not cur_id:
-                continue
-            children = self._conn.execute(
-                "SELECT * FROM views WHERE inherit_id = ? ORDER BY priority ASC, load_rank ASC",
-                (cur_id,),
-            ).fetchall()
-            for ch in children:
-                cid = ch["xml_id"]
-                if cid in seen:
-                    continue
-                if installed is not None and ch["source_module"] not in installed:
-                    continue
-                seen.add(cid)
-                d = dict(ch)
-                chain.append(d)
-                frontier.append(cid)
-                if d["bare_id"]:
-                    frontier.append(d["bare_id"])
+        def changes_of(parent: dict[str, Any]) -> list[dict[str, Any]]:
+            changes = self.get_view_changes(parent["xml_id"])
+            return [c for c in changes if installed is None or c["source_module"] in installed]
 
-        resolved_arch = _apply_view_chain(base["arch"], chain[1:])
+        result = combine_views(lineage, changes_of)
         return {
-            "xml_id": base["xml_id"],
-            "model": base["model"],
-            "view_type": base["view_type"],
-            "source_module": base["source_module"],
-            "file_path": base["file_path"],
-            "line_no": base["line_no"],
-            "chain": [
-                {
-                    "xml_id": v["xml_id"],
-                    "source_module": v["source_module"],
-                    "priority": v["priority"],
-                    "file_path": v["file_path"],
-                }
-                for v in chain
-            ],
-            "arch": resolved_arch,
+            "xml_id": screen["xml_id"],
+            "requested": view["xml_id"],
+            "active": bool(screen["active"]),
+            "model": screen["model"],
+            "view_type": screen["view_type"],
+            "source_module": screen["source_module"],
+            "file_path": screen["file_path"],
+            "line_no": screen["line_no"],
+            "chain": [_view_reference(v) for v in result.applied],
+            "copies": [_view_reference(v) for v in result.copies],
+            "switched_off": [_view_reference(v) for v in result.switched_off],
+            "refused": [{**_view_reference(v), "change": message} for v, message in result.refused],
+            "unreadable": [_view_reference(v) for v in result.unreadable],
+            "arch": lineage[0]["arch"] if result.root is None else format_arch(result.root),
         }
 
     def test_xpath(self, resolved_arch: str, xpath_expr: str) -> dict[str, Any]:
         """Evaluate a proposed XPath expression directly against a resolved view arch."""
         try:
             root = etree.fromstring(resolved_arch.encode("utf-8"))
-        except etree.XMLSyntaxError as exc:
-            return {"valid": False, "error": f"Resolved arch XML error: {exc}", "matches": []}
+        except etree.XMLSyntaxError:
+            error = f"Not tested: the local data has only a part of this view. {self.outdated_note}".strip()
+            return {"valid": False, "tested": False, "error": error, "matches": []}
         try:
-            matches = root.xpath(xpath_expr)
-        except etree.XPathEvalError as exc:
+            matches = find_nodes(root, xpath_expr)
+        except etree.XPathError as exc:
             return {"valid": False, "error": f"Invalid XPath syntax: {exc}", "matches": []}
 
         previews: list[str] = []
@@ -883,102 +906,5 @@ class V4SnapshotDB:
         return {t: int(self._conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]) for t in tables}
 
 
-# ---------------------------------------------------------------------------
-# Lightweight View Inheritance Applier (XPath + direct node positioning)
-# ---------------------------------------------------------------------------
-
-
-def _unwrap_arch(arch_str: str) -> etree._Element | None:
-    if not arch_str or not arch_str.strip():
-        return None
-    try:
-        elem = etree.fromstring(arch_str.encode("utf-8"))
-    except etree.XMLSyntaxError:
-        try:
-            elem = etree.fromstring(f"<data>{arch_str}</data>".encode())
-        except etree.XMLSyntaxError:
-            return None
-    # Unwrap <field name="arch" type="xml"> wrapper if present
-    if elem.tag == "field" and elem.get("name") == "arch" and len(elem):
-        return elem[0]
-    return elem
-
-
-def _apply_view_chain(base_arch: str, inherit_views: list[dict[str, Any]]) -> str:
-    root = _unwrap_arch(base_arch)
-    if root is None:
-        return base_arch or ""
-    root = copy.deepcopy(root)
-
-    for iv in inherit_views:
-        patch_root = _unwrap_arch(iv.get("arch") or "")
-        if patch_root is None:
-            continue
-        ops = list(patch_root) if patch_root.tag == "data" else [patch_root]
-        for op in ops:
-            if not isinstance(op.tag, str):
-                continue
-            if op.tag == "xpath":
-                expr = op.get("expr") or ""
-                pos = op.get("position") or "inside"
-                _apply_single_spec(root, expr, pos, op)
-            elif op.get("position"):
-                pos = op.get("position") or "inside"
-                name = op.get("name")
-                expr = f"//{op.tag}[@name='{name}']" if name else f"//{op.tag}"
-                _apply_single_spec(root, expr, pos, op)
-
-    return etree.tostring(root, encoding="unicode", pretty_print=True)
-
-
-def _apply_single_spec(root: etree._Element, expr: str, pos: str, spec: etree._Element) -> None:
-    if not expr:
-        return
-    try:
-        matches = root.xpath(expr)
-    except Exception:
-        return
-    if not matches or not isinstance(matches[0], etree._Element):
-        return
-    target = matches[0]
-    parent = target.getparent()
-
-    if pos == "attributes":
-        for attr_el in spec.findall("attribute"):
-            aname = attr_el.get("name")
-            if not aname:
-                continue
-            val = (attr_el.text or "").strip()
-            if attr_el.get("add") or attr_el.get("remove"):
-                sep = attr_el.get("separator") or ","
-                cur = [p.strip() for p in (target.get(aname) or "").split(sep) if p.strip()]
-                if attr_el.get("remove"):
-                    cur = [p for p in cur if p != attr_el.get("remove")]
-                if attr_el.get("add") and attr_el.get("add") not in cur:
-                    cur.append(attr_el.get("add") or "")
-                target.set(aname, sep.join(cur))
-            elif val:
-                target.set(aname, val)
-            elif aname in target.attrib:
-                del target.attrib[aname]
-        return
-
-    children = [copy.deepcopy(c) for c in spec if isinstance(c.tag, str)]
-    if pos == "inside":
-        for c in children:
-            target.append(c)
-    elif pos == "after" and parent is not None:
-        idx = list(parent).index(target) + 1
-        for offset, c in enumerate(children):
-            parent.insert(idx + offset, c)
-    elif pos == "before" and parent is not None:
-        idx = list(parent).index(target)
-        for offset, c in enumerate(children):
-            parent.insert(idx + offset, c)
-    elif pos == "replace" and parent is not None:
-        idx = list(parent).index(target)
-        parent.remove(target)
-        for offset, c in enumerate(children):
-            parent.insert(idx + offset, c)
-    elif pos == "move":
-        pass
+def _view_reference(view: dict[str, Any]) -> dict[str, Any]:
+    return {key: view[key] for key in ("xml_id", "source_module", "priority", "file_path")}

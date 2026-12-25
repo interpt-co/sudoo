@@ -556,14 +556,16 @@ def _check_xml_files(
                     elif fe.get("name") == "arch":
                         arch_field = fe
 
-                if arch_field is None or len(arch_field) == 0:
+                # An inherited view can hold several changes next to each other, and comments between them
+                changes = [node for node in arch_field if isinstance(node.tag, str)] if arch_field is not None else []
+                if not changes:
                     continue
 
-                arch_root = arch_field[0]
-                arch_str = etree.tostring(arch_root, encoding="unicode")
+                arch_root = changes[0]
+                arch_str = "".join(etree.tostring(node, encoding="unicode") for node in changes)
 
                 # Legacy syntax checks
-                if vnum >= 18.0 and (arch_root.tag == "tree" or arch_root.xpath(".//tree")):
+                if vnum >= 18.0 and any(node.xpath("descendant-or-self::tree") for node in changes):
                     report.findings.append(
                         CheckFinding(
                             "critical",
@@ -645,7 +647,7 @@ def _check_xml_files(
                                 continue
                             report.xpaths_verified += 1
                             res = db.test_xpath(resolved["arch"], expr)
-                            if not res["valid"]:
+                            if not res["valid"] and res.get("tested", True):
                                 hint = ""
                                 if "move_ids_without_package" in expr and vnum >= 19.0:
                                     hint = "In Odoo 19.0+, `move_ids_without_package` was removed; target `//field[@name='move_ids']/list/...`."

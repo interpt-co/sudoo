@@ -14,6 +14,7 @@ import re
 import subprocess
 import threading
 from pathlib import Path
+from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
@@ -108,6 +109,52 @@ class V4Registry:
 
 
 _V4_REG = V4Registry()
+
+
+def _view_not_found(db: V4SnapshotDB, target: str, view_type: str | None, installed: frozenset[str] | None) -> str:
+    """Say which views the model does have, when the one that was asked for does not exist."""
+    by_type: dict[str, list[str]] = {}
+    for view in db.find_views_for_model(target, installed=installed):
+        if view["mode"] == "primary":
+            by_type.setdefault(view["view_type"], []).append(f"`{view['xml_id']}`")
+    if not by_type and installed is not None and db.get_view_row(target):
+        return f"View `{target}` needs a module that is not in installed_modules (nor needed by one of them)."
+    if not by_type:
+        return f"View `{target}` not found in Odoo {db.version}. Try `odoo_search('{target}', '{db.version}', kind='view')`."
+    lines = [f"`{target}` has no {view_type or 'form'} view in Odoo {db.version}. It has these:"]
+    lines.extend(f"- **{kind}**: {', '.join(ids[:8])}" for kind, ids in by_type.items())
+    return "\n".join(lines)
+
+
+def _view_notes(db: V4SnapshotDB, resolved: dict[str, Any]) -> list[str]:
+    """What else to know about a screen before changing it."""
+
+    def names(views: list[dict[str, Any]]) -> str:
+        shown = ", ".join(f"`{v['xml_id']}` [{v['source_module']}]" for v in views[:8])
+        return f"{shown} and {len(views) - 8} more" if len(views) > 8 else shown
+
+    notes = []
+    if resolved["requested"] != resolved["xml_id"]:
+        notes.append(f"- `{resolved['requested']}` is a change to this screen. The whole screen is shown.")
+    if not resolved["active"]:
+        notes.append("- This whole screen is switched off by default.")
+    if resolved["copies"]:
+        notes.append(
+            f"- **Separate screens based on this one**: {names(resolved['copies'])}. A change to this screen also "
+            "reaches them, but their own changes are not shown here."
+        )
+    if resolved["switched_off"]:
+        notes.append(f"- **Switched off by default, so not applied here**: {names(resolved['switched_off'])}")
+    if resolved["refused"]:
+        notes.append(
+            "- **Changes left out, because their place is missing when all these modules are installed together**: "
+            + ", ".join(f"`{r['xml_id']}` {r['change']}" for r in resolved["refused"][:5])
+        )
+    if resolved["unreadable"]:
+        notes.append(f"- **Not included, the local data has only a part of them**: {names(resolved['unreadable'])}")
+    if db.outdated_note:
+        notes.append(f"- **Note**: {db.outdated_note}")
+    return notes
 
 
 V2_TOOL_NAMES: frozenset[str] = frozenset(
@@ -352,7 +399,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
         Args:
             target: View xml_id (e.g. 'stock.view_picking_form', 'sale.view_order_form') OR model name (e.g. 'stock.picking').
             version: Odoo version ('18.0', '19.0', '20.0').
-            view_type: Optional view type when target is a model name ('form', 'list', 'kanban', 'search').
+            view_type: Optional view type when target is a model name ('form', 'list', 'kanban', 'search'). 'list' and 'tree' mean the same in every version.
             xpath: Optional XPath expression to live-test against the resolved arch before writing XML!
             installed_modules: Optional installed modules filter.
         """
@@ -364,27 +411,22 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None) -> No
             return f"Error: {exc}"
 
         if resolved is None:
-            # List available views if target looks like a model
-            avail = db.find_views_for_model(target, view_type, installed=inst)
-            if avail:
-                vlist = "\n".join(
-                    f"- `{v['xml_id']}` ({v['view_type']}, inherit={v['inherit_id'] or 'root'})" for v in avail[:15]
-                )
-                return f"Views for `{target}` in Odoo {db.version}:\n{vlist}"
-            return f"View `{target}` not found in Odoo {db.version}. Try `odoo_search('{target}', '{db.version}', kind='view')`."
+            return _view_not_found(db, target, view_type, inst)
 
         lines = [
             f"# Resolved View `{resolved['xml_id']}` (Odoo {db.version})",
             f"- **Model**: `{resolved['model']}` | **Type**: `{resolved['view_type']}` | **Source**: `{resolved['file_path']}:{resolved['line_no']}`",
             f"- **Inheritance chain ({len(resolved['chain'])})**: "
             + ", ".join(f"`{c['xml_id']}` [{c['source_module']}]" for c in resolved["chain"][:12]),
+            *_view_notes(db, resolved),
         ]
 
         if xpath:
             xp_res = db.test_xpath(resolved["arch"], xpath)
-            status = (
-                f"MATCHED ({xp_res.get('match_count', 0)} node(s))" if xp_res["valid"] else f"FAILED: {xp_res['error']}"
-            )
+            if xp_res["valid"]:
+                status = f"MATCHED ({xp_res['match_count']} node(s))"
+            else:
+                status = f"FAILED: {xp_res['error']}" if xp_res.get("tested", True) else xp_res["error"]
             lines.extend(["", f"## XPath Live Test: `{xpath}` -> **{status}**"])
             for m in xp_res.get("matches", []):
                 lines.append(f"- `{m}`")

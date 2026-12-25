@@ -17,6 +17,7 @@ from sudoo.intelligence.db_introspect import (
     parse_domain_expression,
     parse_python_code_refs,
 )
+from sudoo.intelligence.view_inheritance import find_nodes
 
 if TYPE_CHECKING:
     from sudoo.intelligence.db_introspect import (
@@ -268,9 +269,9 @@ class StudioAnalyzer:
     def _validate_xpath_against_arch(self, xpath_expr: str, tree: etree._Element) -> bool:
         """Check if an xpath expression matches any element in the tree."""
         try:
-            result = tree.xpath(xpath_expr)
+            result = find_nodes(tree, xpath_expr)
             return bool(result)
-        except etree.XPathEvalError:
+        except etree.XPathError:
             return False
 
     # ---- Fields ----
