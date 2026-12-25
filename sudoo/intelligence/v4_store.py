@@ -26,6 +26,7 @@ V4_SCHEMA_VERSION = 4
 # How complete the content is. Raise it when snapshots must be built and published again. Files of an
 # older revision still work and are replaced as soon as the new ones are published.
 # 2: views know their mode, whether they are active, their name and their creation order, and are not cut.
+#    Access rights, rules and actions carry the real name of their model, and annotated fields are there.
 V4_DATA_REVISION = 2
 
 V4_DDL = """

@@ -10,6 +10,8 @@
 - `view_type` `list` and `tree` mean the same in every version, and when a model has no view of a type the answer lists what it has.
 - Modules are ordered as in Odoo, so `odoo_method` shows the override that wins last.
 - Two programs that download the same snapshot at the same moment no longer disturb each other.
+- Access rights, record rules and actions of models with an underscore in their name (such as `l10n_latam.document.type`) are found under the real name.
+- Relational fields of `res.partner` written with a type annotation (18.0 and later), models outside `models/`, `wizard/` and `report/`, and what a field with `delegate=True` brings along are in the index.
 
 ### Changed
 - New snapshot data (revision 2, release `snapshots-v4-r2`). An older file with Community data is replaced automatically on first use. Older files keep working, and data built with Enterprise is never replaced: build it again with `sudoo snapshot build-v4`.

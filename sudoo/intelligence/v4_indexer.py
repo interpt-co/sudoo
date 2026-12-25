@@ -143,26 +143,28 @@ def _format_signature(func_node: ast.FunctionDef) -> str:
     return f"({', '.join(parts)}){ret}"
 
 
+_FOLDERS_WITHOUT_MODELS = {"tests", "static", "controllers", "migrations", "upgrades", "i18n"}
+
+
 def _parse_addon_models(
     addon_dir: Path,
     rel_addon_root: str,
     module_name: str,
     load_rank: int,
 ) -> tuple[dict[str, dict[str, Any]], list[tuple], list[tuple], list[tuple]]:
-    """Parse models/, wizard/, and report/ Python files for models, fields, methods, constraints."""
+    """Parse the Python files of a module for models, fields, methods, constraints."""
     models_meta: dict[str, dict[str, Any]] = {}
     field_rows: list[tuple] = []
     method_rows: list[tuple] = []
     constraint_rows: list[tuple] = []
 
-    py_files: list[Path] = []
-    for sub in ("models", "wizard", "wizards", "report", "reports"):
-        d = addon_dir / sub
-        if d.is_dir():
-            py_files.extend(sorted(d.glob("**/*.py")))
+    # Most models stand in models/, but Odoo has some in model/, populate/ and other folders.
+    folders = [d for d in sorted(addon_dir.iterdir()) if d.is_dir() and d.name not in _FOLDERS_WITHOUT_MODELS]
+    folders.sort(key=lambda d: d.name != "models")
+    py_files = [*sorted(addon_dir.glob("*.py")), *(path for d in folders for path in sorted(d.glob("**/*.py")))]
 
     for py_file in py_files:
-        if py_file.name == "__init__.py":
+        if py_file.name in ("__init__.py", *ODOO_MANIFEST_NAMES):
             continue
         try:
             src = py_file.read_text(encoding="utf-8", errors="replace")
@@ -192,8 +194,9 @@ def _parse_addon_models(
             local_constraints: list[tuple[str, str, str, str, int]] = []
 
             for item in node.body:
-                if isinstance(item, ast.Assign):
-                    for target in item.targets:
+                # `name: Type = value` counts like `name = value`: res.partner writes its relations that way.
+                if isinstance(item, (ast.Assign, ast.AnnAssign)) and item.value is not None:
+                    for target in item.targets if isinstance(item, ast.Assign) else [item.target]:
                         if not isinstance(target, ast.Name):
                             continue
                         tname = target.id
@@ -244,6 +247,9 @@ def _parse_addon_models(
                                 fdef = _parse_field_call(tname, item.value)
                                 if fdef is not None:
                                     local_fields.append((tname, fdef, item.lineno))
+                                    # `delegate=True` is another way to write `_inherits` (ir.cron takes its name so).
+                                    if fdef.comodel_name and "delegate" in fdef.attrs:
+                                        inherits_map[fdef.comodel_name] = tname
 
             eff_name = model_name or (inherit[0] if inherit else None)
             if not eff_name:
@@ -404,6 +410,26 @@ def _xml_files(addon_dir: Path, manifest: dict[str, Any]) -> list[Path]:
     return [addon_dir / name for name in dict.fromkeys(manifest["data"]) if name.endswith(".xml")]
 
 
+def _model_ref(ref: str) -> str:
+    """`sale.model_sale_order` becomes `model_sale_order`. A plain model name stays as it is."""
+    short = ref.strip().split(".")[-1]
+    return short if short.startswith("model_") else ref.strip()
+
+
+def _with_model_names(rows: list[tuple], models: dict[str, Any]) -> list[tuple]:
+    """Replace `model_l10n_latam_document_type` by the name of the model, in the third column of each row.
+
+    An external id has an underscore for every dot, so only the list of models tells them apart.
+    """
+    names = {f"model_{name.replace('.', '_')}": name for name in models}
+    return [
+        (*row[:2], names.get(row[2], row[2].removeprefix("model_").replace("_", ".")), *row[3:])
+        if row[2].startswith("model_")
+        else row
+        for row in rows
+    ]
+
+
 def _parse_addon_xml_and_security(
     addon_dir: Path,
     rel_addon_root: str,
@@ -428,18 +454,14 @@ def _parse_addon_xml_and_security(
                     rid = (row.get("id") or "").strip()
                     if not rid:
                         continue
-                    model_ref = (row.get("model_id:id") or "").strip()
-                    m_clean = model_ref.split(".")[-1]
-                    if m_clean.startswith("model_"):
-                        m_clean = m_clean[6:].replace("_", ".")
-                    grp = (row.get("group_id:id") or "").strip()
+                    grp = (row.get("group_id:id") or row.get("group_id/id") or "").strip()
                     if grp and "." not in grp:
                         grp = f"{module_name}.{grp}"
                     acl_rows.append(
                         (
                             qualify_xml_id(rid, module_name),
                             (row.get("name") or "").strip(),
-                            m_clean,
+                            _model_ref(row.get("model_id:id") or row.get("model_id/id") or ""),
                             grp,
                             1 if (row.get("perm_read") or "").strip() == "1" else 0,
                             1 if (row.get("perm_write") or "").strip() == "1" else 0,
@@ -461,9 +483,7 @@ def _parse_addon_xml_and_security(
                     rid = (row.get("id") or "").strip()
                     if not rid:
                         continue
-                    m_clean = (row.get("model_id") or row.get("model_id/id") or row.get("model_id:id") or "").strip()
-                    if m_clean.startswith("model_") or ".model_" in m_clean:
-                        m_clean = m_clean.split(".")[-1][6:].replace("_", ".")
+                    m_clean = _model_ref(row.get("model_id") or row.get("model_id/id") or row.get("model_id:id") or "")
                     grp = (row.get("group_id/id") or row.get("group_id:id") or "").strip()
                     if grp and "." not in grp:
                         grp = f"{module_name}.{grp}"
@@ -538,10 +558,7 @@ def _parse_addon_xml_and_security(
                     fvals[fn] = fe.text.strip()[:500]
 
             if rmodel == "ir.rule":
-                mref = fvals.get("model_id", "")
-                mname = mref.replace("ref(", "").rstrip(")").split(".")[-1]
-                if mname.startswith("model_"):
-                    mname = mname[6:].replace("_", ".")
+                mname = _model_ref(fvals.get("model_id", "").removeprefix("ref(").rstrip(")"))
                 grps_raw = fvals.get("groups", "")
                 grps = re.findall(r"ref\(['\"]([^'\"]+)['\"]\)", grps_raw)
                 grps = [qualify_xml_id(g, module_name) for g in grps]
@@ -580,10 +597,8 @@ def _parse_addon_xml_and_security(
             elif rmodel in CURATED_ARTIFACT_MODELS:
                 kind = CURATED_ARTIFACT_MODELS[rmodel]
                 tmodel = fvals.get("res_model") or fvals.get("model") or ""
-                if not tmodel and "model_id" in fvals:
-                    mclean = fvals["model_id"].replace("ref(", "").rstrip(")").split(".")[-1]
-                    if mclean.startswith("model_"):
-                        tmodel = mclean[6:].replace("_", ".")
+                if not tmodel and "model_" in fvals.get("model_id", ""):
+                    tmodel = _model_ref(fvals["model_id"].removeprefix("ref(").rstrip(")"))
                 artifact_rows.append((qid, kind, tmodel, fvals.get("name", rid), _cj(fvals), module_name, file_rel))
 
     return acl_rows, rule_rows, group_rows, priv_rows, artifact_rows
@@ -886,6 +901,9 @@ def build_v4_snapshot(
         all_qweb.extend(qw_r)
         all_bundles.extend(bu_r)
 
+    all_acls = _with_model_names(all_acls, models_agg)
+    all_rules = _with_model_names(all_rules, models_agg)
+    all_artifacts = _with_model_names(all_artifacts, models_agg)
     rng_rows = _collect_rng_schemas(version_root)
     uu_rows = _parse_upgrade_util(upgrade_util_dir)
 

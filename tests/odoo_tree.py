@@ -1,0 +1,250 @@
+"""Builds a very small Odoo source tree and custom modules for the tests."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from textwrap import dedent
+
+from sudoo.intelligence.v4_indexer import build_v4_snapshot
+from sudoo.intelligence.v4_store import V4SnapshotDB
+
+_RNG = 'xmlns="http://relaxng.org/ns/structure/1.0"'
+
+# As in Odoo: every view schema takes its field and filter definitions from common.rng.
+_COMMON_RNG = f"""
+<grammar {_RNG}>
+  <define name="field"><element name="field"><attribute name="name"/>
+    <optional><attribute name="string"/></optional></element></define>
+  <define name="filter"><element name="filter"><attribute name="name"/>
+    <optional><attribute name="string"/></optional><optional><attribute name="context"/></optional></element></define>
+</grammar>"""
+
+_SEARCH_RNG = f"""
+<grammar {_RNG}>
+  <include href="common.rng"/>
+  <start><element name="search"><zeroOrMore><choice><ref name="field"/><ref name="filter"/>
+    <element name="group"><zeroOrMore><ref name="filter"/></zeroOrMore></element></choice></zeroOrMore></element></start>
+</grammar>"""
+
+_LIST_RNG = f"""
+<grammar {_RNG}>
+  <include href="common.rng"/>
+  <start><element name="LIST"><optional><attribute name="editable"/></optional>
+    <zeroOrMore><ref name="field"/></zeroOrMore></element></start>
+</grammar>"""
+
+
+def write_module(folder: Path, name: str, files: dict[str, str] | None = None, **manifest) -> Path:
+    """Write a module. Files are given as path and content, everything else goes into the manifest."""
+    path = folder / name
+    path.mkdir(parents=True)
+    manifest = {"name": name, "version": "1.0", "depends": ["base"], **manifest}
+    (path / "__manifest__.py").write_text(repr(manifest), encoding="utf-8")
+    files = {"__init__.py": "", **(files or {})}
+    if any(rel.startswith("models/") for rel in files):
+        stems = [Path(rel).stem for rel in files if rel.startswith("models/")]
+        files = {
+            **files,
+            "__init__.py": "from . import models",
+            "models/__init__.py": "from . import " + ", ".join(stems),
+        }
+    for rel, content in files.items():
+        file = path / rel
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(dedent(content), encoding="utf-8")
+    return path
+
+
+def view(xml_id: str, arch: str, *, model: str = "sale.order", inherit: str = "", extra: str = "") -> str:
+    parent = f'<field name="inherit_id" ref="{inherit}"/>' if inherit else ""
+    return (
+        f'<record id="{xml_id}" model="ir.ui.view"><field name="name">{xml_id}</field>'
+        f'<field name="model">{model}</field>{parent}{extra}<field name="arch" type="xml">{arch}</field></record>'
+    )
+
+
+def odoo_file(*records: str) -> str:
+    return "<odoo>\n" + "\n".join(records) + "\n</odoo>"
+
+
+def make_snapshot(
+    tmp_path: Path, version: str = "19.0", *, community_only: bool = False, without: tuple[str, ...] = ()
+) -> V4SnapshotDB:
+    """Index a small Odoo of the given version. ``without`` leaves out files of the source tree by name."""
+    root = tmp_path / "src" / version
+    addons = root / "odoo" / "addons"
+    list_tag = "list" if float(version) >= 18 else "tree"
+    _write_base(root)
+    schemas = {"common.rng": _COMMON_RNG, "search_view.rng": _SEARCH_RNG}
+    schemas[f"{list_tag}_view.rng"] = _LIST_RNG.replace("LIST", list_tag)
+    rng = root / "odoo" / "odoo" / "addons" / "base" / "rng"
+    rng.mkdir()
+    for name, content in schemas.items():
+        if name not in without:
+            (rng / name).write_text(content.strip(), encoding="utf-8")
+
+    write_module(
+        addons,
+        "mail",
+        {
+            "models/thread.py": """
+            from odoo import fields, models
+            class MailThread(models.AbstractModel):
+                _name = "mail.thread"
+                message_ids = fields.One2many("mail.message", "res_id")
+            class MailMessage(models.Model):
+                _name = "mail.message"
+                body = fields.Html()
+            """,
+            "security/ir.model.access.csv": """\
+            id,name,model_id/id,group_id/id,perm_read,perm_write,perm_create,perm_unlink
+            access_message,message,model_mail_message,base.group_user,1,0,0,0
+            """,
+        },
+        data=["security/ir.model.access.csv"],
+    )
+    write_module(
+        addons,
+        "sale",
+        {
+            "models/sale.py": """
+            from odoo import fields, models
+            class SaleOrder(models.Model):
+                _name = "sale.order"
+                _inherit = ["mail.thread"]
+                name = fields.Char()
+                partner_id = fields.Many2one("res.partner")
+                order_line = fields.One2many("sale.order.line", "order_id")
+            class SaleOrderLine(models.Model):
+                _name = "sale.order.line"
+                order_id = fields.Many2one("sale.order")
+                description = fields.Char()
+                tax_ids = fields.Many2many("account.tax")
+            class DocumentType(models.Model):
+                _name = "sale_doc.document.type"
+                name = fields.Char()
+                @api.model_create_multi
+                def create(self, vals_list):
+                    for vals in vals_list:
+                        vals["name"] = vals.pop('prefix', "")
+                        self._read_code(vals)
+                    return super().create(vals_list)
+                def _read_code(self, vals):
+                    vals["name"] += vals.pop('code', "")
+            """,
+            "security/ir.model.access.csv": """\
+            id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+            access_doc_type,doc type,model_sale_doc_document_type,base.group_user,1,0,0,0
+            """,
+            "views/sale.xml": odoo_file(
+                view(
+                    "view_order_form",
+                    '<form><header/><group><field name="name"/><field name="partner_id"/></group>'
+                    f'<field name="order_line"><{list_tag}><field name="tax_ids"/></{list_tag}></field></form>',
+                ),
+                view("view_order_search", '<search><field name="name"/></search>'),
+                '<template id="report_order"><div class="page"><h2>Order</h2></div></template>',
+                '<record id="action_doc" model="ir.actions.server"><field name="name">Doc</field>'
+                '<field name="model_id" ref="model_sale_doc_document_type"/></record>',
+            ),
+        },
+        depends=["mail"],
+        data=["security/ir.model.access.csv", "views/sale.xml"],
+    )
+    write_module(
+        addons,
+        "sale_crm",
+        {
+            "models/sale.py": """
+            from odoo import fields, models
+            class SaleOrder(models.Model):
+                _inherit = "sale.order"
+                opportunity_id = fields.Many2one("crm.lead")
+            class CrmLead(models.Model):
+                _name = "crm.lead"
+                name = fields.Char()
+            """,
+            "views/sale.xml": odoo_file(
+                view(
+                    "order_form_crm",
+                    '<field name="partner_id" position="after"><field name="opportunity_id"/></field>'
+                    '<header position="replace"/>',
+                    inherit="sale.view_order_form",
+                )
+            ),
+        },
+        depends=["sale"],
+        data=["views/sale.xml"],
+    )
+    write_module(
+        addons,
+        "sale_reminder",
+        {
+            "models/sale.py": """
+            from odoo import fields, models
+            class SaleOrder(models.Model):
+                _inherit = "sale.order"
+                reminder = fields.Char()
+            """
+        },
+        depends=["sale"],
+        auto_install=True,
+    )
+    write_module(
+        addons,
+        "sale_plan",
+        {"model/plan.py": 'from odoo import models\nclass Plan(models.Model):\n    _name = "sale.plan"\n'},
+        depends=["sale"],
+    )
+    write_module(
+        root / "enterprise",
+        "helpdesk",
+        {
+            "models/ticket.py": """
+            from odoo import fields, models
+            class Ticket(models.Model):
+                _name = "helpdesk.ticket"
+                name = fields.Char()
+            """
+        },
+        depends=["sale"],
+    )
+    path = tmp_path / "snapshots" / f"{version}.sqlite"
+    build_v4_snapshot(root, version, path, community_only=community_only)
+    return V4SnapshotDB(path)
+
+
+def _write_base(root: Path) -> None:
+    group_field = "group_ids" if float(root.name) >= 19 else "groups_id"
+    write_module(
+        root / "odoo" / "odoo" / "addons",
+        "base",
+        {
+            "models/res.py": f"""
+            from odoo import fields, models
+            class Partner(models.Model):
+                _name = "res.partner"
+                name = fields.Char()
+                child_ids: Partner = fields.One2many("res.partner", "parent_id")
+            class Users(models.Model):
+                _name = "res.users"
+                _inherits = {{"res.partner": "partner_id"}}
+                partner_id = fields.Many2one("res.partner")
+            class Cron(models.Model):
+                _name = "ir.cron"
+                action_id = fields.Many2one("ir.actions.server", delegate=True, required=True)
+            class ServerAction(models.Model):
+                _name = "ir.actions.server"
+                name = fields.Char()
+            class Menu(models.Model):
+                _name = "ir.ui.menu"
+                name = fields.Char()
+                {group_field} = fields.Many2many("res.groups")
+            """,
+            "security/groups.xml": odoo_file(
+                '<record id="group_user" model="res.groups"><field name="name">User</field></record>'
+            ),
+        },
+        depends=[],
+        data=["security/groups.xml"],
+    )
