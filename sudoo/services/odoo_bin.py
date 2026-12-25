@@ -48,7 +48,7 @@ def get_addon_folders(version: str, addons: list[Path] | None = None) -> list[Pa
     return [*own, *(addons or []), *get_cwd_addon_paths()]
 
 
-def connection_args() -> list[str]:
+def connection_args(with_user: bool = True) -> list[str]:
     """The options that make Odoo open the same PostgreSQL server as sudoo."""
     config = get_config()
     args = []
@@ -56,19 +56,18 @@ def connection_args() -> list[str]:
         args.extend(["--db_host", config.pg_host])
     if config.pg_port:
         args.extend(["--db_port", str(config.pg_port)])
-    if config.pg_user:
+    if config.pg_user and with_user:
         args.extend(["--db_user", config.pg_user])
-    if config.pg_password:
+    if config.pg_password and with_user:
         args.extend(["--db_password", config.pg_password])
     return args
 
 
-def _has_own_server(config: SudooConfig) -> bool:
+def _has_own_server(config: SudooConfig, with_user: bool) -> bool:
     """Whether the settings name a PostgreSQL server. Without one, the settings of Odoo itself (~/.odoorc) count."""
     default = SudooConfig()
-    return any(
-        getattr(config, key) != getattr(default, key) for key in ("pg_host", "pg_port", "pg_user", "pg_password")
-    )
+    keys = ["pg_host", "pg_port", *(["pg_user", "pg_password"] if with_user else [])]
+    return any(getattr(config, key) != getattr(default, key) for key in keys)
 
 
 def build_command(
@@ -92,8 +91,16 @@ def build_command(
         cmd.append(subcommand)
 
     cmd.extend(["-d", database])
-    if config.system_odoo or _has_own_server(config):
-        cmd.extend(connection_args())
+    # The server of Odoo stops when it is started as the PostgreSQL user postgres. Its other commands do not.
+    with_user = subcommand is not None or config.pg_user != "postgres"
+    if not with_user:
+        warning(
+            "Odoo refuses to run as the PostgreSQL user 'postgres' of sudoo.cfg, so it takes the user from its own "
+            "settings (~/.odoorc). If it cannot connect, create another user with 'createuser --createdb --pwprompt "
+            "odoo' and put its name and password in sudoo.cfg."
+        )
+    if config.system_odoo or _has_own_server(config, with_user):
+        cmd.extend(connection_args(with_user))
 
     folders = get_addon_folders(version, addons)
     if folders:
