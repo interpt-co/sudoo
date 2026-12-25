@@ -81,7 +81,8 @@ def odoo(tmp_path_factory) -> Path:
         {
             "models/stock.py": (
                 "from odoo import fields, models\n\n"
-                "class Picking(models.Model):\n    _name = 'stock.picking'\n    name = fields.Char()\n\n"
+                "class Picking(models.Model):\n    _name = 'stock.picking'\n    name = fields.Char()\n"
+                "    def action_done(self):\n        return True\n\n"
                 "class Groups(models.Model):\n    _name = 'res.groups'\n    name = fields.Char()\n"
             ),
             "views/picking.xml": _view("view_picking_form", "stock.picking", '<form><field name="name"/></form>'),
@@ -92,6 +93,11 @@ def odoo(tmp_path_factory) -> Path:
             "static/src/item.xml": f"<templates>{rows}</templates>",
         },
     )
+    override = "class Picking(models.Model):\n    _inherit = 'stock.picking'\n    name = fields.Char(string='N')\n"
+    override += "    def action_done(self):\n        return super().action_done()\n"
+    for n in range(7):
+        files = {"models/picking.py": f"from odoo import fields, models\n\n{override}"}
+        _addon(vroot, f"delivery_{n}", files, ("stock",))
     fields = "".join(f'<field name="extra_{n:03}" string="{"Label " * 8}"/>' for n in range(400))
     _addon(
         vroot,
@@ -244,6 +250,29 @@ def test_search_says_when_there_is_more_and_takes_no_unknown_kind(ask):
     assert "the first 5 hits" in answer and "there are more" in answer
     assert "there are more" not in ask("odoo_search", query="view_picking_form")
     assert "Unknown kind 'views'" in ask("odoo_search", query="view_picking_form", kind="views")
+
+
+def test_a_search_in_a_module_finds_all_that_the_module_adds_to(ask):
+    """A model, field or method belongs to every module that defines or changes it, not only to one of them."""
+    for module in ("stock", *(f"delivery_{n}" for n in range(7))):
+        assert _hits(ask("odoo_search", query="stock.picking", kind="model", module=module)) == ["stock.picking"]
+        for name in ("action_done", "stock.picking.name"):
+            answer = ask("odoo_search", query=name, module=module)
+            assert _hits(answer) == [name.rpartition(".")[2]], (name, module)
+            assert f"[{module}]" in answer and f"/{module}/models/" in answer
+    assert "[stock, delivery_0, delivery_1, delivery_2, delivery_3 and 3 more]" in ask(
+        "odoo_search", query="stock.picking", kind="model"
+    )
+
+
+def test_a_search_says_when_a_name_exists_outside_its_limits(ask):
+    for limits in ({"module": "sale"}, {"kind": "menu"}, {"kind": "method", "module": "account"}):
+        answer = ask("odoo_search", query="stock.picking", **limits)
+        assert "Nothing matches within these limits. Without limits it finds:" in answer, limits
+        assert "No matches found" not in answer and _hits(answer)[0] == "stock.picking"
+    assert "19.0 has no module `stok`. It holds Odoo Community only." in ask("odoo_search", query="name", module="stok")
+    nothing = ask("odoo_search", query="no_such_name", module="stock")
+    assert "No matches found. Every word" in nothing and not _hits(nothing)
 
 
 def test_answers_name_the_source_tools_only_where_they_work(ask, odoo, monkeypatch):

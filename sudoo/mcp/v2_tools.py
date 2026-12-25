@@ -192,6 +192,22 @@ V2_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
+def _symbol_line(symbol: dict[str, Any]) -> str:
+    owner = f" on `{symbol['owner']}`" if symbol["owner"] else ""
+    summary = f" - {symbol['summary']}" if symbol["summary"] else ""
+    path = f" (`{symbol['file_path']}`)" if symbol["file_path"] else ""
+    modules = first_few(symbol["source_module"].split(","), 5)
+    return f"- **[{symbol['kind']}]** `{symbol['symbol']}`{owner} [{modules}]{summary}{path}"
+
+
+def _unknown_module(db: V4SnapshotDB, module: str | None) -> str:
+    """A sentence for an answer without hits when the module that limits it is not in the data, else ""."""
+    if not module or db.get_module(module):
+        return ""
+    only = " It holds Odoo Community only." if db.is_community else ""
+    return f" The data of Odoo {db.version} has no module `{module}`.{only}"
+
+
 def _count(found: int, limit: int, total: int) -> str:
     shown = min(found, limit)
     return str(total) if shown == total else f"{shown} of {total}"
@@ -259,7 +275,7 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             query: Name or part of it, with or without the module (e.g. 'tax_ids', 'view_picking_form', 'sale.order.action_confirm', 'systray', 'res.groups'). Several words must all match.
             version: Odoo version ('18.0', '19.0', '20.0').
             kind: Filter kind: all, model, field, method, view, owl_component, js_registry, security_group, route, action_window, action_server, action_report, action_client, menu, cron, mail_template, sequence, upgrade_util.
-            module: Optional addon module filter (e.g. 'sale', 'stock', 'web').
+            module: Optional: only what this module defines or adds to (e.g. 'sale', 'stock', 'web').
             limit: Max results (default 15, max 40).
         """
         try:
@@ -273,23 +289,26 @@ def register_v2_tools(server: FastMCP, registry: V4Registry | None = None, *, re
             return f"Error: {exc}"
 
         count = f"the first {shown} hits" if len(rows) > shown else f"{len(rows)} hits"
-        lines = [f"# Search `{query}` in Odoo {db.version} (kind={kind}, {count})", ""]
-        if not rows:
+        limits = f"kind={kind}, module={module}" if module else f"kind={kind}"
+        lines = [f"# Search `{query}` in Odoo {db.version} ({limits}, {count})", ""]
+        elsewhere = [] if rows or (kind == "all" and not module) else db.search(query, limit=6)
+        if rows:
+            lines.extend(map(_symbol_line, rows[:shown]))
+            if len(rows) > shown:
+                lines.append("- ... there are more. Add `kind` or `module`, or a longer part of the name.")
+        elif elsewhere:
+            lines.append(f"Nothing matches within these limits.{_unknown_module(db, module)} Without limits it finds:")
+            lines.extend(map(_symbol_line, elsewhere[:5]))
+            if len(elsewhere) > 5:
+                lines.append("- ... there are more.")
+        else:
             hint = (
-                "No matches found. Every word of the query has to be part of the name, so try one word of it. "
-                f"`odoo_view('<model>', '{db.version}')` and `odoo_model` show what a model has."
+                f"No matches found.{_unknown_module(db, module)} Every word of the query has to be part of the name, "
+                f"so try one word of it. `odoo_view('<model>', '{db.version}')` and `odoo_model` show what a model has."
             )
             if can_use("odoo_search_source", version):
                 hint += " `odoo_search_source` searches the source files."
             lines.append(hint)
-        else:
-            for r in rows[:shown]:
-                loc = f" (`{r['file_path']}`)" if r.get("file_path") else ""
-                owner = f" on `{r['owner']}`" if r.get("owner") else ""
-                summary = f" - {r['summary']}" if r.get("summary") else ""
-                lines.append(f"- **[{r['kind']}]** `{r['symbol']}`{owner} [{r['source_module']}]{summary}{loc}")
-            if len(rows) > shown:
-                lines.append("- ... there are more. Add `kind` or `module`, or a longer part of the name.")
 
         gotchas = get_matching_gotchas(db.version, query=query, limit=2)
         if gotchas:
